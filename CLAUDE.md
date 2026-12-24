@@ -59,6 +59,7 @@ tools/build.sh apk             # everything -> dist/OrcaSlicer-AR.apk
 tests/run.sh                   # host tests of the gestures; seconds
 ```
 
+- **One heavy build at a time** (deps, core, Gradle): two together ran a 16 GB PC out of memory.
 - `tools/env.sh` pins the engine commit and derives `JOBS` from RAM. Don't raise `JOBS` past it: the big
   translation units run WSL out of memory.
 - The headset is on **Windows'** USB, so use Windows' `adb.exe`, not the one in WSL.

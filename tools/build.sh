@@ -6,6 +6,7 @@
 #   core   liborcacore.so (incremental)
 #   apk    core, the headset library and the app -> dist/OrcaSlicer-AR.apk
 set -euo pipefail
+main() {   # read whole before it runs, so editing this file never disturbs a build in progress
 source "$(dirname "$0")/env.sh"
 AR_SELF="$(cd "$(dirname "$0")" && pwd)/build.sh"
 STEP=${1:?usage: tools/build.sh fetch|deps|core|apk [abi]}; ABI=${2:-arm64-v8a}; SHORT=${ABI/arm64-v8a/arm64}
@@ -52,3 +53,5 @@ case $STEP in
         mkdir -p "$AR_REPO/dist"; cp mobile/app/app/build/outputs/apk/arm64/debug/*.apk "$AR_REPO/dist/OrcaSlicer-AR.apk"; ls -l "$AR_REPO/dist" ;;
   *) echo "unknown step $STEP" >&2; exit 2 ;;
 esac
+}
+main "$@"; exit
