@@ -27,7 +27,7 @@ keystore() {
 cd "$AR_ENGINE"
 case $STEP in
   deps) stage_python; ./configure-deps.sh "$ABI"; ./run-deps.sh "$SHORT" ;;
-  core) stage_python; keystore
+  core) stage_python; keystore; cp -u "$AR_REPO"/native/engine/{Ar.cpp,orca_ar.h} mobile/core/src/
         [ -f "build/engine-$ABI/CMakeCache.txt" ] || ./configure-engine.sh "$ABI" -DORCA_MOBILE_CORE=ON
         nice -n 10 ninja -C "build/engine-$ABI" -j"$JOBS" orcacore ;;
   *) echo "unknown step $STEP" >&2; exit 2 ;;

@@ -1,0 +1,104 @@
+// The engine's side of OrcaSlicer AR (orca_ar.h). tools/build.sh copies both files into the engine's mobile/core/src.
+#include "orca_ar.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <string>
+
+#include "Core.hpp"
+#include "Plater.hpp"
+#include "Viewport.hpp"
+
+using namespace orca;
+using namespace Slic3r;
+
+#define AR_API extern "C" __attribute__((visibility("default")))
+
+namespace {
+
+// Gizmos::inv_zoom reads distance, fov and height: give it the asked size of a pixel
+void set_pixel_size(Camera &c, double distance, double mm_per_px)
+{
+    c.xr       = true;
+    c.ortho    = false;
+    c.distance = std::max(1.0, distance);
+    c.fov      = 2 * std::atan(mm_per_px * c.height / (2 * c.distance)) * 180 / M_PI;
+}
+
+int copy_out(const nlohmann::json &j, char *out, int cap)
+{
+    const std::string s = j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    if (out && cap > 0) {
+        const size_t n = std::min(s.size(), size_t(cap - 1));
+        std::memcpy(out, s.data(), n);
+        out[n] = 0;
+    }
+    return int(s.size());
+}
+
+int box_out(const BoundingBoxf3 &b, double *min, double *max)
+{
+    if (!b.defined) return 0;
+    for (int i = 0; i < 3; ++i) { min[i] = b.min[i]; max[i] = b.max[i]; }
+    return 1;
+}
+
+} // namespace
+
+AR_API void orca_ar_gl_created(void) { Viewport::get().gl_created(); }
+
+AR_API int orca_ar_draw_eye(const OrcaArEye *e, int first)
+{
+    Camera c;
+    c.width   = std::max(1, e->width);
+    c.height  = std::max(1, e->height);
+    c.xr_view = Eigen::Map<const Eigen::Matrix4d>(e->view);
+    c.xr_tan  = Eigen::Map<const Eigen::Vector4d>(e->tan_lrud);
+    set_pixel_size(c, e->distance, e->mm_per_px);
+    c.target = c.eye() + c.distance * -c.xr_view.block<1, 3>(2, 0).transpose();
+    return Viewport::get().draw_eye(c, first != 0);
+}
+
+AR_API void orca_ar_set_ray(const double origin[3], const double dir[3], double distance, double mm_per_px)
+{
+    const Vec3d o(origin[0], origin[1], origin[2]), f = Vec3d(dir[0], dir[1], dir[2]).normalized();
+    if (!f.allFinite() || f.squaredNorm() < 0.5 || !o.allFinite()) return;
+    const Vec3d up = std::abs(f.z()) > 0.99 ? Vec3d(0, 1, 0) : Vec3d(0, 0, 1);
+    const Vec3d s = f.cross(up).normalized(), u = s.cross(f);
+    Camera c;
+    c.width = c.height = int(2 * ORCA_AR_RAY_PX);   // the ray is the middle of a small square image
+    c.xr_view.block<1, 3>(0, 0) = s.transpose();
+    c.xr_view.block<1, 3>(1, 0) = u.transpose();
+    c.xr_view.block<1, 3>(2, 0) = -f.transpose();
+    c.xr_view(0, 3) = -s.dot(o); c.xr_view(1, 3) = -u.dot(o); c.xr_view(2, 3) = f.dot(o);
+    set_pixel_size(c, distance, mm_per_px);
+    const double t = std::tan(c.fov * M_PI / 360);
+    c.xr_tan = Eigen::Vector4d(-t, t, t, -t);
+    c.target = o + c.distance * f;
+    Viewport::get().set_camera(c);                  // the view's own camera is not used for drawing in AR
+}
+
+AR_API int  orca_ar_pick(char *json, int cap) { return copy_out(Viewport::get().pick(ORCA_AR_RAY_PX, ORCA_AR_RAY_PX), json, cap); }
+AR_API int  orca_ar_drag_start(void) { return Viewport::get().drag_start(ORCA_AR_RAY_PX, ORCA_AR_RAY_PX); }
+AR_API void orca_ar_drag_move(void) { Viewport::get().drag_move(ORCA_AR_RAY_PX, ORCA_AR_RAY_PX); }
+AR_API int  orca_ar_drag_end(char *json, int cap) { return copy_out(Viewport::get().drag_end(), json, cap); }
+
+AR_API int orca_ar_selection_box(double min[3], double max[3]) { return box_out(Viewport::get().selection_box(), min, max); }
+
+AR_API int orca_ar_plate_box(double min[3], double max[3])
+{
+    std::unique_lock<std::recursive_mutex> lock(Core::get().mutex, std::try_to_lock);   // never wait for a slice here
+    if (!lock.owns_lock()) return 0;
+    Plater &p = Plater::get();
+    if (p.current_plate < 0 || size_t(p.current_plate) >= p.plates.size()) return 0;
+    return box_out(p.plate_box(p.current_plate), min, max);
+}
+
+AR_API void orca_ar_preview_selection(const double matrix[16])
+{
+    if (!matrix) { Viewport::get().preview_selection(nullptr); return; }
+    Transform3d t;
+    t.matrix() = Eigen::Map<const Eigen::Matrix4d>(matrix);
+    if (t.matrix().allFinite()) Viewport::get().preview_selection(&t);
+}

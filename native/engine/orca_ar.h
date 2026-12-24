@@ -1,0 +1,44 @@
+/* What the AR app asks of the engine (exported by liborcacore.so, implemented in Ar.cpp). Lengths are millimetres in the
+ * bed's frame, Z up; matrices are column-major. Call everything here from the render thread, except where noted. */
+#pragma once
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct OrcaArEye {
+    double view[16];        /* rigid: camera from bed */
+    double tan_lrud[4];     /* tangents of the frustum's left, right, up, down (left and down negative) */
+    int    width, height;   /* pixels; the framebuffer to draw into is bound by the caller */
+    double distance;        /* eye to the plate's centre: sets the depth range */
+    double mm_per_px;       /* size of a gizmo "pixel"; the same value for the ray, or handles are hit where they are not drawn */
+} OrcaArEye;
+
+/* A GL context is current for the first time (or a new one replaced it). */
+void orca_ar_gl_created(void);
+/* Draws the scene, transparent where nothing is. first: the frame's first eye. Changes GL state freely.
+ * Returns 1 while something is animating. */
+int  orca_ar_draw_eye(const OrcaArEye *eye, int first);
+
+/* The hand's or controller's ray becomes the mouse: every engine command and call that takes x, y then uses
+ * ORCA_AR_RAY_PX for both. */
+#define ORCA_AR_RAY_PX 500.0
+void orca_ar_set_ray(const double origin[3], const double dir[3], double distance, double mm_per_px);
+/* What the ray hits, as Viewport::pick's JSON. Returns its length; at most cap - 1 characters are written, and a
+ * result of cap or more means it was cut short. */
+int  orca_ar_pick(char *json, int cap);
+/* 1 when the ray started dragging something: the selection, a gizmo handle, a brush stroke, ... */
+int  orca_ar_drag_start(void);
+void orca_ar_drag_move(void);
+/* The change to commit, as Viewport::drag_end's JSON ("null": nothing). Length as in orca_ar_pick. */
+int  orca_ar_drag_end(char *json, int cap);
+
+/* The box around the selection and around the current plate; 0 when there is none. */
+int  orca_ar_selection_box(double min[3], double max[3]);
+int  orca_ar_plate_box(double min[3], double max[3]);
+/* Shows the selection moved by this world transform until the model changes (the commit arrives) or it is cleared with
+ * NULL. Nothing in the model changes: commit with the command selection.transform_world. */
+void orca_ar_preview_selection(const double matrix[16]);
+
+#ifdef __cplusplus
+}
+#endif
