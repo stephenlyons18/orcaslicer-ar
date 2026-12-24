@@ -3,7 +3,7 @@
 OrcaSlicer for XR headsets: the build plate stands in your room, and you move, scale, cut, paint, slice and print with
 your hands or the controllers. On a standalone headset, no PC is needed.
 
-> **Early development. There is no working APK yet.** Unofficial; not affiliated with the OrcaSlicer team.
+> **Early development. The APK builds but has not run on a headset yet.** Unofficial; not affiliated with the OrcaSlicer team.
 
 ## Headsets
 
@@ -19,8 +19,8 @@ Built on OpenXR for any capable headset. Development and testing happen on a Met
 
 | Part | State |
 | ---- | ----- |
-| Build toolchain (WSL / Linux) | works; engine dependencies building |
-| Engine side: per-eye drawing, hand rays, live preview (`patches/`, `native/engine/`) | written, not compiled yet |
+| Build toolchain (WSL / Linux) | works, from an empty machine to an APK |
+| Engine side: per-eye drawing, hand rays, live preview (`patches/`, `native/engine/`) | compiles; never run |
 | Grab, slide, scale and turn gestures (logic only) | written, host-tested; not in an app yet |
 | Headset differences: 13 controller profiles, passthrough by layer or blend mode, or none | written, host-tested; not run on a headset |
 | Headset app: passthrough, plate in the room, hands, controllers, floating panel | written; compiles; never run |
@@ -35,6 +35,8 @@ tools/setup-wsl.sh             # toolchain, into ~/orca-ar
 tools/build.sh fetch           # engine sources + our patches
 tools/build.sh deps arm64-v8a  # engine dependencies (long, once)
 tools/build.sh core arm64-v8a  # the engine
+tools/build.sh apk             # everything -> dist/OrcaSlicer-AR.apk
+tests/run.sh                   # host tests; seconds
 ```
 
 The engine is [orcaslicer-android](https://github.com/LucasCoraca/orcaslicer-android) at the commit pinned in
