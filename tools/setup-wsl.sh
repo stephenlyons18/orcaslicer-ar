@@ -6,6 +6,7 @@ set -euo pipefail
 H=${ORCA_AR_HOME:-$HOME/orca-ar}
 T=$H/toolchain; SDK=$T/android-sdk; L=$H/logs
 PY_VERSION=3.14.3
+M4_VERSION=1.4.21   # 1.4.19 does not compile with a C23 compiler (GCC 15 and later)
 mkdir -p "$T/bin" "$T/dl" "$SDK" "$L"
 
 get() { [ -s "$2" ] || { curl -fsSL --retry 3 -o "$2.part" "$1" && mv "$2.part" "$2"; }; }
@@ -33,9 +34,9 @@ host_python() {
 }
 host_m4() {
   [ -x "$T/bin/m4" ] && return
-  get https://ftp.gnu.org/gnu/m4/m4-1.4.19.tar.xz "$T/dl/m4.tar.xz"
-  mkdir -p "$T/src" && tar xJf "$T/dl/m4.tar.xz" -C "$T/src"
-  cd "$T/src/m4-1.4.19" && ./configure -q --prefix="$T" && make -s -j2 && make -s install
+  get "https://ftp.gnu.org/gnu/m4/m4-$M4_VERSION.tar.xz" "$T/dl/m4-$M4_VERSION.tar.xz"
+  mkdir -p "$T/src" && tar xJf "$T/dl/m4-$M4_VERSION.tar.xz" -C "$T/src"
+  cd "$T/src/m4-$M4_VERSION" && ./configure -q --prefix="$T" && make -s -j2 && make -s install
 }
 android_python() {  # <abi> <triple>: unpacked only; tools/build.sh stages it into the engine's dependency prefix
   get "https://www.python.org/ftp/python/$PY_VERSION/python-$PY_VERSION-$2.tar.gz" "$T/dl/python-$1.tar.gz"
