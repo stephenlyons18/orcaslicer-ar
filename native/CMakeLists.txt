@@ -1,0 +1,16 @@
+# liborcaar.so: the headset side of OrcaSlicer AR (tools/build.sh ar). ORCACORE: the built liborcacore.so; without it the
+# library still links, with the engine's symbols unresolved (a compile check).
+cmake_minimum_required(VERSION 3.22)
+project(orcaar CXX)
+set(CMAKE_CXX_STANDARD 17)
+file(GLOB XR "${CMAKE_CURRENT_SOURCE_DIR}/xr/*.cpp")
+add_library(orcaar SHARED ar/ar_app.cpp ar/grab.cpp ${XR})
+target_include_directories(orcaar PRIVATE xr ../third_party/openxr/include)
+target_compile_options(orcaar PRIVATE -O2 -Wall)
+target_link_libraries(orcaar PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/openxr/lib/${ANDROID_ABI}/libopenxr_loader.so" EGL GLESv3 android log)
+if (ORCACORE)
+    target_link_libraries(orcaar PRIVATE "${ORCACORE}")
+    target_link_options(orcaar PRIVATE -Wl,--no-undefined)
+else ()
+    target_link_options(orcaar PRIVATE -Wl,--unresolved-symbols=ignore-all)
+endif ()

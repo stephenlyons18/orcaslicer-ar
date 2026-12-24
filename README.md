@@ -12,7 +12,7 @@ paint, slice and print with your hands or the controllers, without a PC.
 | Build toolchain (WSL / Linux) | toolchain installs; engine dependencies building |
 | Engine side: per-eye drawing, hand rays, live preview (`patches/`, `native/engine/`) | written, not compiled yet |
 | Grab, slide, scale and turn gestures (logic only) | written, host-tested; not in an app yet |
-| Headset app: passthrough, hands, controllers, panels | planned |
+| Headset app: passthrough, plate in the room, hands, controllers, floating panel | written; native part compiles; never run |
 | Bambu LAN printing and monitoring | planned |
 
 ## Build
