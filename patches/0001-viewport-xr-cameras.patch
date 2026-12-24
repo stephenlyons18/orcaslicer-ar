@@ -1,0 +1,153 @@
+diff --git a/mobile/core/src/Viewport.cpp b/mobile/core/src/Viewport.cpp
+index 5f583b5..869020e 100644
+--- a/mobile/core/src/Viewport.cpp
++++ b/mobile/core/src/Viewport.cpp
+@@ -55,6 +55,7 @@ static double rad(double d) { return d * M_PI / 180.; }
+ 
+ Vec3d Camera::eye() const
+ {
++    if (xr) return -(xr_view.block<3, 3>(0, 0).transpose() * xr_view.block<3, 1>(0, 3));
+     double ce = std::cos(rad(elevation)), se = std::sin(rad(elevation));
+     double ca = std::cos(rad(azimuth)), sa = std::sin(rad(azimuth));
+     return target + distance * Vec3d(sa * ce, -ca * ce, se);
+@@ -62,6 +63,7 @@ Vec3d Camera::eye() const
+ 
+ Eigen::Matrix4d Camera::view() const
+ {
++    if (xr) return xr_view;
+     Vec3d e = eye(), f = (target - e).normalized();
+     Vec3d up(0, 0, 1);
+     if (std::abs(f.dot(up)) > 0.999) up = Vec3d(std::sin(rad(azimuth)), -std::cos(rad(azimuth)), 0) * (elevation > 0 ? 1 : -1) * -1;
+@@ -77,6 +79,13 @@ Eigen::Matrix4d Camera::view() const
+ Eigen::Matrix4d Camera::projection(double n, double f) const
+ {
+     Eigen::Matrix4d p = Eigen::Matrix4d::Zero();
++    if (xr) {
++        const double l = xr_tan[0], r = xr_tan[1], t = xr_tan[2], b = xr_tan[3];
++        p(0, 0) = 2 / (r - l); p(0, 2) = (r + l) / (r - l);
++        p(1, 1) = 2 / (t - b); p(1, 2) = (t + b) / (t - b);
++        p(2, 2) = -(f + n) / (f - n); p(2, 3) = -2 * f * n / (f - n); p(3, 2) = -1;
++        return p;
++    }
+     double aspect = double(width) / std::max(1, height);
+     if (ortho) {
+         double h = distance * std::tan(rad(fov) / 2), w = h * aspect;
+@@ -92,6 +101,12 @@ void Camera::ray(double px, double py, Vec3d &origin, Vec3d &dir) const
+ {
+     double aspect = double(width) / std::max(1, height);
+     double nx = 2 * px / width - 1, ny = 1 - 2 * py / height;
++    if (xr) {
++        const Vec3d c(xr_tan[0] + (nx + 1) / 2 * (xr_tan[1] - xr_tan[0]), xr_tan[3] + (ny + 1) / 2 * (xr_tan[2] - xr_tan[3]), -1);
++        origin = eye();
++        dir = (xr_view.block<3, 3>(0, 0).transpose() * c).normalized();
++        return;
++    }
+     Eigen::Matrix4d vinv = view().inverse();
+     if (ortho) {
+         double h = distance * std::tan(rad(fov) / 2), w = h * aspect;
+@@ -1268,18 +1283,40 @@ void Viewport::draw_volumes(const Eigen::Matrix4f &view, const Eigen::Matrix4f &
+     Gizmos::get().render(vols, revision, camera(), view, proj);
+ }
+ 
+-bool Viewport::draw()
++static thread_local const Camera *t_camera = nullptr;
++
++Viewport::CameraScope::CameraScope(const Camera &c) : m_prev(t_camera) { t_camera = &c; }
++Viewport::CameraScope::~CameraScope() { t_camera = m_prev; }
++
++Camera Viewport::camera()
++{
++    if (t_camera) return *t_camera;
++    std::lock_guard<std::mutex> l(m_cam_mutex);
++    return m_cam;
++}
++
++bool Viewport::draw() { return draw_scene(true); }
++
++bool Viewport::draw_eye(const Camera &eye, bool first)
++{
++    CameraScope scope(eye);
++    glViewport(0, 0, eye.width, eye.height);
++    return draw_scene(first);
++}
++
++bool Viewport::draw_scene(bool take_snapshot)
+ {
+     if (!m_gl_ready) return false;
+     const bool zoom_to_bed = m_zoom_to_bed.exchange(false);
+     m_bed_stale = false;
+     if (zoom_to_bed) zoom_to("plate");
+-    snapshot();
++    if (take_snapshot) snapshot();
+     const bool benchmark = Benchmark::get().frame();   // SceneBenchmarkDialog::on_idle: the camera / layers of this frame
+     Camera cam = camera();
+     const bool dark = dark_mode();
+     // DEFAULT_BG_LIGHT_COLOR / _DARK (GLCanvas3D.cpp)
+-    if (dark) glClearColor(0.329f, 0.329f, 0.353f, 1.f); else glClearColor(0.906f, 0.906f, 0.906f, 1.f);
++    if (cam.xr) glClearColor(0.f, 0.f, 0.f, 0.f);   // the room shows behind the plate
++    else if (dark) glClearColor(0.329f, 0.329f, 0.353f, 1.f); else glClearColor(0.906f, 0.906f, 0.906f, 1.f);
+     Realistic::get().begin_scene(m_preview, cam.width, cam.height);   // _render_ssao_pass reads the scene back
+     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+     double far_z = cam.distance * 4 + 2000;
+@@ -1310,7 +1347,7 @@ bool Viewport::draw()
+     Realistic::get().end_scene(view, proj, float(far_z));
+     CenterOfMass::get().render(cam, m_preview);   // GLCanvas3D::CenterOfMass::render, over the scene
+     // GLCanvas3D::_render_overlays: the 3D navigator and the center of mass details (ImGui)
+-    {
++    if (!cam.xr) {   // flat overlays do not belong in the room
+         Camera c = cam;
+         bool   ortho = false, persp = false;
+         animate |= ImGuiOverlay::get().frame(cam.width, cam.height, Gizmos::get().ui_scale(), [&] {
+diff --git a/mobile/core/src/Viewport.hpp b/mobile/core/src/Viewport.hpp
+index 2411af4..ae7b4ce 100644
+--- a/mobile/core/src/Viewport.hpp
++++ b/mobile/core/src/Viewport.hpp
+@@ -25,6 +25,11 @@ struct Camera
+     double        fov{30};
+     bool          ortho{true};      // Orthographic by default on mobile (app config use_perspective_camera)
+     int           width{1}, height{1};
++    // AR: a headset eye, or a hand / controller ray looking down its aim, instead of the orbit camera above.
++    // xr_view is rigid (camera from bed, mm); xr_tan holds the tangents of the frustum's left, right, up, down.
++    bool            xr{false};
++    Eigen::Matrix4d xr_view{Eigen::Matrix4d::Identity()};
++    Eigen::Vector4d xr_tan{-1, 1, 1, -1};
+ 
+     Eigen::Matrix4d view() const;
+     Eigen::Matrix4d projection(double near_z, double far_z) const;
+@@ -65,6 +70,19 @@ public:
+     void gl_created();
+     void resize(int w, int h);
+     bool draw();      // true: keep animating
++    // AR: draws the scene into the bound framebuffer, transparent where nothing is. first: takes this frame's snapshot
++    // of the model, so both eyes show the same state
++    bool draw_eye(const Camera &eye, bool first);
++    // AR: while alive, camera() is this one on this thread (each eye and each hand ray has its own)
++    struct CameraScope
++    {
++        explicit CameraScope(const Camera &c);
++        ~CameraScope();
++        CameraScope(const CameraScope &) = delete;
++        CameraScope &operator=(const CameraScope &) = delete;
++    private:
++        const Camera *m_prev;
++    };
+ 
+     // gestures (UI thread)
+     void orbit(double dx, double dy);
+@@ -96,7 +114,7 @@ public:
+     void           reload();
+     // the box of the selected volumes as drawn (Selection::get_bounding_box)
+     Slic3r::BoundingBoxf3 selection_box();
+-    Camera camera() { std::lock_guard<std::mutex> l(m_cam_mutex); return m_cam; }
++    Camera camera();
+     void   set_camera(const Camera &c) { std::lock_guard<std::mutex> l(m_cam_mutex); m_cam = c; m_dirty = true; }
+     void request_redraw() { m_dirty = true; }
+     void request_snapshot() { m_revision = ~0u; m_dirty = true; }   // the gizmo changed: planes / boxes again
+@@ -110,6 +128,7 @@ public:
+     bool           clipping_plane(Slic3r::Vec3d &n, double &d);
+ 
+ private:
++    bool draw_scene(bool take_snapshot);
+     std::atomic<bool> m_zoom_to_bed{false};   // the bed's shape changed: the next frame zooms to it
+     bool              m_bed_stale{false};
+     bool              m_bed_model_bbl{false};  // a Bambu bed model (bbl-3dp-*.stl): offset as Bed3D does     // the frame could not read the bed (engine busy)

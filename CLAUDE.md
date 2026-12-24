@@ -1,0 +1,141 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+**OrcaSlicer AR** runs OrcaSlicer natively on a **Meta Quest 3S**, in passthrough AR. The build plate stands in
+your room, and you grab, move, scale, cut, paint, slice and print with your **hands or the controllers**. No PC
+is involved at run time: the headset slices, uploads to the printer over the LAN and monitors the print.
+
+A print runs a real machine with a hot end. **A wrong transform, a wrong profile or an accidental "print" is
+worse than a missing feature.** What the user sees on the plate must be exactly what is sliced and sent.
+
+One developer (**stephenlyons18**), any number of agents. The board and PRs are the coordination layer.
+
+## Docs, in precedence order
+
+| Source                                | Authority                                                                                      |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| The [OrcaSlicer AR board][board] + PRs | **The work list.** One card per item; the card or PR body is its spec.                         |
+| `docs/PARITY.md`                      | **Every desktop feature and its state in AR** (missing / panel / native; tested how). Create it with the first feature PR. |
+| `CLAUDE.md` (this file)               | How to work: decisions, workflow, toolchain, testing bar, non-negotiables.                     |
+| `README.md`                           | Public-facing. Update it when commands or features change.                                     |
+
+[board]: https://github.com/users/stephenlyons18/projects/4
+
+## Decisions already made (2026-12-24, by the user)
+
+- **Foundation:** the native engine of [orcaslicer-android][engine] (`mobile/core`), not its retired Qt/wxWidgets
+  build. From [orcaslicer-xr][xr] we reuse the XR core (OpenXR session, passthrough, hands, controllers).
+- **Printer:** direct LAN to a **Bambu** printer in LAN Only + Developer Mode. Bambu's network plug-in has no
+  Android build, so MQTT (status, commands) and FTPS (upload) are ours to write.
+- **Build host:** the existing WSL Ubuntu.
+
+[engine]: https://github.com/LucasCoraca/orcaslicer-android
+[xr]: https://github.com/LucasCoraca/orcaslicer-xr
+
+## Branches and tracking
+
+- `main`: release; only signed-off `dev` → `main` PRs. `dev`: integration, the base for normal work.
+- Work branches: `<feat|fix|chore|docs|perf|test>/B<n>-<slug>`, one per board item, PR into `dev`.
+- Board titles keep their ids (`B7 — …`). Columns: Backlog → Ready → In progress → In review → Done. Move the card
+  when the work moves. gh needs the `project` scope (`gh auth refresh -s project`).
+- Found more work? Add a card; don't grow the branch silently.
+- A PR body separates **Verified on the headset / Verified without it / Inferred**.
+- Merge your own PR into `dev` once the bar is met. **Wait for the user's sign-off** on: `dev` → `main`, anything
+  that changes what is sent to a printer, and new Android permissions.
+
+## Toolchain and commands
+
+Everything heavy lives under `$ORCA_AR_HOME` (default `~/orca-ar`) **on the Linux filesystem**: building under
+`/mnt/c` is far slower. A full build needs about 60 GB. Run from this checkout, inside WSL:
+
+```bash
+tools/setup-wsl.sh             # JDK 17, SDK, NDK 29, CMake, m4, CPython for Android; no sudo; safe to run again
+tools/build.sh fetch           # engine sources + our patches
+tools/build.sh deps arm64-v8a  # engine dependencies; long, once per ABI
+tools/build.sh core arm64-v8a  # liborcacore.so; incremental
+```
+
+- `tools/env.sh` pins the engine commit and derives `JOBS` from RAM. Don't raise `JOBS` past it: the big
+  translation units run WSL out of memory.
+- The headset is on **Windows'** USB, so use Windows' `adb.exe`, not the one in WSL.
+- From Git Bash, put anything with `$` in a script file: `wsl.exe -- bash -lc '…'` loses shell variables.
+- Keep machine-specific paths in your memory file, not here.
+
+## Architecture
+
+```
+ hands / controllers → OpenXR session → interaction (rays, pinch, two-hand grab) ─┐
+ floating panels (the engine app's Compose screens) ──────────────────────────────┤ JSON commands, world-space rays
+                                                                                   ▼
+ liborcacore.so: Orca's own GUI logic + libslic3r → scene drawn once per eye → passthrough composition
+                                                  → sliced 3MF → LAN printer client
+```
+
+- **Orca's logic is never rewritten.** Scaling, cutting, painting and slicing call the engine's commands
+  (`Core::call`), so results match the desktop. A gesture only decides *which* command, with *what* numbers.
+- **The engine is pinned and patched, not forked.** Changes to it live in `patches/` as small, single-purpose
+  patches. AR code lives in this repo.
+- **One interaction layer for both inputs.** Hands and controllers both become the same `HandInput`. No feature may
+  work with only one of them.
+- **Native first, panel second.** Spatial operations (select, move, rotate, scale, cut plane, paint, layer
+  scrubbing) are done on the object. Dense forms (process settings) are panels you can poke or point at.
+- **Threads.** Engine commands run on the single engine thread, GL on the render thread. Never block the XR frame
+  loop on the engine lock, a slice or the network.
+- **Units.** Engine: millimetres, Z up. OpenXR: metres, Y up. Convert in one place only.
+
+## Non-negotiables
+
+1. **WYSIWYG.** Room placement and view scale never change the model. Resizing the *view* of the plate and scaling
+   the *object* are different gestures with different feedback, and the object's real size (mm, %) shows while scaling.
+2. **Printing is deliberate.** Starting, stopping or heating needs an explicit confirmation naming the printer,
+   plate and filament. No single pinch may start a print. Never send to a real printer from a test.
+3. **Everything is undoable** through Orca's own undo stack. One grab is one undo step.
+4. **Tracking loss is safe.** If a hand or controller drops out mid-gesture, keep the last good pose, then end the
+   gesture. Objects never jump.
+5. **Comfort.** Hold the display's refresh rate (72 Hz or more), measured on the headset. A slow engine frame may make
+   the scene stale but never stall head tracking.
+6. **Printer secrets stay on the headset.** LAN access codes go in Android Keystore-backed storage, never in logs,
+   screenshots, commits or exported projects. Pin the printer's certificate on first use; never just disable TLS checks.
+7. **Fail visibly.** An unsupported feature says so in the headset. No dead buttons.
+
+## Testing bar
+
+| Layer | How | Needs the headset |
+| ----- | --- | ----------------- |
+| Gestures and maths | Host unit tests with recorded or synthetic `HandInput` | no |
+| Engine commands | Same model and profile sliced in AR and on the desktop; compare the G-code | no |
+| Printer client | A fake printer (MQTT + FTPS) on localhost, including drops, bad certificates and wrong codes | no |
+| Rendering, passthrough, frame rate | `adb` install, screenshot, `logcat` frame statistics | yes |
+| Hand feel, comfort | The user, wearing it | yes |
+
+- Every gesture has a test that it fires and a test that it stays quiet on near misses. The original XR port switched
+  hand tracking off because its grab was too eager; don't bring that back.
+- **See it, don't assume it.** Look at a headset screenshot before saying a visual change works.
+- An agent can't judge how a gesture feels. Say it needs the user; never report it as verified.
+
+## Internet and docs
+
+Horizon OS, the OpenXR extensions and Bambu's firmware change often. Check the docs or run a short experiment before
+relying on an API, and record surprises here.
+
+| Tech | Docs |
+| ---- | ---- |
+| OpenXR | https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html |
+| Meta native OpenXR | https://developers.meta.com/horizon/documentation/native/android/mobile-intro/ |
+| OrcaSlicer | https://github.com/OrcaSlicer/OrcaSlicer/wiki |
+
+## Licence and privacy
+
+- OrcaSlicer, the engine port and the XR port are **AGPL-3.0**, so this project is too. Keep their notices, and give
+  the source to anyone who gets the APK.
+- Never commit or post tokens, printer access codes or serials, keystores, local paths or usernames, or agent session
+  links. Commits end with only the `Co-Authored-By:` line.
+
+## When the road forks, ask
+
+If two readings of a task would produce materially different work, ask one concrete question with the options. If the
+user is away, do the parts that don't depend on the answer and mark the card `needs decision`.
+
+**Done means:** the APK builds; the relevant tests pass; anything visual was seen on the headset or is listed as not
+verified; `docs/PARITY.md` and `README.md` are true; the PR says what was verified and how; the card is moved.
