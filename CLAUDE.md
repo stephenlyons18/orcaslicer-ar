@@ -39,6 +39,7 @@ One developer (**stephenlyons18**), any number of agents. The board and PRs are 
 - Work branches: `<feat|fix|chore|docs|perf|test>/B<n>-<slug>`, one per board item, PR into `dev`.
 - Board titles keep their ids (`B7 — …`). Columns: Backlog → Ready → In progress → In review → Done. Move the card
   when the work moves. gh needs the `project` scope (`gh auth refresh -s project`).
+- `tools/board.sh` wraps the board: `list`, `show B3`, `move B3 "In review"`, `new Backlog P1 M "title" [body-file]`.
 - Found more work? Add a card; don't grow the branch silently.
 - A PR body separates **Verified on the headset / Verified without it / Inferred**.
 - Merge your own PR into `dev` once the bar is met. **Wait for the user's sign-off** on: `dev` → `main`, anything
