@@ -61,6 +61,13 @@ bool Headset::create(const PlatformInit& p, const char* appName, std::string* er
     if (handAim) enable.push_back(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
     handInteraction = kHandTracking && hasExtension(exts, XR_EXT_HAND_INTERACTION_EXTENSION_NAME);
     if (handInteraction) enable.push_back(XR_EXT_HAND_INTERACTION_EXTENSION_NAME);
+    profiles.clear();
+    for (const auto& c : controllerProfiles()) {
+        if (c.extension && !hasExtension(exts, c.extension)) continue;
+        profiles.push_back(&c);
+        if (c.extension && std::none_of(enable.begin(), enable.end(), [&](const char* e) { return std::strcmp(e, c.extension) == 0; })) enable.push_back(c.extension);
+    }
+    if (handInteraction) profiles.push_back(&handProfileBindings());
 #ifdef __ANDROID__
     if (hasExtension(exts, XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME)) enable.push_back(XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME);
     XrInstanceCreateInfoAndroidKHR android{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR}; android.applicationVM = p.vm; android.applicationActivity = p.activity;
@@ -111,6 +118,10 @@ bool Headset::create(const PlatformInit& p, const char* appName, std::string* er
     stage = type == XR_REFERENCE_SPACE_TYPE_STAGE;
     rs.referenceSpaceType = type; if (XR_FAILED(xrCreateReferenceSpace(session, &rs, &appSpace))) return fail("No tracking space");
     makePassthrough(ptExt);
+    uint32_t nm = 0; xrEnumerateEnvironmentBlendModes(instance, system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 0, &nm, nullptr);
+    std::vector<XrEnvironmentBlendMode> modes(nm); xrEnumerateEnvironmentBlendModes(instance, system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, nm, &nm, modes.data());
+    room = chooseRoomView(modes, passthroughLayer != XR_NULL_HANDLE);
+    LOG("room: %s", !room.available ? "not available, drawing a background" : room.layer ? "passthrough layer" : room.shown == XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND ? "alpha blend" : "additive");
     rs.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW; xrCreateReferenceSpace(session, &rs, &viewSpace);
     if (!makeSwapchains()) return fail("Could not create the eye images");
     if (!makeActions()) return fail("Could not set up the controllers");
@@ -286,55 +297,27 @@ bool Headset::makeActions() {
         !make(&aStick, "stick", "Scale / turn", XR_ACTION_TYPE_VECTOR2F_INPUT) || !make(&aMenu, "menu", "Recenter", XR_ACTION_TYPE_BOOLEAN_INPUT) ||
         !make(&aContext, "context", "Context menu", XR_ACTION_TYPE_BOOLEAN_INPUT))
         return false;
-    // suggested bindings per controller; a profile the runtime does not know is simply skipped
-    struct B { XrAction a; const char* path; };
-    auto suggest = [&](const char* profile, std::vector<B> bs) {
-        XrPath prof; xrStringToPath(instance, profile, &prof);
-        std::vector<XrActionSuggestedBinding> v;
-        for (auto& b : bs) { XrPath p; if (XR_SUCCEEDED(xrStringToPath(instance, b.path, &p))) v.push_back({b.a, p}); }
-        XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
-        sb.interactionProfile = prof; sb.countSuggestedBindings = (uint32_t)v.size(); sb.suggestedBindings = v.data();
-        XrResult r = xrSuggestInteractionProfileBindings(instance, &sb);
-        if (XR_FAILED(r)) LOG("bindings for %s not accepted (%d)", profile, (int)r);
+    // suggested bindings per controller (device.h)
+    auto action = [&](Act a) {
+        switch (a) {
+            case Act::Aim: return aAim; case Act::Grip: return aGrip; case Act::Select: return aSelect; case Act::Squeeze: return aSqueeze;
+            case Act::Stick: return aStick; case Act::Menu: return aMenu; case Act::Context: return aContext;
+        }
+        return aAim;
     };
-    const char* L = "/user/hand/left/input/"; const char* R = "/user/hand/right/input/";
-    std::vector<std::string> s; s.reserve(64);    // backing storage for the path strings (no reallocation: pointers stay valid)
-    auto pr = [&](const std::string& x) { s.push_back(x); return s.back().c_str(); };
-    suggest("/interaction_profiles/khr/simple_controller", {
-        {aAim, pr(std::string(L) + "aim/pose")}, {aAim, pr(std::string(R) + "aim/pose")},
-        {aGrip, pr(std::string(L) + "grip/pose")}, {aGrip, pr(std::string(R) + "grip/pose")},
-        {aSelect, pr(std::string(L) + "select/click")}, {aSelect, pr(std::string(R) + "select/click")},
-        {aMenu, pr(std::string(L) + "menu/click")}, {aMenu, pr(std::string(R) + "menu/click")}});
-    suggest("/interaction_profiles/oculus/touch_controller", {
-        {aAim, pr(std::string(L) + "aim/pose")}, {aAim, pr(std::string(R) + "aim/pose")},
-        {aGrip, pr(std::string(L) + "grip/pose")}, {aGrip, pr(std::string(R) + "grip/pose")},
-        {aSelect, pr(std::string(L) + "trigger/value")}, {aSelect, pr(std::string(R) + "trigger/value")},
-        {aSqueeze, pr(std::string(L) + "squeeze/value")}, {aSqueeze, pr(std::string(R) + "squeeze/value")},
-        {aStick, pr(std::string(L) + "thumbstick")}, {aStick, pr(std::string(R) + "thumbstick")},
-        {aMenu, pr(std::string(L) + "x/click")}, {aMenu, pr(std::string(R) + "a/click")},
-        {aContext, pr(std::string(L) + "y/click")}, {aContext, pr(std::string(R) + "b/click")}});
-    suggest("/interaction_profiles/microsoft/motion_controller", {
-        {aAim, pr(std::string(L) + "aim/pose")}, {aAim, pr(std::string(R) + "aim/pose")},
-        {aGrip, pr(std::string(L) + "grip/pose")}, {aGrip, pr(std::string(R) + "grip/pose")},
-        {aSelect, pr(std::string(L) + "trigger/value")}, {aSelect, pr(std::string(R) + "trigger/value")},
-        {aSqueeze, pr(std::string(L) + "squeeze/click")}, {aSqueeze, pr(std::string(R) + "squeeze/click")},
-        {aStick, pr(std::string(L) + "thumbstick")}, {aStick, pr(std::string(R) + "thumbstick")},
-        {aMenu, pr(std::string(L) + "menu/click")}, {aMenu, pr(std::string(R) + "menu/click")},
-        {aContext, pr(std::string(L) + "thumbstick/click")}, {aContext, pr(std::string(R) + "thumbstick/click")}});
-    suggest("/interaction_profiles/valve/index_controller", {
-        {aAim, pr(std::string(L) + "aim/pose")}, {aAim, pr(std::string(R) + "aim/pose")},
-        {aGrip, pr(std::string(L) + "grip/pose")}, {aGrip, pr(std::string(R) + "grip/pose")},
-        {aSelect, pr(std::string(L) + "trigger/value")}, {aSelect, pr(std::string(R) + "trigger/value")},
-        {aSqueeze, pr(std::string(L) + "squeeze/value")}, {aSqueeze, pr(std::string(R) + "squeeze/value")},
-        {aStick, pr(std::string(L) + "thumbstick")}, {aStick, pr(std::string(R) + "thumbstick")},
-        {aMenu, pr(std::string(L) + "b/click")}, {aMenu, pr(std::string(R) + "b/click")},
-        {aContext, pr(std::string(L) + "a/click")}, {aContext, pr(std::string(R) + "a/click")}});
-    if (handInteraction)   // hands: the system's pinch (its "select") and grasp, as on its own UI
-        suggest("/interaction_profiles/ext/hand_interaction_ext", {
-            {aAim, pr(std::string(L) + "aim/pose")}, {aAim, pr(std::string(R) + "aim/pose")},
-            {aGrip, pr(std::string(L) + "grip/pose")}, {aGrip, pr(std::string(R) + "grip/pose")},
-            {aSelect, pr(std::string(L) + "aim_activate_ext/value")}, {aSelect, pr(std::string(R) + "aim_activate_ext/value")},
-            {aSqueeze, pr(std::string(L) + "grasp_ext/value")}, {aSqueeze, pr(std::string(R) + "grasp_ext/value")}});
+    for (const ControllerProfile* c : profiles) {
+        std::vector<XrActionSuggestedBinding> v;
+        for (const Bind& b : c->binds) {
+            XrPath p;
+            if (XR_SUCCEEDED(xrStringToPath(instance, (std::string("/user/hand/left/input/") + b.left).c_str(), &p))) v.push_back({action(b.act), p});
+            if (XR_SUCCEEDED(xrStringToPath(instance, (std::string("/user/hand/right/input/") + b.right).c_str(), &p))) v.push_back({action(b.act), p});
+        }
+        XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        xrStringToPath(instance, c->path, &sb.interactionProfile);
+        sb.countSuggestedBindings = (uint32_t)v.size(); sb.suggestedBindings = v.data();
+        XrResult r = xrSuggestInteractionProfileBindings(instance, &sb);
+        LOG("bindings for %s: %s (%d)", c->path, XR_SUCCEEDED(r) ? "ok" : "not accepted", (int)r);
+    }
     for (int i = 0; i < 2; ++i) {
         XrActionSpaceCreateInfo sc{XR_TYPE_ACTION_SPACE_CREATE_INFO}; sc.subactionPath = hands[i]; sc.poseInActionSpace.orientation.w = 1;
         sc.action = aAim; XRCHECK(xrCreateActionSpace(session, &sc, &aimSpace[i]));
@@ -369,12 +352,15 @@ void Headset::pollEvents(bool* quit) {
 }
 
 void Headset::readProfiles() {
-    XrPath hp = XR_NULL_PATH; xrStringToPath(instance, "/interaction_profiles/ext/hand_interaction_ext", &hp);
     for (int i = 0; i < 2; ++i) {
-        XrInteractionProfileState st{XR_TYPE_INTERACTION_PROFILE_STATE};
-        handProfile[i] = XR_SUCCEEDED(xrGetCurrentInteractionProfile(session, hands[i], &st)) && st.interactionProfile == hp && hp != XR_NULL_PATH;
+        XrInteractionProfileState st{XR_TYPE_INTERACTION_PROFILE_STATE}; char name[XR_MAX_PATH_LENGTH] = "none"; uint32_t n = 0;
+        if (XR_SUCCEEDED(xrGetCurrentInteractionProfile(session, hands[i], &st)) && st.interactionProfile != XR_NULL_PATH)
+            xrPathToString(instance, st.interactionProfile, sizeof name, &n, name);
+        handProfile[i] = std::strcmp(name, handProfileBindings().path) == 0;
+        touchModel[i] = false;
+        for (const auto& c : controllerProfiles()) if (std::strcmp(name, c.path) == 0) touchModel[i] = c.touchModel;
+        LOG("input: %s hand: %s", i == 0 ? "left" : "right", name);
     }
-    LOG("input: left %s, right %s", handProfile[0] ? "hand" : "controller", handProfile[1] ? "hand" : "controller");
 }
 
 void Headset::readHands(XrTime t, HandInput out[2]) {
@@ -450,8 +436,9 @@ bool Headset::frame(Interaction& ia, Renderer& r) {
         if (!firstTime) firstTime = fs.predictedDisplayTime;
         if (inputOverride) inputOverride(hin, head, (fs.predictedDisplayTime - firstTime) * 1e-9);
         ia.floorY = stage ? 0.f : -1.5f;                                 // local space: origin at the head, floor ~1.5 m below
-        ia.passthroughAvailable = passthroughLayer != XR_NULL_HANDLE;
-        if (ia.passthroughAvailable && ia.passthrough != passthroughOn) {          // the badge switched it: run the cameras only when shown
+        ia.passthroughAvailable = room.available;
+        for (int i = 0; i < 2; ++i) ia.touchModel[i] = touchModel[i];
+        if (room.layer && ia.passthrough != passthroughOn) {          // the badge switched it: run the cameras only when shown
             if (ia.passthrough) ptStart(passthrough); else ptPause(passthrough);
             passthroughOn = ia.passthrough;
         }
@@ -553,12 +540,12 @@ bool Headset::frame(Interaction& ia, Renderer& r) {
             layer.space = appSpace; layer.viewCount = 2; layer.views = pv; rendered = true;
         }
     }
-    // passthrough: the camera layer first, the app's image over it, blended by its alpha (premultiplied)
+    // passthrough: the camera layer first (or the runtime's own blending), the app's image over it, blended by its alpha (premultiplied)
     XrCompositionLayerPassthroughFB ptl{XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB}; ptl.layerHandle = passthroughLayer;
-    bool room = passthroughLayer && ia.passthrough;
-    if (room) layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    const bool showRoom = room.available && ia.passthrough;
+    if (showRoom) layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     std::vector<const XrCompositionLayerBaseHeader*> layers;
-    if (room) layers.push_back((XrCompositionLayerBaseHeader*)&ptl);
+    if (showRoom && room.layer) layers.push_back((XrCompositionLayerBaseHeader*)&ptl);
     if (rendered) layers.push_back((XrCompositionLayerBaseHeader*)&layer);
     // the UI's windows and popups over the scene, then the cursors on them
     std::vector<XrCompositionLayerQuad> quads; quads.reserve(24);
@@ -595,7 +582,7 @@ bool Headset::frame(Interaction& ia, Renderer& r) {
     }
     if (rendered && overRendered) layers.push_back((XrCompositionLayerBaseHeader*)&overLayer);   // the hands, over everything
     XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO}; ei.displayTime = fs.predictedDisplayTime;
-    ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE; ei.layerCount = (uint32_t)layers.size(); ei.layers = layers.data();
+    ei.environmentBlendMode = showRoom ? room.shown : room.hidden; ei.layerCount = (uint32_t)layers.size(); ei.layers = layers.data();
     xrEndFrame(session, &ei);
     return rendered;
 }
@@ -608,7 +595,7 @@ void Headset::destroy() {
     }
     overOk = false;
     for (auto& t : trackers) { if (t && destroyTracker) destroyTracker(t); t = XR_NULL_HANDLE; }
-    passthroughLayer = XR_NULL_HANDLE; passthrough = XR_NULL_HANDLE; passthroughOn = false;   // (destroyed with the session)
+    passthroughLayer = XR_NULL_HANDLE; passthrough = XR_NULL_HANDLE; passthroughOn = false; room = {};   // (destroyed with the session)
     for (Chain* c : {&uiBase, &uiFull, &cursorChain}) { if (c->sc) xrDestroySwapchain(c->sc); *c = Chain{}; }
     uiTried = false;
     for (int i = 0; i < 2; ++i) { if (aimSpace[i]) xrDestroySpace(aimSpace[i]); if (gripSpace[i]) xrDestroySpace(gripSpace[i]); aimSpace[i] = gripSpace[i] = XR_NULL_HANDLE; }

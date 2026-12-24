@@ -705,6 +705,8 @@ void Interaction::renderPointers(Renderer& r, const M4& vp, V3 eye) {
                 for (int k = 1; k < kHandJoints; ++k) if (name == jointName(k)) { *p = Pose{h.joints[k].pos, h.joints[k].rot, 1}; return true; }
                 return false;
             }, V3{0.86f, 0.88f, 0.92f}, 0.95f);
+        } else if (showControllers && !touchModel[i]) {
+            dot(h.grip.pos, V3{0.86f, 0.88f, 0.92f});              // never another maker's controller in your hand
         } else if (showControllers) {
             // the controller at its grip, its trigger, grip, stick and buttons moving as they are used
             ctrlModel[i].draw(r, h.grip, vp, eye, [&](const std::string& v) {

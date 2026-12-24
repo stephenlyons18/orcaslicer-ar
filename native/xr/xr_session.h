@@ -4,6 +4,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include "device.h"
 #include "gl.h"
 #include "interaction.h"
 #include "renderer.h"
@@ -61,10 +62,12 @@ private:
     XrSpace appSpace = XR_NULL_HANDLE, viewSpace = XR_NULL_HANDLE;
     XrSessionState state = XR_SESSION_STATE_UNKNOWN; bool sessionRunning = false;
     bool stage = false;              // floor-level tracking space
-    // passthrough (XR_FB_passthrough, Quest): a camera layer under the app's image, which is cleared to transparent
+    // passthrough (XR_FB_passthrough, Meta): a camera layer under the app's image, which is cleared to transparent
     XrPassthroughFB passthrough = XR_NULL_HANDLE; XrPassthroughLayerFB passthroughLayer = XR_NULL_HANDLE; bool passthroughOn = false;
     PFN_xrPassthroughStartFB ptStart = nullptr; PFN_xrPassthroughPauseFB ptPause = nullptr;
     void makePassthrough(bool enabled);
+    RoomView room;                   // how this headset shows the room (device.h)
+    std::vector<const ControllerProfile*> profiles;   // the controllers this runtime can know
     /** One eye: its swapchain images, a framebuffer and a depth buffer. Rendered with 4x multisampling: on Android through
      *  GL_EXT_multisampled_render_to_texture (resolved on chip, free on tiled GPUs like the Quest's), on desktop into
      *  multisampled buffers (msFbo) blitted to the image. */
@@ -86,7 +89,7 @@ private:
     /** Hand tracking (XR_EXT_hand_tracking; aim and pinch from XR_FB_hand_tracking_aim where there is one). */
     XrHandTrackerEXT trackers[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE}; bool handAim = false;
     /** XR_EXT_hand_interaction: the system's pinch / grasp as actions, while a hand (not a controller) is the input. */
-    bool handInteraction = false, handProfile[2] = {false, false};
+    bool handInteraction = false, handProfile[2] = {false, false}, touchModel[2] = {false, false};
     void readProfiles();
     PFN_xrLocateHandJointsEXT locateJoints = nullptr; PFN_xrDestroyHandTrackerEXT destroyTracker = nullptr;
     void makeHandTrackers(bool enabled);

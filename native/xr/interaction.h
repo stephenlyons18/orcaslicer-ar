@@ -124,6 +124,8 @@ public:
     /** Passthrough (the headset's cameras: your room behind the model and the UI). `passthroughAvailable` is set by the
      *  session; the badge's PASSTHROUGH button switches `passthrough`. */
     bool passthroughAvailable = false, passthrough = true;
+    /** The controller in this hand is the one our models show; any other is drawn as its ray and a dot. */
+    bool touchModel[2] = {false, false};
     /** "1:1", "1:4.2", "3:1": world size : real size. */
     std::string scaleText() const;
     /** Centre of the scale badge's TRUE SIZE / FIT VIEW button (world), for scripted tests. */

@@ -15,7 +15,8 @@ typedef struct OrcaArEye {
 
 /* A GL context is current for the first time (or a new one replaced it). */
 void orca_ar_gl_created(void);
-/* Draws the scene, transparent where nothing is. first: the frame's first eye. Changes GL state freely.
+/* Draws the scene over what the framebuffer holds: the caller clears its colour (transparent where the room should show,
+ * a background where the headset cannot show it). first: the frame's first eye. Changes GL state freely.
  * Returns 1 while something is animating. */
 int  orca_ar_draw_eye(const OrcaArEye *eye, int first);
 

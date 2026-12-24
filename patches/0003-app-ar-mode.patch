@@ -8,7 +8,7 @@ index 4e73c15..0405f3f 100644
      defaultConfig {
 -        applicationId = "org.orcaport.slicer"
 -        minSdk = 28
-+        applicationId = "org.orcaslicerar.quest"
++        applicationId = "org.orcaslicerar.app"
 +        minSdk = 29
          targetSdk = 34
          versionName = appVersion

@@ -1,18 +1,29 @@
 # OrcaSlicer AR
 
-OrcaSlicer in augmented reality for the Meta Quest 3S: the build plate stands in your room, and you move, scale, cut,
-paint, slice and print with your hands or the controllers, without a PC.
+OrcaSlicer for XR headsets: the build plate stands in your room, and you move, scale, cut, paint, slice and print with
+your hands or the controllers. On a standalone headset, no PC is needed.
 
 > **Early development. There is no working APK yet.** Unofficial; not affiliated with the OrcaSlicer team.
+
+## Headsets
+
+Built on OpenXR for any capable headset. Development and testing happen on a Meta Quest 3S.
+
+| Headset | State |
+| ------- | ----- |
+| Meta Quest 3S | test device; first run still to come |
+| Other Quests, Steam Frame, Pico, Android XR (the same APK) | expected to work; untested |
+| PC VR through SteamVR, including a Steam Machine with a headset | planned; needs a desktop build |
 
 ## Status
 
 | Part | State |
 | ---- | ----- |
-| Build toolchain (WSL / Linux) | toolchain installs; engine dependencies building |
+| Build toolchain (WSL / Linux) | works; engine dependencies building |
 | Engine side: per-eye drawing, hand rays, live preview (`patches/`, `native/engine/`) | written, not compiled yet |
 | Grab, slide, scale and turn gestures (logic only) | written, host-tested; not in an app yet |
-| Headset app: passthrough, plate in the room, hands, controllers, floating panel | written; native part compiles; never run |
+| Headset differences: 13 controller profiles, passthrough by layer or blend mode, or none | written, host-tested; not run on a headset |
+| Headset app: passthrough, plate in the room, hands, controllers, floating panel | written; compiles; never run |
 | Bambu LAN printing and monitoring | planned |
 
 ## Build
