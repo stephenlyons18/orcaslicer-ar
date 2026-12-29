@@ -134,6 +134,8 @@ public:
     bool passthroughAvailable = false, passthrough = true;
     /** The controller in this hand is the one our models show; any other is drawn as its ray and a dot. */
     bool touchModel[2] = {false, false};
+    /** Draws the headset's own model of what this hand holds; false: it has none now. */
+    std::function<bool(Renderer&, int hand, const M4& vp, V3 eye)> deviceModel;
     /** "1:1", "1:4.2", "3:1": world size : real size. */
     std::string scaleText() const;
     /** Shows how high the printer can print, as an outline over its bed; the badge's VOLUME button. */

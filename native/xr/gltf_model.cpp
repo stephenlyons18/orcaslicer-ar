@@ -1,5 +1,6 @@
 #include "gltf_model.h"
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #define CGLTF_IMPLEMENTATION
 #include "third_party/cgltf.h"
@@ -78,7 +79,7 @@ bool GltfModel::load(const std::vector<uint8_t>& glb, std::string* error) {
         if (!pos) continue;
         // unindexed triangles, as the renderer draws them
         size_t n = pr.indices ? pr.indices->count : pos->count;
-        Prim out; out.v.reserve(n * 8);
+        Prim out; out.v.reserve(n * 8); if (pr.material) out.material = (int)(pr.material - d->materials);
         bool skin = jo && we && meshes.size() && m == 0 && p == 0 && d->skins_count;
         for (size_t k = 0; k < n; ++k) {
             size_t i = pr.indices ? cgltf_accessor_read_index(pr.indices, k) : k;
@@ -114,20 +115,33 @@ bool GltfModel::load(const std::vector<uint8_t>& glb, std::string* error) {
             fade.push_back(std::max(0.f, std::min(1.f, (-0.01f - s) / 0.05f)));
         }
     }
-    // the base colour: a texture (the controllers) or a factor
-    if (d->materials_count) {
-        const cgltf_material& mt = d->materials[0];
-        if (mt.has_pbr_metallic_roughness) {
-            const float* f = mt.pbr_metallic_roughness.base_color_factor; baseColor = {f[0], f[1], f[2]};
-            const cgltf_texture* t = mt.pbr_metallic_roughness.base_color_texture.texture;
-            if (t && t->image && t->image->buffer_view) {
-                const cgltf_buffer_view* bv = t->image->buffer_view;
-                const uint8_t* src = (const uint8_t*)bv->buffer->data + bv->offset; int w, h, c;
-                if (uint8_t* px = stbi_load_from_memory(src, (int)bv->size, &w, &h, &c, 4)) {
-                    image.assign(px, px + (size_t)w * h * 4); imageW = w; imageH = h; stbi_image_free(px);
-                }
-            }
+    // the base colour: a factor, times a texture where there is one
+    materials.resize(d->materials_count);
+    for (size_t k = 0; k < d->materials_count; ++k) {
+        const cgltf_material& mt = d->materials[k]; Material& o = materials[k];
+        if (!mt.has_pbr_metallic_roughness) continue;
+        const float* f = mt.pbr_metallic_roughness.base_color_factor; o.color = {std::pow(f[0], 1 / 2.2f), std::pow(f[1], 1 / 2.2f), std::pow(f[2], 1 / 2.2f)};      // linear there, as a picture's here
+        const cgltf_texture* t = mt.pbr_metallic_roughness.base_color_texture.texture;
+        if (!t || !t->image) continue;
+        const uint8_t* src = nullptr; size_t size = 0; void* decoded = nullptr;
+        if (t->image->buffer_view) { src = (const uint8_t*)t->image->buffer_view->buffer->data + t->image->buffer_view->offset; size = t->image->buffer_view->size; }
+        else if (const char* c = t->image->uri ? std::strstr(t->image->uri, ";base64,") : nullptr) {
+            c += 8; size = std::strlen(c) / 4 * 3;
+            if (size > 2 && c[std::strlen(c) - 1] == '=') size -= c[std::strlen(c) - 2] == '=' ? 2 : 1;
+            if (cgltf_load_buffer_base64(&opt, size, c, &decoded) == cgltf_result_success) src = (const uint8_t*)decoded;
         }
+        int w, h, c;
+        if (uint8_t* px = src ? stbi_load_from_memory(src, (int)size, &w, &h, &c, 4) : nullptr) { o.image.assign(px, px + (size_t)w * h * 4); o.w = w; o.h = h; stbi_image_free(px); }
+        std::free(decoded);
+    }
+    // nodes that are not in the scene to show are not drawn
+    if (d->scene) {
+        std::vector<char> in(nodes.size(), 0);
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            const cgltf_node* top = &d->nodes[i]; while (top->parent) top = top->parent;
+            for (size_t k = 0; k < d->scene->nodes_count; ++k) if (d->scene->nodes[k] == top) in[i] = 1;
+        }
+        for (size_t i = 0; i < nodes.size(); ++i) if (!in[i]) nodes[i].mesh = -1;
     }
     cgltf_free(d);
     return !nodes.empty() ? true : fail("glTF without nodes");
@@ -144,9 +158,12 @@ M4 GltfModel::world(int i, const std::vector<Node>& ns) const {
     return m;
 }
 
+int GltfModel::node(const std::string& name) const { for (size_t i = 0; i < nodes.size(); ++i) if (nodes[i].name == name) return (int)i; return -1; }
+void GltfModel::place(int i, const Pose& p, bool seen) { if (i < 0 || i >= (int)nodes.size()) return; Node& n = nodes[i]; n.t = p.pos; n.r = p.rot; n.s = {1, 1, 1}; n.seen = seen; }
+
 void GltfModel::prepare(Renderer& r) {
     for (auto& mesh : meshes) for (auto& p : mesh) if (!p.gpu.vao || !glIsVertexArray(p.gpu.vao)) r.uploadMesh(p.gpu, p.v, 1, 8);
-    if (!image.empty() && (!tex || !glIsTexture(tex))) tex = r.makeTexture(imageW, imageH, image.data());
+    for (auto& m : materials) if (!m.image.empty() && (!m.tex || !glIsTexture(m.tex))) m.tex = r.makeTexture(m.w, m.h, m.image.data());
 }
 
 void GltfModel::draw(Renderer& r, const Pose& pose, const M4& vp, V3 eye, const std::function<float(const std::string&)>& value) {
@@ -155,7 +172,7 @@ void GltfModel::draw(Renderer& r, const Pose& pose, const M4& vp, V3 eye, const 
     // visual responses: each value node between its min and max nodes
     std::vector<Node> ns = nodes;
     const std::string suffix = "_value";
-    for (Node& n : ns) {
+    if (value) for (Node& n : ns) {
         if (n.name.size() <= suffix.size() || n.name.compare(n.name.size() - suffix.size(), suffix.size(), suffix)) continue;
         std::string base = n.name.substr(0, n.name.size() - suffix.size());
         const Node *lo = nullptr, *hi = nullptr;
@@ -167,8 +184,10 @@ void GltfModel::draw(Renderer& r, const Pose& pose, const M4& vp, V3 eye, const 
     M4 root = fromPose(Pose{pose.pos, pose.rot, 1});
     for (size_t i = 0; i < ns.size(); ++i) {
         if (ns[i].mesh < 0) continue;
+        bool seen = ns[i].seen; for (int p = ns[i].parent; p >= 0 && seen; p = ns[p].parent) seen = ns[p].seen;
+        if (!seen) continue;
         M4 m = mul(root, world((int)i, ns));
-        for (auto& p : meshes[ns[i].mesh]) r.drawMesh(p.gpu, m, vp, eye, tex ? V3{1, 1, 1} : baseColor, 1.f, tex);
+        for (auto& p : meshes[ns[i].mesh]) { const Material* mt = p.material >= 0 ? &materials[p.material] : nullptr; r.drawMesh(p.gpu, m, vp, eye, mt ? mt->color : V3{1, 1, 1}, 1.f, mt ? mt->tex : 0); }
     }
 }
 

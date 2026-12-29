@@ -68,6 +68,7 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Several plates: slice all, export each | panel; the plate by ray | sim, once by hand |
 | An opened G-code file | shown on the plate; **missing:** exporting or sending it again | sim, once by hand |
 | G-code preview, layer slider | native: the print stands on the plate; hold it to put its top layer there, by ray or by hand, layer by layer with the stick; the window's slider follows | sim |
+| The headset's own models of its controllers, when no camera shows the real ones | native, where the headset offers them; else our Touch models, or a dot | sim |
 | Calibration prints | panel | no |
 | Send to a printer, start and watch a print | missing for Bambu over the LAN (B8, B9) | |
 

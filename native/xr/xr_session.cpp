@@ -62,6 +62,11 @@ bool Headset::create(const PlatformInit& p, const char* appName, std::string* er
     if (handAim) enable.push_back(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
     handInteraction = kHandTracking && hasExtension(exts, XR_EXT_HAND_INTERACTION_EXTENSION_NAME);
     if (handInteraction) enable.push_back(XR_EXT_HAND_INTERACTION_EXTENSION_NAME);
+    renderModelsOn = hasExtension(exts, XR_EXT_RENDER_MODEL_EXTENSION_NAME) && hasExtension(exts, XR_EXT_INTERACTION_RENDER_MODEL_EXTENSION_NAME);
+    if (renderModelsOn) {
+        enable.push_back(XR_EXT_RENDER_MODEL_EXTENSION_NAME); enable.push_back(XR_EXT_INTERACTION_RENDER_MODEL_EXTENSION_NAME);
+        if (hasExtension(exts, XR_EXT_UUID_EXTENSION_NAME)) enable.push_back(XR_EXT_UUID_EXTENSION_NAME);      // it belongs to them, and to core OpenXR 1.1
+    }
     perfSettings = hasExtension(exts, XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
     if (perfSettings) enable.push_back(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
 #ifdef __ANDROID__
@@ -132,6 +137,7 @@ bool Headset::create(const PlatformInit& p, const char* appName, std::string* er
     rs.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW; xrCreateReferenceSpace(session, &rs, &viewSpace);
     if (!makeSwapchains()) return fail("Could not create the eye images");
     if (!makeActions()) return fail("Could not set up the controllers");
+    if (renderModelsOn) renderModelsOn = renderModels.start(instance, session, hands);
     makeHandTrackers(handExt);
     askForSpeed();
     LOG("runtime %s, system %s, %dx%d per eye, %s space", runtimeName.c_str(), systemName.c_str(), eyes[0].w, eyes[0].h,
@@ -381,6 +387,8 @@ void Headset::pollEvents(bool* quit) {
             }
         } else if (ev.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
             readProfiles();
+        } else if (ev.type == XR_TYPE_EVENT_DATA_INTERACTION_RENDER_MODELS_CHANGED_EXT) {
+            renderModels.changed();
         } else if (ev.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             if (quit) *quit = true;
         }
@@ -471,12 +479,13 @@ bool Headset::frame(Interaction& ia, Renderer& r) {
             if (!placing) { placing = true; placeFrom = head; if (onPlaced) onPlaced(placeFrom); }
             if (ia.hasScene() || ia.plate) { ia.placeModel(placeFrom); needsPlacement = placing = false; }
         }
-        HandInput hin[2]; readHands(fs.predictedDisplayTime, hin);
+        HandInput hin[2]; readHands(fs.predictedDisplayTime, hin); renderModels.locate(appSpace, fs.predictedDisplayTime);
         if (!firstTime) firstTime = fs.predictedDisplayTime;
         if (inputOverride) inputOverride(hin, head, (fs.predictedDisplayTime - firstTime) * 1e-9);
         ia.floorY = stage ? 0.f : -1.5f;                                 // local space: origin at the head, floor ~1.5 m below
         ia.passthroughAvailable = room.available;
         for (int i = 0; i < 2; ++i) ia.touchModel[i] = touchModel[i];
+        if (renderModelsOn && !ia.deviceModel) ia.deviceModel = [this](Renderer& rr, int hand, const M4& vp, V3 eye) { return renderModels.draw(rr, hand, vp, eye); };
         if (room.layer && ia.passthrough != passthroughOn) {          // the badge switched it: run the cameras only when shown
             if (ia.passthrough) ptStart(passthrough); else ptPause(passthrough);
             passthroughOn = ia.passthrough;
@@ -640,6 +649,7 @@ void Headset::destroy() {
     for (int i = 0; i < 2; ++i) { if (aimSpace[i]) xrDestroySpace(aimSpace[i]); if (gripSpace[i]) xrDestroySpace(gripSpace[i]); aimSpace[i] = gripSpace[i] = XR_NULL_HANDLE; }
     if (appSpace) xrDestroySpace(appSpace); if (viewSpace) xrDestroySpace(viewSpace); appSpace = viewSpace = XR_NULL_HANDLE;
     if (actionSet) xrDestroyActionSet(actionSet); actionSet = XR_NULL_HANDLE; aHaptic = XR_NULL_HANDLE;
+    renderModels.stop();
     if (session) xrDestroySession(session); session = XR_NULL_HANDLE;
     if (instance) xrDestroyInstance(instance); instance = XR_NULL_HANDLE;
     sessionRunning = false;

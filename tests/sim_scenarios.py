@@ -11,8 +11,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from sim import Sim, rotate
 
 HEADSETS = ("quest3s", "blend", "vr")     # Meta passthrough; standard blending and core controllers; no view of the room
-NEEDS = {"hands": "hands", "object_hand": "hands", "paint_hand": "hands", "typing": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "grip", "tracking_loss": "grip", "system_menu": "grip"}
-LACKS = {"vr": {"hands", "grip"}}         # its controllers have a trigger and a menu button, nothing else
+NEEDS = {"hands": "hands", "object_hand": "hands", "paint_hand": "hands", "typing": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "grip", "tracking_loss": "grip", "system_menu": "grip", "device_models": "models"}
+LACKS = {"vr": {"hands", "grip", "models"}, "quest3s": {"models"}}         # vr: its controllers have a trigger and a menu button, nothing else. models: the headset's own ones
 MENU = {"blend": "primary/click"}         # the button that is "menu" there
 FLOOR = {"vr": 1.6}                       # without a floor level the app counts heights from the head at the start
 # in the order of the app's list; the bed's model from front to back in mm (its STL file, across the middle)
@@ -115,6 +115,23 @@ def frange(a, b, n): return [a + (b - a) * (i + 0.5) / n for i in range(n)]
 
 
 # ---- scenarios
+
+def device_models(s):
+    """In a drawn room the headset's own models of its controllers are seen, their parts where it says; what it hides is not drawn. In the real room there are none."""
+    s.wait(lambda: s.log().count("controller model: loaded, 2 moving parts") == 2, 10, "both models"); s.head(0, 1.6, 0.3); s.controllers()
+    def seen(name):
+        s.at("R", (0.1, 1.5, -0.1)); s.aim("R", (0.1, 1.2, -2)); s.frames(6); s.shot(f"{s.out}/{s.headset}-{name}.png"); w, h, d = s.picture; found = {"red": [], "green": [], "magenta": []}
+        for y in range(0, h, 2):
+            for x in range(0, w, 2):
+                r, g, b = d[(y * w + x) * 4:(y * w + x) * 4 + 3]; c = "red" if r > 90 and g < r / 3 and b < r / 3 else "green" if g > 90 and r < g / 3 and b < g / 3 else "magenta" if r > 90 and b > 90 and g < r / 3 else None
+                if c: found[c].append((x, y))
+        return found
+    a = seen("models-room"); check(len(a["red"]) < 30, "a model over the real controller"); s.controllers(); s.face(); s.badge(1); time.sleep(0.5); s.head(0, 1.6, 0.3)
+    b = seen("models"); check(len(b["red"]) > 100 and len(b["green"]) > 30, f"the model is not there: {[(k, len(v)) for k, v in b.items()]}"); check(len(b["magenta"]) < 5, "a part that the headset hides")
+    s.press("R", "trigger"); s.frames(4); c = seen("models-pressed"); s.release("R", "trigger"); top = lambda f: sum(y for _, y in f["green"]) / max(1, len(f["green"])); check(abs(top(b) - top(c)) > 4, f"the trigger did not move: {top(b)}, {top(c)}")
+    s.bare(); s.frames(6); s.shot(None); w, h, d = s.picture; check(sum(d[i] > 90 and d[i + 1] < d[i] / 3 and d[i + 2] < d[i] / 3 for i in range(0, w * h * 4, 16)) < 30, "a controller's model in a bare hand")
+    s.controllers(); s.face(); s.badge(1); s.face()
+
 
 def placed(s):
     """The plate on a table in front of the viewer, the panel above it, both from where the viewer stood at the start."""
@@ -720,7 +737,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, objects, plates, svg, slicing, cancel, outdated, two_nozzles, window, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, objects, plates, svg, slicing, cancel, outdated, two_nozzles, window, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
 
 
 def main():
