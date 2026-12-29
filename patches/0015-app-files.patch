@@ -1,0 +1,67 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+index ce455dc..32c7eb8 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+@@ -37,6 +37,8 @@ class AppState(ctx: Context) {
+     var startup by mutableStateOf("Starting…")
+     var startupError by mutableStateOf<String?>(null)
+     var ready by mutableStateOf(false)
++    /** ready, and an unsaved project of an earlier session was looked for: files handed over at the start can be loaded */
++    var settled by mutableStateOf(false)
+     var firstRun by mutableStateOf(false)
+     var version by mutableStateOf("")
+ 
+@@ -506,6 +508,7 @@ class AppState(ctx: Context) {
+             if (!firstRun) runCatching { engine.obj("project.restore_check") }.getOrNull()?.takeIf { it.optBoolean("available") }?.let {
+                 menuDialog = JSONObject().put("ui", "restore").put("title", it.optString("title")).put("text", it.optString("message"))
+             }
++            settled = true
+             // GUI_App::on_init_inner: filament presets a profile update moved away from their printers (not after the wizard)
+             if (!firstRun) call("presets.migrate_legacy", jobj("by_user" to false))
+             if (!org.orcaport.mobile.prepare.GLView.ar) checkUpdates(false)   // it would offer the phone app this one is built from
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/DataFolderProvider.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/DataFolderProvider.kt
+index b874d1a..04259da 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/DataFolderProvider.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/DataFolderProvider.kt
+@@ -12,8 +12,10 @@ import java.io.File
+ 
+ /** OrcaSlicer's data folder (presets, logs, app config) as a root of the system file manager, the way the desktop's
+  *  desktop_open_datadir_folder shows it in Explorer / Finder. Document ids: "root", then "root/<relative path>". */
+-class DataFolderProvider : DocumentsProvider() {
+-    private val base: File get() = File(context!!.filesDir, "OrcaSlicer")
++open class DataFolderProvider : DocumentsProvider() {
++    protected open val base: File get() = File(context!!.filesDir, "OrcaSlicer")
++    protected open val title: String get() = context!!.applicationInfo.loadLabel(context!!.packageManager).toString()
++    protected open val summary get() = "Configuration folder"
+ 
+     private fun file(id: String): File {
+         val f = File(base, id.removePrefix("root").removePrefix("/")).canonicalFile
+@@ -26,8 +28,8 @@ class DataFolderProvider : DocumentsProvider() {
+ 
+     override fun queryRoots(projection: Array<out String>?): Cursor = MatrixCursor(projection ?: ROOT).apply {
+         newRow().add(Root.COLUMN_ROOT_ID, "orca").add(Root.COLUMN_DOCUMENT_ID, "root")
+-            .add(Root.COLUMN_TITLE, context!!.applicationInfo.loadLabel(context!!.packageManager).toString())
+-            .add(Root.COLUMN_SUMMARY, "Configuration folder")
++            .add(Root.COLUMN_TITLE, title)
++            .add(Root.COLUMN_SUMMARY, summary)
+             .add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE or Root.FLAG_SUPPORTS_IS_CHILD)
+             .add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
+     }
+@@ -39,7 +41,7 @@ class DataFolderProvider : DocumentsProvider() {
+                 "json", "ini", "conf", "log", "cereal", "0", "1", "2" -> "text/plain"; else -> "application/octet-stream" }
+         var flags = Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_RENAME
+         flags = flags or if (dir) Document.FLAG_DIR_SUPPORTS_CREATE else Document.FLAG_SUPPORTS_WRITE
+-        c.newRow().add(Document.COLUMN_DOCUMENT_ID, id(f)).add(Document.COLUMN_DISPLAY_NAME, if (f == base) "OrcaSlicer" else f.name)
++        c.newRow().add(Document.COLUMN_DOCUMENT_ID, id(f)).add(Document.COLUMN_DISPLAY_NAME, if (id(f) == "root") base.name else f.name)
+             .add(Document.COLUMN_MIME_TYPE, mime).add(Document.COLUMN_SIZE, if (dir) null else f.length())
+             .add(Document.COLUMN_LAST_MODIFIED, f.lastModified()).add(Document.COLUMN_FLAGS, flags)
+     }
+@@ -48,7 +50,7 @@ class DataFolderProvider : DocumentsProvider() {
+         MatrixCursor(projection ?: DOC).apply { row(this, file(documentId)) }
+ 
+     override fun queryChildDocuments(parentDocumentId: String, projection: Array<out String>?, sortOrder: String?): Cursor =
+-        MatrixCursor(projection ?: DOC).apply { file(parentDocumentId).listFiles()?.sortedBy { it.name }?.forEach { row(this, it) } }
++        MatrixCursor(projection ?: DOC).apply { (file(parentDocumentId).listFiles() ?: throw java.io.FileNotFoundException("no access")).sortedBy { it.name }.forEach { row(this, it) } }
+ 
+     override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor =
+         ParcelFileDescriptor.open(file(documentId), ParcelFileDescriptor.parseMode(mode))

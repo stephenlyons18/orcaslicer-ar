@@ -41,6 +41,7 @@ public:
     /** Handles runtime events; sets `quit` when the session ends or the runtime asks the app to exit. */
     void pollEvents(bool* quit);
     bool running() const { return sessionRunning; }
+    bool focused() const { return state == XR_SESSION_STATE_FOCUSED; }     // false: the system's menu is open, or the headset is off
     /** Renders one frame (both eyes) when the runtime wants one; returns false if nothing was rendered. */
     bool frame(Interaction& ia, Renderer& r);
     void destroy();

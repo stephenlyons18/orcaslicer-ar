@@ -6,7 +6,7 @@
 
 Each headset starts the app once. A scenario fails on a wrong result, a crash, or anything the OpenXR specification forbids.
 It says nothing about speed or feel on a real headset. The app gets its settings from here (PRINTERS), as after its wizard."""
-import argparse, json, math, os, re, subprocess, sys, time
+import argparse, json, math, os, re, struct, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 from sim import Sim, rotate
 
@@ -464,6 +464,85 @@ def typing(s):
 VIEW = (0.33, 0.2, 0.98, 0.72)            # the 3D view in the panel, clear of its buttons
 
 
+def edit(s, what):
+    """The window's Edit menu."""
+    y = {"undo": 0.041, "copy": 0.222, "paste": 0.283, "delete": 0.343, "delete all": 0.402, "clone": 0.463, "select all": 0.585}[what]
+    s.controllers(); s.face(); s.tap(0.075, 0.027); time.sleep(0.7); s.tap(0.03, 0.042); time.sleep(0.7); s.tap(0.19, y); time.sleep(0.8)
+
+
+def everything(s): edit(s, "select all"); return s.selected()
+
+
+def size(b): return [round(b[k + 3] - b[k], 2) for k in range(3)]
+
+
+def objects(s):
+    """Clone, copy, paste and delete from the window show on the plate in the room, and are undone."""
+    a = everything(s); edit(s, "clone"); s.panel_shot(f"{s.out}/{s.headset}-clone.png", step=2); s.tap(0.68, 0.613); time.sleep(1.5)
+    b = size(everything(s)); check(abs(min(b[:2]) - 25.6) < 0.01 and 51 < max(b[:2]) < 70, f"two cubes side by side: {b}"); look(s); s.shot(f"{s.out}/{s.headset}-clone-room.png", step=2)
+    s.undo(); s.undo(); near(everything(s), a, 0.01, "after undoing the clone and its arranging")          # two steps on the desktop too
+    edit(s, "copy"); edit(s, "paste"); time.sleep(0.5); b = size(everything(s)); check(max(b[:2]) > 26, f"a pasted cube beside the first: {b}")
+    s.undo(); near(everything(s), a, 0.01, "after undoing the paste")
+    edit(s, "delete"); check(everything(s)[5] == 0, f"the cube is still there: {s.selected()}"); s.undo(); near(everything(s), a, 0.01, "after undoing the deletion")
+
+
+def plate_button(s, k, plate=0):
+    """The small buttons beside a plate, by ray: 0 remove, 1 orient, 2 arrange, 3 lock, 4 settings, 5 to the front (Viewport.cpp, for a bed of 256 mm)."""
+    look(s); tap_at(s, (270 + 307.2 * plate, 241.9 - 26.88 * k, 0)); time.sleep(0.8)
+
+
+def plates(s):
+    """A second plate stands in front of the wearer, the first beside it. The buttons beside them work by ray. A removed plate leaves its objects, as on the desktop."""
+    a = everything(s); s.controllers(); s.face(); s.tap(0.383, 0.138); time.sleep(1.5); look(s); s.shot(f"{s.out}/{s.headset}-plates.png", step=2); check(everything(s)[5] == 0, "the new plate is not empty")
+    plate_button(s, 0, -1); look(s); s.shot(f"{s.out}/{s.headset}-plates-removed.png", step=2); check(everything(s)[5] == 0, "the cube is on the plate that is left")
+    look(s); tap_at(s, (128 + 307.2, 128, 25.6)); s.becomes(shifted(a, 307.2, 0), 0.01, "the cube beside the plate that is left")
+    s.undo(); s.undo(); near(everything(s), a, 0.01, "the cube after undoing both")
+
+
+def solid(x, y, z):
+    """A block as an STL, and as an OBJ."""
+    v = [(a, b, c) for a in (0, x) for b in (0, y) for c in (0, z)]
+    t = [f for a, b, c, d in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)) for f in ((a, b, c), (a, c, d))]
+    return (bytes(80) + struct.pack("<I", len(t)) + b"".join(struct.pack("<12fH", 0, 0, 0, *v[a], *v[b], *v[c], 0) for a, b, c in t),
+            ("".join("v %g %g %g\n" % p for p in v) + "".join("f %d %d %d\n" % (a + 1, b + 1, c + 1) for a, b, c in t)).encode())
+
+
+def put(s, name, data):
+    """A file alone in the app's Models folder, copied as a computer does it: not by the app's own user."""
+    m = f"/sdcard/Android/media/{s.PACKAGE}/Models"; s.adb("shell", f"rm -f {m}/*")
+    subprocess.run([s.adb_exe, "-s", s.SERIAL, "shell", "-T", f"su 2000 sh -c 'cat > {m}/{name}'"], input=data, check=True)
+
+
+def file_menu(s, what):
+    y = {"new": 0.042, "open": 0.1, "save": 0.163, "import": 0.345}[what]
+    s.controllers(); s.face(); s.tap(0.03, 0.027); time.sleep(0.7); s.tap(0.04, y); time.sleep(0.7)
+    if what == "import": s.tap(0.25, 0.345); time.sleep(1)
+
+
+def bring(s, name, data):
+    put(s, name, data); file_menu(s, "import"); s.tap(0.45, 0.264); time.sleep(0.4); s.panel_shot(f"{s.out}/{s.headset}-files.png", step=2); s.tap(0.81, 0.83); time.sleep(2)
+
+
+def svg(s):
+    """A drawing from a file is embossed on the object, as on the desktop."""
+    a = everything(s)
+    bring(s, "sign.svg", b'<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" viewBox="0 0 20 20"><path d="M10 0 L20 20 L0 20 Z"/></svg>'); time.sleep(1)
+    b = s.selected(); near(size(b), (20, 20, 10), 0.02, "the drawing's size"); check(abs(b[2] - 25.6) < 0.05, f"it stands on the cube: {b}"); look(s); s.shot(f"{s.out}/{s.headset}-svg.png", step=1)
+    s.controllers(); s.face(); s.tap(0.607, 0.9); time.sleep(0.5); s.undo(); near(everything(s), a, 0.01, "after one undo")
+
+
+def files(s):
+    """Models from the headset's storage at their true size; a project saved, and opened again as it was."""
+    stl, obj = solid(30, 20, 10); put(s, "x", b""); file_menu(s, "new"); time.sleep(1); s.panel_shot(f"{s.out}/{s.headset}-files-new.png", step=2)
+    s.tap(0.62, 0.626); time.sleep(1.5); check(everything(s)[5] == 0, "a new project is not empty")          # "Would you like to save?" No
+    bring(s, "block.stl", stl); near(size(s.selected()), (30, 20, 10), 0.01, "the STL's size"); bring(s, "part.obj", obj); near(size(s.selected()), (30, 20, 10), 0.01, "the OBJ's size")
+    b = everything(s); bring(s, "cone.step", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cone.step"), "rb").read()); s.tap(0.677, 0.76)       # Orca's own question
+    s.wait(lambda: everything(s) != b, 15, "the STEP file on the plate"); b = everything(s); folder = f"/sdcard/Android/media/{s.PACKAGE}/Models"; s.adb("shell", f"rm -f {folder}/*")
+    file_menu(s, "save"); time.sleep(0.6); s.tap(0.81, 0.83); s.wait(lambda: ".3mf" in s.adb("shell", "ls", folder), 10, "the saved project")
+    file_menu(s, "new"); time.sleep(1); check(everything(s)[5] == 0, "a new project is not empty"); file_menu(s, "open"); time.sleep(1); s.tap(0.45, 0.264); time.sleep(2.5)
+    near(everything(s), b, 0.01, "the project opened again")
+
+
 def window(s):
     """Editing moves into the window and back: one model, one selection, one undo history. There the view turns, zooms with two hands
     like with two fingers, and the object is dragged."""
@@ -521,7 +600,32 @@ def running(s):
     a = s.status()["frames"]; time.sleep(0.4); return s.status()["frames"] > a + 3
 
 
-ORDER = [placed, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, window, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, leave]
+def launch(s, *how):
+    """Starts the app after the system ended it: its own settings stay, unlike start()."""
+    s.adb("shell", "am", "force-stop", s.PACKAGE); time.sleep(1); s.adb("logcat", "-c"); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.connect(30); s.wait(s.plate, 60, "the plate"); s.controllers(); s.face()
+
+
+def asked(s):
+    """Orca's question whether an unsaved project is to be restored."""
+    p = s.picture_of((0.33, 0.42, 0.55, 0.47)); return sum(v > 225 for v in p) > len(p) * 0.8
+
+
+def quit_from_menu(s):
+    """Work that was not saved outlives the app being ended from the system's menu."""
+    a = everything(s); check(a[5] > 0, "nothing to lose"); n = s.log().count("project set aside"); s.send("focus", 0); s.wait(lambda: s.log().count("project set aside") > n, 5, "the project set aside")
+    launch(s); s.wait(lambda: asked(s), 20, "the question"); s.panel_shot(f"{s.out}/{s.headset}-restore.png", step=2); s.tap(0.655, 0.547); time.sleep(2); s.ready(); near(everything(s), a, 0.01, "the restored project")
+
+
+def open_with(s):
+    """Another app hands over a model: the app starts with it on the plate; and once more while it runs. A project that was not saved is asked about first."""
+    put(s, "block.stl", solid(30, 20, 10)[0]); how = ("-a", "android.intent.action.VIEW", "-d", f"content://{s.PACKAGE}.models/document/root%2Fblock.stl", "-t", "application/octet-stream")
+    launch(s, *how); s.wait(lambda: asked(s) or s.selected()[5] > 0, 30, "a question or the model")
+    if asked(s): check(s.selected()[5] == 0, "the model did not wait for the answer"); s.tap(0.61, 0.547)          # No
+    s.ready(); s.wait(lambda: s.selected()[5] > 0, 20, "the model"); near(s.selected(), (113, 118, 0, 143, 138, 10), 0.01, "the model")
+    a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
+
+
+ORDER = [placed, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, objects, plates, svg, window, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
 
 
 def main():

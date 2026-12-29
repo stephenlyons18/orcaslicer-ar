@@ -1,0 +1,31 @@
+diff --git a/mobile/core/src/Project.cpp b/mobile/core/src/Project.cpp
+index 516131b..c402826 100644
+--- a/mobile/core/src/Project.cpp
++++ b/mobile/core/src/Project.cpp
+@@ -936,9 +936,9 @@ static json plate_delete(const json &a)
+     if (p.plates.size() <= 1) return p.state();
+     p.take_snapshot("Delete Plate");
+     Model &m = p.model();
+-    // PartPlateList::delete_plate: its objects are deleted, later plates move one slot back
+-    std::set<int, std::greater<int>> objs;
+-    for (auto &[o, inst] : p.plates[i].instances) objs.insert(o);
++    // PartPlateList::delete_plate: its objects stay, beside the plates (set_pos_and_size); later plates move one slot back
++    const Vec3d origin = p.plate_origin(i);
++    const std::set<std::pair<int, int>> left = p.plates[i].instances;
+     std::vector<Vec3d> old_origins;
+     for (size_t k = 0; k < p.plates.size(); ++k) old_origins.push_back(p.plate_origin(int(k)));
+     std::vector<std::set<std::pair<int, int>>> members;
+@@ -953,7 +953,12 @@ static json plate_delete(const json &a)
+         if (d.norm() > EPSILON)
+             for (auto &[o, inst] : members[k]) m.objects[o]->instances[inst]->set_offset(m.objects[o]->instances[inst]->get_offset() + d);
+     }
+-    for (int o : objs) m.delete_object(size_t(o));
++    // PartPlateList::compute_origin_for_unprintable
++    const int n = int(p.plates.size()), cols = p.plate_cols();
++    const bool full = n == cols * cols;
++    const int slot = full ? n + cols - 1 : n, across = full ? cols + 1 : cols;
++    const Vec3d d = Vec3d((slot % across) * p.plate_stride_x(), -(slot / across) * p.plate_stride_y(), 0.) - origin;
++    for (auto &[o, inst] : left) m.objects[o]->instances[inst]->set_offset(m.objects[o]->instances[inst]->get_offset() + d);
+     p.selection.clear();
+     p.current_plate = std::min(i, int(p.plates.size()) - 1);
+     p.changed();

@@ -35,7 +35,7 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Assemble (by measuring) | ray, panel | no |
 | Brim ears | ray: tap to add, drag to move | seen |
 | Text | ray: slide it over the surface; the words on the panel | sim |
-| SVG | ray, panel; needs a file (B6) | no |
+| SVG | ray, panel | sim |
 | Variable layer height | native: hold the object at a height, or with the ray, and it gets finer there; the height is shown | sim |
 | Simplify | panel, from the object's menu | seen (the panel) |
 | Assembly view | native: stands in the room without the bed, objects are moved as on the plate; its explosion slider is in the window only | sim |
@@ -50,12 +50,17 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Setup wizard, choosing printers | panel | seen |
 | Printer list, switching the printer | panel | sim |
 | Add primitives | panel | sim |
-| Import and save files (STL, 3MF, STEP, OBJ, SVG) | panel; opens the headset's own file window | no |
+| Import and save files (STL, 3MF, STEP, OBJ, SVG) | panel: a file window of our own, with the app's Models folder and the folders you allowed (allowing one opens the headset's own window, once) | sim |
+| Import ZIP archives, AMF, configs | panel, the same window | no |
+| Open with, share: a model from the browser or the headset's file window | native; after Orca's question about an unsaved project | sim (open with) |
+| Restore an unsaved project | panel; set aside when the headset's menu opens too, as the app is often quit from there | sim |
+| Clone, copy, paste, delete, select all | panel; seen on the plate in the room | sim |
+| Plates: add, remove | panel, or the small buttons beside a plate by ray; a removed plate's objects stay beside the plates | sim |
 | Undo, redo | panel | sim (undo) |
 | Typing text and numbers | native: a keyboard in front of the window, by ray or with the fingertips; numbers get a number pad | sim |
 | Typing in web pages (setup wizard, a printer's own page) | the same keyboard | no |
 | Process, filament and printer settings | panel | no |
-| Arrange, orient, split, instances, plates | panel | no |
+| Arrange, orient, split, instances; the other plate buttons (lock, settings, to the front) | panel; the plate buttons by ray | no |
 | Slice, G-code preview, layer slider, export | panel; the preview is drawn on the plate | no |
 | Calibration prints | panel | no |
 | Send to a printer, start and watch a print | missing for Bambu over the LAN (B8, B9) | |
