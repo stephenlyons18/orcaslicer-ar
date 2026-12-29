@@ -309,8 +309,8 @@ def look(s): s.head(0, 1.38, -0.42, 0, -0.75); s.at("R", (0.25, 1.4, -0.4)); s.f
 def tap_at(s, p): s.aim("R", s.room(p)); s.frames(6); s.click("R"); time.sleep(0.5)
 
 
-def ray_drag(s, *way):
-    s.aim("R", s.room(way[0])); s.frames(6); s.press("R", "trigger"); s.frames(3)
+def ray_drag(s, *way, rest=0):
+    s.aim("R", s.room(way[0])); s.frames(6); s.press("R", "trigger"); s.frames(3); time.sleep(rest)
     for p, q in zip(way, way[1:]):
         for i in range(1, 9): s.aim("R", s.room([u + (v - u) * i / 8 for u, v in zip(p, q)])); s.frames(1)
     s.frames(4); s.release("R", "trigger"); time.sleep(0.5)
@@ -320,10 +320,12 @@ def handles(s):
     """The desktop's handles by ray: an arrow moves along its own axis only, the ring turns in steps, the top handle makes it lower, a face goes onto the plate."""
     a = s.selected(); c = middle(a)
     tool(s, "Move"); look(s); ray_drag(s, (150, 128, 12.8), (170, 128, 12.8)); b = s.selected(); near(b, shifted(a, b[0] - a[0], 0), 0.011, "moved off its axis")
-    check(17 < b[0] - a[0] < 23, f"the arrow was dragged 20 mm, the object went {b[0] - a[0]:.1f}"); s.undo(); s.becomes(a, 0.01, "the object after one undo"); tool(s, "Rotate"); look(s)
-    k = 31.2 * math.sqrt(0.5); ray_drag(s, (159.2, 128, 12.8), (128 + 28.8, 128 + 11.9, 12.8), (128 + k, 128 + k, 12.8)); w = 12.8 * math.sqrt(2)
+    check(17 < b[0] - a[0] < 23, f"the arrow was dragged 20 mm, the object went {b[0] - a[0]:.1f}")
+    ray_drag(s, (150 + b[0] - a[0], 128, 12.8), rest=1); check(s.selected() == b, f"a rest on the arrow moved the object or opened the menu: {s.selected()}")          # and it is no step to undo
+    s.undo(); s.becomes(a, 0.01, "the object after one undo"); tool(s, "Rotate"); look(s)
+    k = 31.2 * math.sqrt(0.5); ray_drag(s, (159.2, 128, 12.8), (128 + 28.8, 128 + 11.9, 12.8), (128 + k, 128 + k, 12.8), rest=1); w = 12.8 * math.sqrt(2)          # a rest before it turns is no long press
     s.becomes([c[0] - w, c[1] - w, 0, c[0] + w, c[1] + w, 25.6], 0.05, "turned by 45 degrees"); s.undo(); s.becomes(a, 0.01, "the object after one undo")
-    tool(s, "Scale"); look(s); ray_drag(s, (128, 128, 25.6), (128, 128, 15.6)); b = s.selected(); check(b[:5] == a[:5] and 12 < b[5] < 19, f"the top handle: {b}"); tool(s, "Lay on face"); look(s)
+    tool(s, "Scale"); look(s); ray_drag(s, (128, 128, 25.6), (128, 128, 15.6), rest=1); b = s.selected(); check(b[:5] == a[:5] and 12 < b[5] < 19, f"the top handle: {b}"); tool(s, "Lay on face"); look(s)
     tap_at(s, (128, 115.2, b[5] / 2)); w = b[5] / 2; s.becomes([c[0] - 12.8, c[1] - w, 0, c[0] + 12.8, c[1] + w, 25.6], 0.05, "its front on the plate"); s.undo(); s.becomes(b, 0.05, "not laid down")
     s.undo(); s.becomes(a, 0.01, "the object at the start")
 

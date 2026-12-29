@@ -404,8 +404,11 @@ struct App {
         // a press that rests opens the menu: on the empty plate, and on an object for a controller that has no button for it
         const bool rests = holdable ? ia.freeHands[holder].noContext && !holding && e == E::None && hold.phase() == P::Holding && hold.hands() == 1 : !hit(pressHit);
         if (pressed && rests && !dragging && !selectSent && (pressed_s += dt) > kLongPress && ia.viewportHand() >= 0) {
-            pressed = false; if (holdable) { hold.cancel(); letGo(); }
-            ray(pressO, pressD); room(Menu, pressHit);
+            ray(pressO, pressD);
+            // on a tool's handle it takes hold of that: who aims for a moment before turning a ring wants no menu
+            dragging = orca_ar_tool() != ORCA_AR_NO_TOOL && orca_ar_drag_start() == 1; pressed = dragging;
+            if (holdable) { hold.cancel(); letGo(); }
+            if (!dragging) room(Menu, pressHit);
         }
         if (!holdable) return;
         const bool changed = hold.phase() == P::Changed;
