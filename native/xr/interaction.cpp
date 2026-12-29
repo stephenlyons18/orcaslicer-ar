@@ -8,8 +8,8 @@ namespace oxr {
 static V3 forward(const Pose& p) { return rotate(p.rot, V3{0, 0, -1}); }
 static Pose unscaled(const Pose& p) { return Pose{p.pos, p.rot, 1}; }
 static const float kTrueScale = 0.001f;              // scene mm -> world m
-static const float kBadgeW = 0.70f, kBadgeH = 0.06f; static const int kBadgePx = 2000;   // badge size (m), pixels per metre
-static const int kBadgeBtnW[3] = {280, 316, 220};                                  // its buttons (px): size, room, volume
+static const float kBadgeW = 0.90f, kBadgeH = 0.06f; static const int kBadgePx = 2000;   // badge size (m), pixels per metre
+static const int kBadgeBtnW[4] = {280, 316, 220, 384};                             // its buttons (px): size, passthrough, volume, where to edit
 static Q facing(V3 from, V3 to) {                      // yaw-only rotation whose +Z points from `to` back to `from`
     V3 d = from - to; d.y = 0; if (len(d) < 1e-4f) d = {0, 0, 1};
     d = norm(d); return axisAngle({0, 1, 0}, std::atan2(d.x, d.z));
@@ -173,9 +173,11 @@ Pose Interaction::badgePose() const {                                  // hangs 
     return p;
 }
 
-int Interaction::badgeLeft(int b) const {                               // from the right: size, volume, room; -1: not there
+int Interaction::badgeLeft(int b) const {                               // from the right: where to edit, size, volume, passthrough; -1: not there
     if (b == 1 && !passthroughAvailable) return -1;
-    int x = (int)(kBadgeW * kBadgePx) - 16 - kBadgeBtnW[0];
+    int x = (int)(kBadgeW * kBadgePx) - 16 - kBadgeBtnW[3];
+    if (b == 3) return onEditInWindow ? x : -1;
+    x -= 16 + kBadgeBtnW[0];
     if (b >= 1) x -= 16 + kBadgeBtnW[2];
     if (b == 1) x -= 16 + kBadgeBtnW[1];
     return x;
@@ -184,7 +186,7 @@ V3 Interaction::badgeButton(int b) const { return apply(badgePose(), V3{(badgeLe
 
 int Interaction::badgeButtonAt(float u) const {
     const float x = u * kBadgeW * kBadgePx;
-    for (int b = 0; b < 3; ++b) if (badgeLeft(b) >= 0 && x >= badgeLeft(b) && x <= badgeLeft(b) + kBadgeBtnW[b]) return b;
+    for (int b = 0; b < 4; ++b) if (badgeLeft(b) >= 0 && x >= badgeLeft(b) && x <= badgeLeft(b) + kBadgeBtnW[b]) return b;
     return -1;
 }
 
@@ -375,7 +377,7 @@ void Interaction::update(const HandInput in[2], float dt) {
         seen[i] = h.active; trig[i] = down && !stale[i]; const bool press = trig[i] && !prevTrig[i]; squeeze[i] = h.active && h.squeeze > 0.55f;
         FreeHand& f = freeHands[i]; f.tracked = h.active; f.bare = h.hand; f.aim = h.aim;
         f.at = h.hand ? (h.joints[JThumbTip].pos + h.joints[JIndexTip].pos) * 0.5f : h.aim.pos;
-        if (!h.active || h.poke || pointerHand == i || grab[i].on) f.near = false;
+        if (!h.active || h.poke || inWindow || pointerHand == i || secondHand == i || grab[i].on) f.near = false;
         else if (press) f.near = onNear && onNear(f.at);                                 // where the fingers met
         else if (!trig[i]) { const bool was = f.near; f.near = onNear && (onNear(f.at) || (h.hand && onNear(h.joints[JIndexTip].pos))); if (f.near && !was) feel(hands, i, 0.15f); }
         target[i] = h.active && !h.noRay && !f.near ? aimAt(h.aim) : Target{};
@@ -415,6 +417,18 @@ void Interaction::update(const HandInput in[2], float dt) {
         int i = pointerHand; float t, px, py;
         if (!trig[i] || !hands[i].active) { if (onPanelPointer) onPanelPointer(PanelUp, hoverX, hoverY); pointerHand = -1; }
         else if (panelRay(hands[i].aim, &t, &px, &py, true, &pointerSheet)) { hoverX = px; hoverY = py; if (onPanelPointer) onPanelPointer(PanelMove, px, py); }
+    }
+    if (secondHand >= 0) {
+        const int i = secondHand; float t, px, py;
+        const bool on = trig[i] && pointerHand >= 0;              // the first finger lifted: both do, or its touch would jump to this one
+        if (on && panelRay(hands[i].aim, &t, &px, &py, true, &secondSheet)) { secondX = px; secondY = py; }
+        if (onPanelSecond) onPanelSecond(on ? PanelMove : PanelUp, secondX, secondY);
+        if (!on) secondHand = -1;
+    } else if (pointerHand >= 0 && onPanelSecond) {
+        const int i = 1 - pointerHand;
+        if (trig[i] && !prevTrig[i] && target[i].panel && !grab[i].on) {
+            secondHand = i; secondX = target[i].px; secondY = target[i].py; secondSheet = target[i].sheet; feel(hands, i, 0.3f); onPanelSecond(PanelDown, secondX, secondY);
+        }
     }
     if (pointerHand < 0) {
         for (int i : {1, 0}) if (trig[i] && !prevTrig[i] && target[i].panel && !grab[i].on) {
@@ -457,7 +471,7 @@ void Interaction::update(const HandInput in[2], float dt) {
                 grab[i] = {true, unscaled(h.grip), model, 0, h.aim.pos, false, true};
                 if (!sqStart) { grab[i].slide = true; grab[i].slideStart = h.aim.pos + forward(h.aim) * target[i].t; }
             }
-            else if (sqStart || (!host && trigStart && pointerHand != i && target[i].elem.valid()))
+            else if ((sqStart && !inWindow) || (!host && trigStart && pointerHand != i && target[i].elem.valid()))
                 grab[i] = {true, unscaled(h.grip), model, 0, h.aim.pos, false};
         }
         bool holding = grab[i].plate ? (squeeze[i] || trig[i]) : (grab[i].panel || host) ? squeeze[i] : (squeeze[i] || trig[i]);
@@ -475,7 +489,7 @@ void Interaction::update(const HandInput in[2], float dt) {
         }
         if (!trig[i] && prevTrig[i] && triggerOnBadge[i]) {
             int b = target[i].badge ? badgeButtonAt(target[i].px) : -1;
-            if (b == 0) setTrueScale(!trueScale); else if (b == 1) passthrough = !passthrough; else if (b == 2) volume = !volume;
+            if (b == 0) setTrueScale(!trueScale); else if (b == 1) passthrough = !passthrough; else if (b == 2) volume = !volume; else if (b == 3 && onEditInWindow) onEditInWindow(!inWindow);
             if (b >= 0) feel(hands, i, 0.3f);
             triggerOnBadge[i] = false;
         }
@@ -545,7 +559,7 @@ void Interaction::render(Renderer& r, const M4& vp, V3 eye) {
     }
     ElemRef hv = onViewport ? hostHover : hover[1].valid() ? hover[1] : hover[0];
     if (!scene.empty()) r.drawScene(scene, model, vp, eye, hv, selected, fade);
-    if (host.on && host.draw && hasScene()) {
+    if (host.on && host.draw && hasScene() && !inWindow) {
         r.drawLines(l, vp); l = Lines{};                                       // the floor first: the scene is drawn over it
         // the app's scene for this eye, in model units (mm): the eye's view of the model, without the model's scale
         float s = std::max(model.scale, 1e-9f);
@@ -665,7 +679,7 @@ void Interaction::render(Renderer& r, const M4& vp, V3 eye) {
     if (panel.visible && (hasScene() || plate)) {
         // the scale badge: "SCALE 1:4.2   [PASSTHROUGH] [VOLUME] [TRUE SIZE]", or "SCALE 1:1 TRUE SIZE   ... [FIT VIEW]"
         std::string ratio = scaleText(), button = trueScale ? "FIT VIEW" : "TRUE SIZE";
-        std::string key = ratio + "|" + button + "|" + std::to_string(badgeHot) + (passthroughAvailable ? passthrough ? "R" : "r" : "") + (volume ? "V" : "v");
+        std::string key = ratio + "|" + button + "|" + std::to_string(badgeHot) + (passthroughAvailable ? passthrough ? "R" : "r" : "") + (volume ? "V" : "v") + (inWindow ? "W" : "w");
         if (key != badgeDrawn || !badgeTex || !glIsTexture(badgeTex)) {
             int W = (int)(kBadgeW * kBadgePx), H = (int)(kBadgeH * kBadgePx);
             Canvas c(W, H); c.rect(0, 0, W, H, 14, 17, 21);
@@ -682,6 +696,7 @@ void Interaction::render(Renderer& r, const M4& vp, V3 eye) {
             pill(badgeLeft(0), kBadgeBtnW[0], button, true, badgeHot == 0);
             if (passthroughAvailable) pill(badgeLeft(1), kBadgeBtnW[1], "PASSTHROUGH", passthrough, badgeHot == 1);
             pill(badgeLeft(2), kBadgeBtnW[2], "VOLUME", volume, badgeHot == 2);
+            if (onEditInWindow) pill(badgeLeft(3), kBadgeBtnW[3], inWindow ? "EDIT IN ROOM" : "EDIT IN WINDOW", true, badgeHot == 3);
             badgeTex = r.makeTexture(W, H, c.px.data(), glIsTexture(badgeTex) ? badgeTex : 0); badgeDrawn = key;
         }
         r.drawPanel(badgeTex, false, badgePose(), kBadgeW, kBadgeH, kBadgeH / 2, vp);

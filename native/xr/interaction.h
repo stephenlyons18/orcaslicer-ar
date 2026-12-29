@@ -115,6 +115,8 @@ public:
     std::vector<ElemRef> selected; bool hostSelection = false;
     std::function<void(const ElemRef& ref, V3 modelPoint)> onPick;          // invalid ref = click on empty space
     std::function<void(int action, float x, float y)> onPanelPointer;      // x, y in panel pixels (scroll: y = amount)
+    /** The other hand on the panel while the first one presses it, a second finger: PanelDown, PanelMove, PanelUp. */
+    std::function<void(int action, float x, float y)> onPanelSecond;
     std::function<void()> onMenu;
     /** A short vibration of a held controller: something was pressed, taken or let go (strength 0..1). Never for bare hands. */
     std::function<void(int hand, float strength, float seconds)> onHaptic;
@@ -135,7 +137,10 @@ public:
     std::string scaleText() const;
     /** Shows how high the printer can print, as an outline over its bed; the badge's VOLUME button. */
     bool volume = true;
-    /** Centre of a badge button (world), for scripted tests: 0 TRUE SIZE / FIT VIEW, 1 PASSTHROUGH, 2 VOLUME. */
+    /** The app's view is edited in its window, as on a screen, instead of in the room: nothing stands there meanwhile. The
+     *  badge asks with onEditInWindow; the app sets this. */
+    bool inWindow = false; std::function<void(bool)> onEditInWindow;
+    /** Centre of a badge button (world), for scripted tests: 0 TRUE SIZE / FIT VIEW, 1 PASSTHROUGH, 2 VOLUME, 3 EDIT IN WINDOW / ROOM. */
     V3 badgeButton(int b = 0) const;
     // ---- the app's 3D view (see the top)
     std::function<void(int action, V3 o, V3 d, float depthMm)> onViewport;   // 0 press 1 drag 2 release 3 hover 4 leave 5 cancel; model mm
@@ -216,7 +221,8 @@ private:
     bool offWindows[2] = {false, false};      // where the trigger was pressed
     bool seen[2] = {false, false}, stale[2] = {false, false};   // stale: it came (back) into view already pressed: no new press
     bool prevTrig[2] = {false, false}, prevSqueeze[2] = {false, false}, prevMenu[2] = {false, false};
-    int pointerHand = -1;                     // hand holding a touch on the panel
+    int pointerHand = -1, secondHand = -1;    // hands holding a touch on the panel
+    float secondX = 0, secondY = 0; int secondSheet = -1;
     int hoverHand = -1; float hoverX = 0, hoverY = 0;
     float triggerT[2] = {0, 0}; V3 triggerStart[2]; bool triggerOnModel[2] = {false, false};
     Pose fitPose; bool fitSaved = false;

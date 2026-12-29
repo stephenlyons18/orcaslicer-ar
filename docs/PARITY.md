@@ -3,6 +3,10 @@
 Every feature runs the engine's own command, so its result is the desktop's. This list says how you reach it in the headset
 and how that was tried.
 
+You can edit in the **room** (the plate stands in front of you) or in the **window** (the normal 3D view, with its toolbar), and
+switch at any time with the bar under the window: one model, one selection, one undo history. In the window everything works as
+in the normal app: the ray or a fingertip is a finger, two hands are two fingers. The table below is about the room.
+
 - **native**: done on the 3D plate, by hand and by controller. **panel**: through the normal screen on the floating panel.
   **ray**: the desktop's own handles in the 3D view, dragged or tapped with the ray. **missing**: cannot be done yet.
 - **sim**: a scenario in `tests/sim_scenarios.py` does it on the simulated headsets. **seen**: tried by hand there.
@@ -12,6 +16,7 @@ and how that was tried.
 
 | Feature | In AR | Tested |
 | ------- | ----- | ------ |
+| Switch between room and window | the bar under the window, or the button in it; remembered | sim |
 | Printer's bed, plate icons, build volume | native: solid, true size | sim |
 | Turn, move and zoom the view | native: fist or grip holds the plate, two of them turn and (FIT VIEW) size it | sim |
 | Select an object | native: tap it with the ray, or pinch at it | sim |
@@ -23,8 +28,9 @@ and how that was tried.
 | Support, seam, fuzzy skin and colour painting | ray, panel | no |
 | Text, SVG, texture displacement, variable layer height, simplify | ray, panel | no |
 | Assembly view | panel, ray | no |
-| Plate and object labels | missing: placed for the flat view | |
-| Section view, navigator cube | missing: walk around it instead | |
+| Plate and object labels, measured values | window only | no |
+| Navigator cube, zoom buttons | window only; in the room you walk around it | no |
+| Section view | panel | no |
 
 ## Everything else
 

@@ -42,7 +42,7 @@ class App(Sim):
         c = {"header": "OrcaSlicer 2.5.0-dev", "firstguide": {"finish": True}, "app": {"region": "North America", "show_hints": False},
              "models": [{"vendor": v, "model": m, "nozzle_diameter": "0.4"} for v, m, _ in PRINTERS], "presets": {"machine": "Bambu Lab A1 0.4 nozzle", "filaments": None}}
         d = f"/data/data/{self.PACKAGE}/files/OrcaSlicer"; who = self.adb("shell", f"stat -c %u /data/data/{self.PACKAGE}").strip()
-        subprocess.run([self.adb_exe, "-s", self.SERIAL, "shell", "-T", f"mkdir -p {d}; cat > {d}/OrcaSlicer.conf; chown -R {who}:{who} /data/data/{self.PACKAGE}/files; restorecon -R /data/data/{self.PACKAGE}/files"],
+        subprocess.run([self.adb_exe, "-s", self.SERIAL, "shell", "-T", f"rm -f /data/data/{self.PACKAGE}/shared_prefs/ar.xml; mkdir -p {d}; cat > {d}/OrcaSlicer.conf; chown -R {who}:{who} /data/data/{self.PACKAGE}/files; restorecon -R /data/data/{self.PACKAGE}/files"],
                        input=json.dumps(c).encode(), check=True)
 
     def ready(self):
@@ -84,6 +84,15 @@ class App(Sim):
 
     def becomes(self, want, tol, what):
         self.wait(lambda: all(abs(a - b) <= tol for a, b in zip(self.selected(), want)), 5, f"{what}: {[round(v, 1) for v in want]}, it is {self.selected()}")
+
+    def badge(self, b):
+        """Presses a button of the bar under the panel: 0 size, 1 passthrough, 2 volume, 3 where to edit (Interaction::badgeButton)."""
+        width, buttons = 0.90, {3: 384, 0: 280, 2: 220, 1: 316}; x = 1800 - 16
+        for k, w in buttons.items():
+            x -= w
+            if k == b: break
+            x -= 16
+        w = self.windows()[0]; self.aim("R", self.window(1 - (width - (x + buttons[b] / 2) / 2000) / w["size"][0], 1 + (0.018 + 0.03) / w["size"][1])); self.frames(4); self.click("R"); self.frames(4)
 
     def undo(self):
         """With the panel's button. A hand still at an object belongs to that object, so it is drawn back first."""
@@ -237,6 +246,29 @@ def object_loss(s):
     s.becomes(shifted(a, 40, 0), 0.3, "the object after the loss"); s.undo(); s.becomes(a, 0.01, "the object after one undo")
 
 
+VIEW = (0.33, 0.2, 0.98, 0.72)            # the 3D view in the panel, clear of its buttons
+
+
+def window(s):
+    """Editing moves into the window and back: one model, one selection, one undo history. There the view turns, zooms with two hands
+    like with two fingers, and the object is dragged."""
+    a, plate = s.selected(), s.plate(); s.controllers(); s.face(); empty = s.picture_of(VIEW); s.badge(3); s.wait(lambda: "editing in the window" in s.log(), 5, "the window editing")
+    time.sleep(1.5); full = s.picture_of(VIEW); check(s.changed(empty, VIEW) > 0.2, "nothing is drawn in the window"); s.panel_shot(f"{s.out}/{s.headset}-window.png", step=2)
+    s.head(0, 1.6, 0, 0, -0.75); s.frames(4); s.shot(f"{s.out}/{s.headset}-window-room.png", step=2); s.face()
+    def drag(hand, p, q, n=14):
+        s.aim(hand, s.window(*p)); s.frames(4); s.press(hand, "trigger")
+        for i in range(1, n + 1): s.aim(hand, s.window(p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n)); s.frames(1)
+        s.frames(3); s.release(hand, "trigger"); time.sleep(0.8)
+    drag("R", (0.655, 0.56), (0.70, 0.62)); b = s.selected(); check(b != a and abs(b[3] - b[0] - 25.6) < 0.05 and b[2] == 0, f"dragging the object in the window did not move it: {b}")
+    s.tap(0.142, 0.027); s.becomes(a, 0.01, "the object after one undo"); s.face(); time.sleep(0.8); full = s.picture_of(VIEW)
+    drag("R", (0.52, 0.80), (0.62, 0.80)); check(s.changed(full, VIEW) > 0.05, "a drag beside the object does not turn the view"); check(s.selected() == a, "turning the view changed the object")
+    turned = s.picture_of(VIEW); s.aim("L", s.window(0.6, 0.5)); s.aim("R", s.window(0.7, 0.5)); s.frames(4); s.press("R", "trigger"); s.press("L", "trigger")
+    for i in range(1, 15): s.aim("L", s.window(0.6 - 0.012 * i, 0.5)); s.aim("R", s.window(0.7 + 0.012 * i, 0.5)); s.frames(1)
+    s.frames(3); s.release("L", "trigger"); s.release("R", "trigger"); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-window-zoomed.png", step=2)
+    check(s.changed(turned, VIEW) > 0.05, "two hands do not zoom the window's view"); check(s.selected() == a, "zooming changed the object")
+    s.badge(3); s.wait(lambda: s.log().rfind("editing in the room") > s.log().rfind("editing in the window"), 5, "the room editing"); near(s.settled(), plate, 0.0005, "the plate, back in the room")
+
+
 def tracking_loss(s):
     """A controller that drops out in the middle of a move: the plate stays where it was, also when the controller is back elsewhere."""
     s.face(); p, q = (0.25, 1.0, -0.3), (0.3, 1.05, -0.3); s.hold("R", p); s.carry("R", p, q); s.send("track", "R", 0); s.frames(30); a = s.settled()
@@ -274,7 +306,7 @@ def running(s):
     a = s.status()["frames"]; time.sleep(0.4); return s.status()["frames"] > a + 3
 
 
-ORDER = [placed, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, leave]
+ORDER = [placed, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, window, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, leave]
 
 
 def main():

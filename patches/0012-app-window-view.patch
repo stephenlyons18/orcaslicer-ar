@@ -1,0 +1,117 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/GLView.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/GLView.kt
+index 686539a..be52b86 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/GLView.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/GLView.kt
+@@ -1,5 +1,8 @@
+ package org.orcaport.mobile.prepare
+ 
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.setValue
+ import android.annotation.SuppressLint
+ import android.content.Context
+ import android.opengl.GLSurfaceView
+@@ -41,10 +44,19 @@ class GLView(ctx: Context, private val listener: Listener) : GLSurfaceView(ctx)
+         fun onFrame()
+     }
+ 
++    interface ArHost {
++        /** this view's surface (null: it goes away now, let go of it before returning) */
++        fun surface(s: android.view.Surface?, w: Int, h: Int)
++        fun redraw()
++        fun edit(inWindow: Boolean)
++    }
++
+     companion object {
+-        /** AR: the scene is drawn in the room by the headset's render thread, which owns the engine's GL; this view stays
+-         *  empty and takes no touches, and its listener gets what the hands do there (ArActivity.onRoom) */
++        /** AR: the headset's render thread owns the engine's GL. It draws the scene in the room, where this view's listener
++         *  gets what the hands do (ArActivity.onRoom), or (inWindow) into this view, which then works as on a phone. */
+         @Volatile var ar = false
++        var inWindow by mutableStateOf(false)
++        @Volatile var arHost: ArHost? = null
+         @Volatile var arListener: Listener? = null
+     }
+ 
+@@ -53,20 +65,29 @@ class GLView(ctx: Context, private val listener: Listener) : GLSurfaceView(ctx)
+     @Volatile private var animating = false
+ 
+     init {
+-        if (ar) arListener = listener
++        if (ar) arListener = listener else ownRenderer()
++        Native.vpUiScale(ctx.resources.displayMetrics.density)
++    }
++
++    override fun requestRender() { if (ar) arHost?.redraw() else super.requestRender() }
++    override fun surfaceCreated(h: android.view.SurfaceHolder) { if (!ar) super.surfaceCreated(h) }
++    override fun surfaceChanged(h: android.view.SurfaceHolder, format: Int, w: Int, hh: Int) { if (ar) arHost?.surface(h.surface, w, hh) else super.surfaceChanged(h, format, w, hh) }
++    // (Android shows the surface once this is answered)
++    override fun surfaceRedrawNeededAsync(h: android.view.SurfaceHolder, drawn: Runnable) { if (ar) drawn.run() else super.surfaceRedrawNeededAsync(h, drawn) }
++    override fun surfaceDestroyed(h: android.view.SurfaceHolder) { if (ar) arHost?.surface(null, 0, 0) else super.surfaceDestroyed(h) }
++
++    private fun ownRenderer() {
+         setEGLContextClientVersion(3)
+         setEGLConfigChooser(8, 8, 8, 8, 24, 8)   // stencil: the selection outline (GLVolume::render_with_outline)
+         preserveEGLContextOnPause = true
+         setRenderer(object : Renderer {
+             override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+-                if (ar) return
+                 GLInfo.renderer = android.opengl.GLES30.glGetString(android.opengl.GLES30.GL_RENDERER) ?: ""
+                 GLInfo.glsl = android.opengl.GLES30.glGetString(android.opengl.GLES30.GL_SHADING_LANGUAGE_VERSION) ?: ""
+                 Native.glCreated()
+             }
+-            override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) { if (!ar) Native.glResize(w, h) }
++            override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) = Native.glResize(w, h)
+             override fun onDrawFrame(gl: GL10?) {
+-                if (ar) { android.opengl.GLES30.glClear(android.opengl.GLES30.GL_COLOR_BUFFER_BIT); return }
+                 animating = Native.glDraw()
+                 if (animating) requestRender()
+                 removeCallbacks(frameNotify)
+@@ -74,7 +95,6 @@ class GLView(ctx: Context, private val listener: Listener) : GLSurfaceView(ctx)
+             }
+         })
+         renderMode = RENDERMODE_WHEN_DIRTY
+-        Native.vpUiScale(ctx.resources.displayMetrics.density)
+     }
+ 
+     private var dragging = false        // moving the selection
+@@ -167,7 +187,7 @@ class GLView(ctx: Context, private val listener: Listener) : GLSurfaceView(ctx)
+     /** the mouse wheel, v > 0 away from the user (GLCanvas3D::on_mouse_wheel, Camera::update_zoom). The Compose host
+      *  calls it: inside Compose the wheel arrives as a Scroll pointer event, not as a generic motion event of this view. */
+     fun onWheel(v: Float, x: Float, y: Float) {
+-        if (v == 0f || ar) return
++        if (v == 0f || ar && !inWindow) return
+         val p = listener.mouse()
+         val delta = (if (p.reverseWheel) -v else v).toDouble().coerceIn(-4.0, 4.0)
+         val factor = 1.0 / (1.0 - delta * 0.1)   // Camera::ZoomUnit
+@@ -186,7 +206,7 @@ class GLView(ctx: Context, private val listener: Listener) : GLSurfaceView(ctx)
+     }
+ 
+     override fun onTouchEvent(e: MotionEvent): Boolean {
+-        if (ar) return true
++        if (ar && !inWindow) return true
+         if (isMouse(e) && (mouseButton != 0 || e.actionMasked == MotionEvent.ACTION_DOWN) && onMouseButton(e)) return true
+         val navAction = when (e.actionMasked) { MotionEvent.ACTION_DOWN -> 0; MotionEvent.ACTION_MOVE -> 1; MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> 2; else -> -1 }
+         val wasNavigating = navigating
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt
+index ba8653f..3831046 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt
+@@ -209,9 +209,14 @@ private fun Canvas(app: AppState, modifier: Modifier, preview: Boolean, collapse
+                 }
+             })
+ 
+-        PlateLabels(app)
+-        if (!preview) ObjectLabels(app)
+-        if (!preview && (app.gizmo == "Measure" || app.gizmo == "Assemble")) MeasureLabels(app)
++        val inRoom = GLView.ar && !GLView.inWindow
++        if (inRoom) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
++            Text("The plate is in the room", style = deskText(16, color = desk().textDim))
++            PanelButton("Edit in this window") { GLView.arHost?.edit(true) }
++        }
++        if (!inRoom) PlateLabels(app)          // they follow this view's camera
++        if (!preview && !inRoom) ObjectLabels(app)
++        if (!preview && !inRoom && (app.gizmo == "Measure" || app.gizmo == "Assemble")) MeasureLabels(app)
+         // the "<>" button that hides the sidebar (MainFrame collapse)
+         if (!preview) Box(Modifier.padding(6.dp).size(32.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onCollapse), Alignment.Center) {
+             OrcaIcon(if (collapsed) "expand_btn" else "collapse_btn", 20.dp)

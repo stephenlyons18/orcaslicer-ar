@@ -12,7 +12,7 @@ first-run wizard, screens, menus, bare hands, controllers, grabbing the plate, l
 
 1. When the user says adb works: `adb install -r dist/OrcaSlicer-AR.apk` with Windows' adb, then `adb logcat -s orca-ar orcacore`.
    Check passthrough, true size against a ruler, both inputs, reading the panel, and the frame rate it logs each second.
-2. B18 (switch between Room and Panel), then the tools: B10 (cut), B11 (paint), B12 (the rest). The engine takes the ray as its
+2. The tools in the room: B10 (cut), B11 (paint), B12 (the rest). The engine takes the ray as its
    mouse, so their handles may already work: try each one first. `docs/PARITY.md` has the state of every feature.
 
 ## Only a headset can tell
