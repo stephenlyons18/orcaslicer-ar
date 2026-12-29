@@ -50,7 +50,8 @@ I
     N=$ANDROID_SDK_ROOT/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin; BT=$ANDROID_SDK_ROOT/build-tools/34.0.0; J=$ANDROID_SDK_ROOT/platforms/android-34/android.jar
     B=$SIM/build; rm -rf "$B"; mkdir -p "$B/gen" "$B/apk/lib/arm64-v8a" "$B/classes"
     { echo 'static const char kControllerPaths[] = R"PATHS('; cat "$AR_REPO/tests/data/controller_paths.txt"; echo ')PATHS";'; } > "$B/gen/controller_paths.h"
-    "$N/aarch64-linux-android28-clang++" -std=c++17 -O2 -Wall -shared -fPIC -static-libstdc++ -Wl,--no-undefined -I"$B/gen" -I"$AR_REPO/third_party/openxr/include" \
+    # nodelete: the loader lets go of a runtime when the app ends, and the control thread still waits in it
+    "$N/aarch64-linux-android28-clang++" -std=c++17 -O2 -Wall -shared -fPIC -static-libstdc++ -Wl,--no-undefined -Wl,-z,nodelete -I"$B/gen" -I"$AR_REPO/third_party/openxr/include" \
       -o "$B/apk/lib/arm64-v8a/liborcasim.so" "$AR_REPO/sim/runtime.cpp" "$AR_REPO/native/xr/hands.cpp" -lEGL -lGLESv3 -llog
     "$JAVA_HOME/bin/javac" -nowarn -source 11 -target 11 -cp "$J" -d "$B/classes" "$AR_REPO/sim/RuntimeBroker.java" 2>&1 | grep -v '^warning\|^1 warning\|^[0-9]* warnings' || true
     "$BT/d8" --min-api 29 --lib "$J" --output "$B/apk" $(find "$B/classes" -name '*.class')
@@ -75,7 +76,9 @@ C
     fi
     timeout 300 bash -c "until [ \"\$('$ADB_EXE' -s emulator-$PORT shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')\" = 1 ]; do sleep 2; done" || { tail -20 "$WIN/emulator.log"; echo "the emulator did not start" >&2; exit 1; }
     echo "emulator ready: Android $(adb shell getprop ro.build.version.release | tr -d '\r'), $(adb shell getprop ro.product.cpu.abilist | tr -d '\r')" ;;
-  stop) adb emu kill ;;
+  stop)
+    adb emu kill      # and wait for its end: until then it holds its log, and a new one cannot start
+    for i in $(seq 40); do tasklist.exe 2>/dev/null | grep -qi "qemu-system" || break; sleep 1; done; sleep 1 ;;
   install)
     APK=${2:-$AR_REPO/dist/OrcaSlicer-AR.apk}; cp "$APK" "$WIN/app.apk"; cp "$SIM/headset.apk" "$WIN/headset.apk"
     adb install -r "$(wslpath -w "$WIN/headset.apk")"; adb install -r -d "$(wslpath -w "$WIN/app.apk")" ;;

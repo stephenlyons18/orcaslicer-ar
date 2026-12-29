@@ -50,7 +50,7 @@ struct App {
     JNIEnv* env = nullptr;
     Interaction ia; Renderer renderer; Headset headset;
     EGLDisplay dpy = EGL_NO_DISPLAY; EGLContext ctx = EGL_NO_CONTEXT; EGLSurface pbuffer = EGL_NO_SURFACE;
-    jmethodID mAttach = nullptr, mUpdate = nullptr, mPointer = nullptr, mRoom = nullptr, mResult = nullptr, mExit = nullptr, mSecond = nullptr, mEditing = nullptr, mDrawn = nullptr, mKey = nullptr;
+    jmethodID mAttach = nullptr, mUpdate = nullptr, mPointer = nullptr, mRoom = nullptr, mResult = nullptr, mExit = nullptr, mSecond = nullptr, mEditing = nullptr, mDrawn = nullptr, mKey = nullptr, mAway = nullptr;
     bool srgbControl = false, havePlate = false;
     V3 plateMin, plateMax; double eyeDistance = 700;
     float hoverX = 0, hoverY = 0;
@@ -458,7 +458,7 @@ struct App {
     bool start(std::string* error) {
         jclass c = env->GetObjectClass(gActivity);
         mAttach = env->GetMethodID(c, "attachPanel", "(I)V"); mUpdate = env->GetMethodID(c, "updatePanel", "()Z");
-        mKey = env->GetMethodID(c, "onKey", "(ILjava/lang/String;)V");
+        mKey = env->GetMethodID(c, "onKey", "(ILjava/lang/String;)V"); mAway = env->GetMethodID(c, "onXrAway", "()V");
         mPointer = env->GetMethodID(c, "panelPointer", "(IFFF)V"); mRoom = env->GetMethodID(c, "onRoom", "(ILjava/lang/String;)V");
         mResult = env->GetMethodID(c, "onXrResult", "(ZLjava/lang/String;)V"); mExit = env->GetMethodID(c, "onXrExit", "()V");
         mSecond = env->GetMethodID(c, "panelSecond", "(IFF)V"); mEditing = env->GetMethodID(c, "onEditing", "(Z)V"); mDrawn = env->GetMethodID(c, "onWindowDrawn", "()V");
@@ -554,9 +554,11 @@ struct App {
         std::string err; const bool ok = start(&err);
         jstring s = env->NewStringUTF(ok ? headset.systemName.c_str() : err.c_str());
         env->CallVoidMethod(gActivity, mResult, (jboolean)ok, s); env->DeleteLocalRef(s);
-        bool quit = false;
+        bool quit = false, here = false;
         while (ok && gRun && !quit) {
             headset.pollEvents(&quit);
+            if (here && !headset.focused()) env->CallVoidMethod(gActivity, mAway);
+            here = headset.focused();
             if (env->CallBooleanMethod(gActivity, mUpdate)) ia.panelChanged(renderer);
             drawKeyboard();
             if (headset.running()) { headset.frame(ia, renderer); keepPlace(); where(); whatIsSelected(); drawWindow(); stats(); }

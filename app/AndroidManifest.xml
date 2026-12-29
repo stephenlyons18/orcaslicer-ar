@@ -31,6 +31,18 @@
                 <category android:name="com.oculus.intent.category.VR" />
                 <category android:name="org.khronos.openxr.intent.category.IMMERSIVE_HMD" />
             </intent-filter>
+            <!-- "open with" and "share" from the headset's browser and file window -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />     <!-- alone: "share" has no address, and content: is understood -->
+            </intent-filter>
         </activity>
+        <!-- the Models folder (Android/media/.../Models), for the app's file window and the headset's -->
+        <provider android:name="org.orcaport.mobile.ar.ModelsProvider" android:authorities="${applicationId}.models"
+            android:exported="true" android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER" /></intent-filter>
+        </provider>
     </application>
 </manifest>

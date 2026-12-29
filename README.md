@@ -28,6 +28,7 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | Cutting and painting in your hands: hold the cut plane, paint with a fingertip, the controller's tip or its ray | works on the simulated headset |
 | Edit in the room or in the normal view in the window, switched at any time | works on the simulated headset |
 | The rest of the object toolbar on the 3D plate: handles, layer heights, measuring, text, mesh boolean and more ([all features](docs/PARITY.md)) | works on the simulated headset, except as listed there |
+| Files: import STL, OBJ, STEP, SVG and 3MF, save projects, open a model from another app; several plates | works on the simulated headset |
 | Typing: a keyboard and a number pad in front of the window, by ray or fingertip | works on the simulated headset |
 | Bambu LAN printing and monitoring | planned |
 
@@ -35,6 +36,9 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 
 Every merge to `dev` builds an optimized APK: the prerelease **Newest dev build** on the Releases page. Install it with
 `adb install -r OrcaSlicer-AR.apk` or SideQuest; the headset must be in developer mode.
+
+**Your models:** connect the headset to a computer and copy them into `Android/media/org.orcaslicerar.app/Models`. In the
+app, File > Import lists them. For downloads, make a folder inside Download and allow it once, with "+ Allow a folder".
 
 ## Build
 

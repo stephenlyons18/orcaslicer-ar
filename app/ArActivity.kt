@@ -1,6 +1,7 @@
 package org.orcaport.mobile.ar
 
 import android.app.Presentation
+import android.content.Intent
 import android.graphics.SurfaceTexture
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -17,13 +18,18 @@ import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import org.json.JSONArray
 import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
+import kotlinx.coroutines.launch
 import org.orcaport.mobile.AppState
 import org.orcaport.mobile.OrcaApp
 import org.orcaport.mobile.engine.jobj
@@ -47,6 +53,7 @@ class ArActivity : ComponentActivity() {
 
     private lateinit var app: AppState
     private val keyboard = PanelKeyboard { nativeKeyboard(it) }
+    private lateinit var files: PanelFiles
     private lateinit var panelTexture: SurfaceTexture
     private var display: VirtualDisplay? = null
     private var presentation: Presentation? = null
@@ -57,8 +64,10 @@ class ArActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(TextView(this).apply { text = "OrcaSlicer AR"; gravity = android.view.Gravity.CENTER })
         GLView.ar = true                       // before the first screen: the 3D view leaves the engine's renderer to us
-        app = (application as OrcaApp).state
+        app = (application as OrcaApp).state; files = PanelFiles(this)
         if (!app.ready && app.startupError == null && !app.starting) { app.starting = true; app.start(this) }
+        if (savedInstanceState == null) open(intent)
+        lifecycleScope.launch { app.engine.host.events.collect { if (it.kind == "backed_up") Log.i(TAG, "project set aside") } }
         GLView.arHost = object : GLView.ArHost {
             override fun surface(s: Surface?, w: Int, h: Int) = nativeView(s, w, h)
             override fun redraw() = nativeRedraw()
@@ -69,10 +78,21 @@ class ArActivity : ComponentActivity() {
         nativeStart(WIDTH, HEIGHT)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent); open(intent)
+    }
+
+    /** files from "open with" or "share"; they are loaded once the engine runs (showPanel) */
+    private fun open(intent: Intent?) { if (intent != null) { app.openIntent(this, intent); given = app.pendingOpen.size } }
+    private var given by mutableIntStateOf(0)
+
     override fun onStop() {
         super.onStop()
-        if (app.ready) app.call("project.backup_now")
+        save()
     }
+
+    /** The unsaved project, set aside for the next start: the system may end the app at any time once it is not in front. */
+    private fun save() { if (app.settled) app.call("project.backup_now") }
 
     override fun onDestroy() {
         nativeStop()
@@ -94,11 +114,14 @@ class ArActivity : ComponentActivity() {
             val owner = this@ArActivity
             val view = ComposeView(context).apply {
                 setContent {
-                    CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides owner, LocalActivityResultRegistryOwner provides owner) {
+                    CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides owner, LocalActivityResultRegistryOwner provides files) {
                         OrcaTheme {
                             val dark = androidx.compose.foundation.isSystemInDarkTheme()
                             LaunchedEffect(dark, app.ready) { if (app.ready) app.call("app.appearance", jobj("dark" to dark)) }
-                            keyboard.Around { PanelWindowHost { MainScreen(app, owner) } }     // its dialogs and menus stay in this one window
+                            LaunchedEffect(app.settled, given, app.menuDialog) {          // after the question about an unsaved project: what is restored comes first
+                                if (app.settled && given > 0 && app.menuDialog == null) { val uris = app.pendingOpen.toList(); app.pendingOpen.clear(); given = 0; app.importUris(owner, uris) }
+                            }
+                            keyboard.Around { PanelWindowHost { MainScreen(app, owner); files.Window() } }     // its dialogs and menus stay in this one window
                         }
                     }
                 }
@@ -207,6 +230,9 @@ class ArActivity : ComponentActivity() {
         Log.i(TAG, if (ok) "running on $message" else "OpenXR unavailable: $message")
         if (!ok) runOnUiThread { setContentView(TextView(this).apply { text = "OrcaSlicer AR could not start: $message"; gravity = android.view.Gravity.CENTER }) }
     }
+
+    /** the system's menu opened (the app is often quit from there), or the headset was taken off */
+    @Suppress("unused") private fun onXrAway() = runOnUiThread { save() }
 
     @Suppress("unused") private fun onXrExit() = runOnUiThread { finish() }
 
