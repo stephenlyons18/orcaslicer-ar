@@ -1,0 +1,142 @@
+// The Bambu client against tests/fake_printer.py: usage bambu_test <mqtt port> <ftps port> <control port> <ca.pem> <folder>
+#include "../native/printer/bambu.h"
+#include "../native/printer/bambu_status.h"
+#include "../native/printer/bambu_commands.h"
+#include <arpa/inet.h>
+#include <chrono>
+#include <cstdio>
+#include <deque>
+#include <fstream>
+#include <functional>
+#include <sys/socket.h>
+#include <unistd.h>
+using namespace bambu;
+using json = nlohmann::json;
+
+static int checks = 0, failed = 0;
+#define CHECK(c, ...) do { ++checks; if (!(c)) { ++failed; std::printf("FAIL line %d: %s  ", __LINE__, #c); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
+
+struct Control {
+    int fd; std::string in;
+    explicit Control(int port) { fd = socket(AF_INET, SOCK_STREAM, 0); sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); if (connect(fd, (sockaddr*)&a, sizeof a)) std::exit(2); }
+    std::string operator()(const std::string& c) {
+        const std::string l = c + "\n"; if (write(fd, l.data(), l.size()) < 0) std::exit(2);
+        for (size_t e; (e = in.find('\n')) == std::string::npos;) { char b[4096]; const ssize_t n = read(fd, b, sizeof b); if (n <= 0) std::exit(2); in.append(b, n); }
+        const size_t e = in.find('\n'); std::string r = in.substr(0, e); in.erase(0, e + 1); return r;
+    }
+};
+struct Watched {                                 // a connection and what it said
+    std::mutex m; std::condition_variable cv; std::deque<std::pair<State, Error>> states; Status status; int reports = 0; std::unique_ptr<Link> link;
+    explicit Watched(const Printer& p) { link = std::make_unique<Link>(p, [this](State s, const Error& e) { std::lock_guard<std::mutex> l(m); states.push_back({s, e}); cv.notify_all(); },
+                                                                     [this](const std::string& j) { std::lock_guard<std::mutex> l(m); if (status.report(j)) ++reports; cv.notify_all(); }); }
+    bool until(const std::function<bool()>& f, int ms = 6000) { std::unique_lock<std::mutex> l(m); return cv.wait_for(l, std::chrono::milliseconds(ms), f); }
+    bool comes(State s, int ms = 6000) { return until([&] { for (; !states.empty(); states.pop_front()) if (states.front().first == s) { last = states.front().second; states.pop_front(); return true; } return false; }, ms); }
+    Error last;
+};
+
+int main(int n, char** v) {
+    if (n < 6) return 2;
+    const int mqtt = std::atoi(v[1]), ftps = std::atoi(v[2]); Control tell(std::atoi(v[3])); const std::string ca = v[4], dir = v[5], host = "127.0.0.1";
+    auto got = [&](const char* what) { return json::parse(tell(what)); };
+
+    // ---- who is there
+    Identity who; Error e = probe(host, mqtt, ftps, ca, &who);
+    CHECK(!e, "%s", e.text.c_str()); CHECK(who.serial == "FAKE00A000000001", "serial %s", who.serial.c_str()); CHECK(who.genuine, "signed by the maker"); CHECK(who.pins.size() == 1 && who.pins[0].size() == 64, "one certificate");
+    Identity x; CHECK(!probe(host, mqtt, ftps, "", &x) && !x.genuine, "without the maker's root nothing is called genuine"); CHECK(got("logins").empty(), "asking who is there sent a password");
+    tell("cert other"); e = probe(host, mqtt, ftps, ca, &x); CHECK(!e && !x.genuine && x.serial == who.serial && x.pins != who.pins, "an impostor with the same name is not genuine");
+    tell("reset"); tell("plain on"); CHECK(probe(host, mqtt, ftps, ca, &x).why == Why::NotAPrinter, "something else on that port"); tell("reset");
+    CHECK(probe(host, 1, 1, ca, &x).why == Why::Unreachable, "nobody there"); CHECK(probe("no such name", mqtt, ftps, ca, &x).why == Why::Unreachable, "no such name");
+    const Printer good{host, who.serial, "12345678", who.pins, mqtt, ftps};
+
+    // ---- status
+    {
+        Watched w(good); CHECK(w.comes(State::Connected), "connects"); CHECK(w.until([&] { return w.reports >= 2; }), "the first reports");
+        json s = w.status.summary(); CHECK(s["state"] == "IDLE" && s["nozzle"] == 24.5 && s["firmware"] == "01.02.03.04", "%s", s.dump().c_str());
+        CHECK(s["trays"].size() == 2 && s["trays"][0]["type"] == "PLA" && s["trays"][0]["color"] == "00AE42FF" && s["trays"][1]["type"] == "" && s["spool"]["type"] == "PETG" && s["tray_now"] == 255, "%s", s.dump().c_str());
+        // a change: what it does not mention stays
+        tell(R"(report {"print":{"command":"push_status","msg":1,"gcode_state":"RUNNING","mc_percent":37,"mc_remaining_time":"81","layer_num":12,"total_layer_num":128,"subtask_name":"Benchy","hms":[{"attr":50331904,"code":65543}]}})");
+        CHECK(w.until([&] { return w.reports >= 3; }), "a change"); s = w.status.summary();
+        CHECK(s["state"] == "RUNNING" && s["percent"] == 37 && s["minutes_left"] == 81 && s["layer"] == 12 && s["layers"] == 128 && s["job"] == "Benchy" && s["nozzle"] == 24.5 && s["trays"].size() == 2 && s["hms"][0] == "0300-0100-0001-0007", "%s", s.dump().c_str());
+        tell(R"(report {"print":{"command":"push_status","msg":1,"ams":{"tray_now":"0"}}})"); CHECK(w.until([&] { return w.reports >= 4; }), "a nested change"); s = w.status.summary(); CHECK(s["tray_now"] == 0 && s["trays"].size() == 2, "%s", s.dump().c_str());
+        for (const char* junk : {"report not json", "report []", "report {\"print\":7}", R"(report {"print":{"command":"push_status","msg":1,"ams":[1],"hms":{"a":1},"nozzle_temper":"hot","vt_tray":null}})"}) tell(junk);
+        CHECK(w.until([&] { return w.reports >= 5; }), "goes on after nonsense"); s = w.status.summary(); CHECK(s["state"] == "RUNNING" && s["trays"].empty() && s["hms"].empty(), "%s", s.dump().c_str());
+        { std::string big(300000, 'x'); tell("report {\"print\":{\"command\":\"push_status\",\"msg\":0,\"gcode_state\":\"FINISH\",\"pad\":\"" + big + "\"}}"); CHECK(w.until([&] { return w.status.summary()["state"] == "FINISH"; }), "a report of 300 kB"); }
+        CHECK(w.link->send(R"({"system":{"command":"ledctrl"}})"), "a command"); for (int i = 0; i < 100 && got("got").empty(); ++i) usleep(20000); CHECK(got("got").size() == 1 && got("got")[0]["system"]["command"] == "ledctrl", "arrived once: %s", tell("got").c_str());
+        // lost: says so, takes no commands, comes back by itself, and what was asked in between never arrives
+        tell("mute on"); tell("drop"); CHECK(w.comes(State::Waiting) && w.last.why == Why::Lost, "%s", w.last.text.c_str()); CHECK(!w.link->send(R"({"print":{"command":"stop"}})"), "a command to nobody was accepted");
+        tell("mute off"); CHECK(w.comes(State::Connected, 12000), "comes back"); usleep(300000); CHECK(got("got").size() == 1, "a command arrived late: %s", tell("got").c_str());
+        const auto t = std::chrono::steady_clock::now(); w.link.reset(); CHECK(std::chrono::steady_clock::now() - t < std::chrono::seconds(1), "leaving takes long"); CHECK(w.comes(State::Off), "says that it is off");
+    }
+    tell("reset");
+    { Printer p = good; p.code = "00000000"; Watched w(p); CHECK(w.comes(State::Failed) && w.last.why == Why::WrongCode, "a wrong code: %s", w.last.text.c_str()); usleep(1500000); CHECK(got("logins").size() == 1, "a wrong code is tried again"); }
+    tell("reset"); tell("cert other");
+    { Watched w(good); CHECK(w.comes(State::Failed) && w.last.why == Why::WrongPrinter, "another certificate: %s", w.last.text.c_str()); CHECK(got("logins").empty(), "the impostor got the access code"); }
+    { std::ofstream(dir + "/a.3mf") << "x"; e = upload(good, dir + "/a.3mf", "a.3mf", nullptr); CHECK(e.why == Why::WrongPrinter && got("logins").empty(), "the impostor got a file or the code: %s", e.text.c_str()); }
+    tell("reset"); tell("mute on"); { const auto t = std::chrono::steady_clock::now(); { Watched w(good); usleep(300000); } CHECK(std::chrono::steady_clock::now() - t < std::chrono::seconds(2), "stopping while it waits takes long"); }
+    tell("reset"); tell("plain on"); { Watched w(good); CHECK(w.comes(State::Waiting) && w.last.why == Why::NotAPrinter, "%s", w.last.text.c_str()); }
+
+    // ---- files
+    tell("reset"); std::string data(3000000, 0); unsigned r = 1; for (char& c : data) c = char((r = r * 1103515245 + 12345) >> 16); const std::string file = dir + "/plate.gcode.3mf"; std::ofstream(file, std::ios::binary) << data;
+    double seen = 0; bool back = false; e = upload(good, file, "../My \"best\"\r\nDELE x.gcode.3mf", [&](double q) { back |= q < seen; seen = q; return true; });
+    json f = got("files"); CHECK(!e, "%s", e.text.c_str()); CHECK(f.size() == 1 && f.begin().value()[0] == data.size(), "%s", f.dump().c_str()); CHECK(f.contains("_My _best___DELE x.gcode.3mf"), "%s", f.dump().c_str());
+    CHECK(seen == 1 && !back, "progress ended at %f", seen); CHECK(tell("resumed") == "1", "the data connection resumes the session");
+    { std::string got5, own; got5 = f.begin().value()[1]; FILE* q = popen(("md5sum " + file).c_str(), "r"); char b[64] = {}; if (q) { if (!std::fgets(b, 33, q)) b[0] = 0; pclose(q); } CHECK(got5 == b, "the file changed on its way"); }
+    // a cancel after the last byte still counts: nothing may start after it
+    tell("reset"); e = upload(good, file, "a.3mf", [](double q) { return q < 1; }); CHECK(e.why == Why::Cancelled, "%d %s", (int)e.why, e.text.c_str());
+    tell("reset"); e = upload(good, file, "a.3mf", [](double q) { return q < 0.3; }); CHECK(e.why == Why::Cancelled, "%s", e.text.c_str()); CHECK(got("files").empty(), "half a file is left: %s", tell("files").c_str());
+    tell("full on"); e = upload(good, file, "a.3mf", nullptr); CHECK(e.why == Why::Full, "%s", e.text.c_str());
+    tell("reset"); tell("cut on"); e = upload(good, file, "a.3mf", nullptr); CHECK(e.why == Why::Lost, "%s", e.text.c_str());
+    tell("reset"); { Printer p = good; p.code = "1"; e = upload(p, file, "a.3mf", nullptr); CHECK(e.why == Why::WrongCode && got("files").empty(), "%s", e.text.c_str()); }
+    CHECK(upload(good, dir + "/none", "a.3mf", nullptr).why == Why::File, "no such file");
+
+    CHECK(modelOf("039000000000000") == "Bambu Lab A1" && modelOf("030000000000000") == "Bambu Lab A1 mini" && modelOf("094000000000000") == "Bambu Lab H2D", "%s", modelOf("039000000000000").c_str());
+    CHECK(modelOf("") == "" && modelOf("039") == "" && modelOf("FAKE00A000000001") == "", "%s", modelOf("039").c_str());
+    CHECK(safeName("a/b\\c.3mf") == "a_b_c.3mf", "%s", safeName("a/b\\c.3mf").c_str()); CHECK(safeName("") == "plate" && safeName("...") == "plate" && safeName(".3mf") == "3mf", "%s", safeName(".3mf").c_str());
+    { const std::string l = safeName(std::string(99, 'a') + "\xC3\xA4" + std::string(200, 'b') + ".gcode.3mf"); CHECK(l == std::string(99, 'a') + ".gcode.3mf", "%s", l.c_str()); }
+    // nothing answers after the connection is made
+    tell("reset"); tell("deaf on"); { const auto t = std::chrono::steady_clock::now(); e = probe(host, mqtt, ftps, ca, &x); const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); CHECK(e.why == Why::NotAPrinter && s < 12, "%s after %.1f s", e.text.c_str(), s); }
+
+    // ---- starting a print: refused unless everything is known and fits
+    {
+        const json idle = {{"state", "IDLE"}, {"error", 0.0}, {"nozzle_diameter", "0.4"}, {"spool", {{"id", 254}, {"type", "PETG"}}}, {"trays", {{{"id", 0}, {"type", "PLA"}}, {{"id", 1}, {"type", ""}}, {{"id", 5}, {"type", "PLA"}}}}};
+        auto with = [&](const char* k, json v) { json j = idle; j[k] = std::move(v); return j; }; auto without = [&](const char* k) { json j = idle; j.erase(k); return j; };
+        Job job; job.file = "cube.gcode.3mf"; job.title = "cube"; job.plate = 2; job.feeds = {{true, "PLA", 5}, {false, "PETG", -1}, {true, "PLA", 0}};
+        auto says = [&](const Job& j, const json& s, const char* part) { const std::string r = refuse(j, s); CHECK(part ? r.find(part) != std::string::npos : r.empty(), "'%s', expected '%s'", r.c_str(), part ? part : ""); };
+        says(job, idle, nullptr); says(job, with("state", "FINISH"), nullptr); says(job, with("state", "FAILED"), nullptr);
+        for (const char* b : {"RUNNING", "PAUSE", "PREPARE", "SLICING", "SOMETHING NEW"}) says(job, with("state", b), "busy");
+        says(job, json::object(), "not said yet"); says(job, with("error", 5.0), "error"); says(job, without("nozzle_diameter"), "which nozzle"); says(job, with("nozzle_diameter", "0.6"), "0.4 mm nozzle, the printer has a 0.6");
+        auto feeds = [&](std::vector<Feed> f) { Job j = job; j.feeds = std::move(f); return j; };
+        says(feeds({{true, "PLA", -1}}), idle, "no spool"); says(feeds({{true, "PLA", 7}}), idle, "no spool"); says(feeds({{true, "PLA", 1}}), idle, "empty"); says(feeds({{true, "PETG", 0}}), idle, "is PLA");
+        says(feeds({{true, "PLA", Feed::Holder}}), idle, "is PETG"); says(feeds({{true, "PETG", Feed::Holder}}), idle, nullptr); says(feeds({{true, "ABS", Feed::Holder}}), without("spool"), nullptr);
+        says(feeds({{true, "PLA", 0}, {true, "PETG", Feed::Holder}}), idle, "not from both"); says(feeds({{false, "PLA", 0}}), idle, "no filament"); says(feeds({}), idle, "no filament");
+        { Job j = job; j.file = ""; says(j, idle, "Nothing was sent"); }
+        const json c = json::parse(start(job, 7))["print"];
+        CHECK(c["command"] == "project_file" && c["param"] == "Metadata/plate_2.gcode" && c["url"] == "ftp:///cube.gcode.3mf" && c["sequence_id"] == "7", "%s", c.dump().c_str());
+        CHECK(c["use_ams"] == true && c["ams_mapping"] == json({5, -1, 0}), "%s", c.dump().c_str());
+        const json h = json::parse(start(feeds({{true, "PETG", Feed::Holder}}), 8))["print"]; CHECK(h["use_ams"] == false && h["ams_mapping"] == json::array({-1}), "%s", h.dump().c_str());
+        // slots are numbered as Orca does it, and nothing else is accepted
+        { Status t; t.report(R"({"print":{"command":"push_status","msg":0,"gcode_state":"IDLE","ams":{"ams":[{"id":"1","tray":[{"id":"2","tray_type":"PLA"}]},{"id":"129","tray":[{"id":"0","tray_type":"ABS"}]}]}}})");
+          const json u = t.summary()["trays"]; CHECK(u.size() == 2 && u[0]["id"] == 6 && u[1]["id"] == 129, "%s", u.dump().c_str()); }
+        { json odd = idle; odd["trays"].push_back({{"id", 512}, {"type", "PLA"}}); says(feeds({{true, "PLA", 512}}), odd, "no spool"); odd["trays"].push_back({{"id", 128}, {"type", "PLA"}}); says(feeds({{true, "PLA", 128}}), odd, nullptr); }
+        // a refused command is told, until the next one is taken
+        { Status t; t.report(R"({"print":{"command":"push_status","msg":0,"gcode_state":"IDLE"}})"); CHECK(!t.summary().contains("refused"), "nothing was refused yet");
+          CHECK(t.report(R"({"print":{"command":"stop","sequence_id":"7","result":"FAIL","reason":"not allowed"}})") && t.summary()["refused"] == "stop: not allowed" && t.summary()["refused_id"] == "7", "%s", t.summary().dump().c_str());
+          CHECK(t.report(R"({"print":{"command":"pause","sequence_id":"8","result":"success"}})") && !t.summary().contains("refused"), "%s", t.summary().dump().c_str()); }
+        // what the panel asks for goes through the same checks
+        json ask = {{"act", "start"}, {"file", "cube.gcode.3mf"}, {"title", "cube"}, {"plate", 1}, {"nozzles", {0.4}}, {"feeds", {{{"used", true}, {"type", "PLA"}, {"tray", 0}}}}};
+        { const Order o = order(ask, idle, 9); CHECK(o.why.empty() && json::parse(o.line)["print"]["command"] == "project_file", "%s", o.why.c_str()); }
+        { const Order o = order(ask, with("state", "RUNNING"), 9); CHECK(!o.why.empty() && o.line.empty(), "a start while it prints: %s", o.line.c_str()); }
+        { const Order o = order(ask, json::object(), 9); CHECK(!o.why.empty() && o.line.empty(), "a start without a report"); }
+        { json c = ask; c["act"] = "check"; c.erase("file"); const Order o = order(c, idle, 9); CHECK(o.why.empty() && o.line.empty(), "a check sends nothing: %s %s", o.why.c_str(), o.line.c_str()); }
+        { json c = ask; c["nozzles"] = {0.4, 0.4}; const Order o = order(c, idle, 9); CHECK(o.why.find("several nozzles") != std::string::npos && o.line.empty(), "%s", o.why.c_str()); }
+        for (const char* k : {"act", "plate", "nozzles", "feeds"}) { json c = ask; c.erase(k); const Order o = order(c, idle, 9); CHECK(!o.why.empty() && o.line.empty(), "without %s", k); }
+        for (const json& c : {json("start"), json(), json({{"act", "heat"}}), json(json::value_t::discarded)}) { const Order o = order(c, idle, 9); CHECK(!o.why.empty() && o.line.empty(), "nonsense"); }
+        { const Order o = order({{"act", "stop"}}, with("state", "RUNNING"), 9); CHECK(o.why.empty() && json::parse(o.line)["print"]["command"] == "stop", "%s", o.why.c_str()); }
+        { const Order o = order({{"act", "stop"}}, idle, 9); CHECK(!o.why.empty() && o.line.empty(), "a stop of nothing"); }
+        { const Order o = order({{"act", "resume"}}, with("state", "RUNNING"), 9); CHECK(!o.why.empty() && o.line.empty(), "a resume while it runs"); }
+        CHECK(json::parse(act(Act::Stop, 1))["print"]["command"] == "stop" && json::parse(act(Act::Pause, 1))["print"]["command"] == "pause" && json::parse(act(Act::Resume, 1))["print"]["command"] == "resume", "names");
+        CHECK(possible(Act::Pause, "RUNNING") && !possible(Act::Pause, "PAUSE") && !possible(Act::Pause, "IDLE") && possible(Act::Resume, "PAUSE") && !possible(Act::Resume, "RUNNING"), "pause and resume");
+        CHECK(possible(Act::Stop, "PREPARE") && possible(Act::Stop, "PAUSE") && !possible(Act::Stop, "IDLE") && !possible(Act::Stop, "FINISH") && !possible(Act::Stop, ""), "stop");
+    }
+    std::printf("%d checks, %d failed\n", checks, failed); return failed != 0;
+}

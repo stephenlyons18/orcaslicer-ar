@@ -1,0 +1,89 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+index c5ed1b0..284ba93 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+@@ -83,6 +83,7 @@ class AppState(ctx: Context) {
+     /** The headset app's client of a Bambu printer: the Device tab, and sending the sliced plate to it */
+     var printerPanel: (@androidx.compose.runtime.Composable () -> Unit)? = null
+     var sendToPrinter: (() -> Unit)? = null
++    var printOnPrinter: (() -> Unit)? = null
+     /** The current plate's slice is of the plate as it is now (MainFrame::get_enable_print_status) */
+     val canExport get() = project.optInt("current_plate").let { p -> sliceResults[p]?.optString("state") == "done" && project.optJSONArray("plates")?.optJSONObject(p)?.optBoolean("sliced") == true }
+     /** the 3D view's overlay anchors (plate labels), refreshed after each frame */
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
+index 755d425..f2a5efa 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
+@@ -84,7 +84,7 @@ fun TabBar(app: AppState, compact: Boolean, onSlice: (all: Boolean) -> Unit, onE
+         val actions = app.device.optJSONArray("actions")
+         val menu = if (actions != null && actions.length() > 0) List(actions.length()) { i ->
+             val a = actions.getJSONObject(i)
+-            a.optString("label") to when (a.optString("key")) { "bambu_send" -> "bambu"; "send_gcode" -> "send"; "export_sliced_file" -> "plate_3mf"; else -> "gcode" }
++            a.optString("label") to when (a.optString("key")) { "bambu_print" -> "bambu_print"; "bambu_send" -> "bambu"; "send_gcode" -> "send"; "export_sliced_file" -> "plate_3mf"; else -> "gcode" }
+         } else listOf(tr("Export G-code file") to "gcode")
+         val current = menu.firstOrNull { it.first == app.exportAction } ?: menu.first()
+         SplitButton(current.first, enabled = app.canExport, modifier = bm, fill = narrow,
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
+index 04b8e0a..46b76d0 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
+@@ -102,6 +102,7 @@ fun MainScreen(app: AppState, activity: Activity) {
+                     when (what) {
+                         "gcode" -> app.exportGcode()
+                         "bambu" -> app.sendToPrinter?.invoke()
++                        "bambu_print" -> app.printOnPrinter?.invoke()
+                         "plate_3mf", "all_3mf" -> {
+                             val base = app.project.optString("project").ifEmpty { "Untitled" }
+                             app.export("project.export_sliced", if (what == "all_3mf") jobj("all" to true) else jobj("plate" to app.project.optInt("current_plate")),
+diff --git a/mobile/core/src/Device.cpp b/mobile/core/src/Device.cpp
+index e268fd2..6562902 100644
+--- a/mobile/core/src/Device.cpp
++++ b/mobile/core/src/Device.cpp
+@@ -201,7 +201,10 @@ static json device_state(const json &)
+     // a Bambu printer that is not driven through a print host: the headset app's own LAN client (PanelPrinter.kt)
+     const auto *use_host = cfg.option<ConfigOptionBool>("bbl_use_printhost");
+     const bool bambu = preset_bundle.is_bbl_vendor() && !(use_host != nullptr && use_host->value);
+-    if (bambu) actions.push_back({{"key", "bambu_send"}, {"label", _u8L("Send")}});
++    if (bambu) {
++        actions.push_back({{"key", "bambu_print"}, {"label", _u8L_CONTEXT("Print", "Verb")}});
++        actions.push_back({{"key", "bambu_send"}, {"label", _u8L("Send")}});
++    }
+     else actions.push_back({{"key", "send_gcode"}, {"label", _u8L_CONTEXT("Print", "Verb")}});
+     const auto *use_3mf_opt = cfg.option<ConfigOptionBool>("use_3mf");
+     if (bambu || (use_3mf_opt != nullptr && use_3mf_opt->value))
+@@ -212,6 +215,27 @@ static json device_state(const json &)
+             {"no_url", _u8L("Please set the printer's host in the connection settings (the button next to the printer) to see its web interface here.")}};
+ }
+ 
++// what the headset app's print dialog names before a Bambu printer starts: only for a slice of the plate as it is now
++static json bambu_job(const json &a)
++{
++    const int plate = a.value("plate", Plater::get().current_plate);
++    PlateSlice &ps = Slicer::get().sliced(plate);
++    const DynamicPrintConfig &c = ps.print->full_print_config();
++    auto strings = [&c](const char *key) { const auto *o = c.option<ConfigOptionStrings>(key); return o ? o->values : std::vector<std::string>(); };
++    const std::vector<std::string> types = strings("filament_type"), colours = strings("filament_colour"), names = strings("filament_settings_id");
++    const std::vector<unsigned int> used = ps.print->extruders(true);
++    json feeds = json::array();
++    for (size_t i = 0; i < types.size(); ++i)
++        feeds.push_back({{"used", std::find(used.begin(), used.end(), unsigned(i)) != used.end()}, {"type", types[i]},
++                         {"colour", i < colours.size() ? colours[i] : ""}, {"name", i < names.size() ? names[i] : ""}});
++    json nozzles = json::array();
++    if (const auto *o = c.option<ConfigOptionFloats>("nozzle_diameter")) for (double d : o->values) nozzles.push_back(d);
++    const auto &def = print_config_def.options.at("curr_bed_type");
++    const size_t bed = size_t(ps.print->config().curr_bed_type.value) - 1;   // btDefault has no label
++    return {{"feeds", feeds}, {"nozzles", nozzles}, {"bed", bed < def.enum_labels.size() ? _u8L(def.enum_labels[bed]) : ""}, {"model", c.opt_string("printer_model")},
++            {"time", ps.result.print_statistics.modes[0].time}, {"weight", ps.print->print_statistics().total_weight}};
++}
++
+ // Plater::send_gcode_legacy, up to the dialog: the default name, Repetier's groups, PrusaLink's storages. The host
+ // queries run in a thread (the desktop blocks with a busy cursor); the dialog's data comes as "printhost_send".
+ static json send_prepare(const json &a)
+@@ -371,6 +395,7 @@ static json upload_jobs(const json &)
+ 
+ static Commands reg({
+     {"device.state", device_state},
++    {"bambu.job", bambu_job},
+     {"printhost.send_prepare", send_prepare},
+     {"printhost.send", send},
+     {"upload.cancel", upload_cancel},

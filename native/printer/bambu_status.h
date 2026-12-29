@@ -1,0 +1,70 @@
+// What a Bambu printer reports, put together. The big ones send everything each time, P1 and A1 only what changed.
+#pragma once
+#include <nlohmann/json.hpp>
+#include <string>
+
+namespace bambu {
+
+class Status {
+public:
+    using json = nlohmann::json;
+    /** One report. False: it says nothing about the state (an answer to a command, or not JSON). */
+    bool report(const std::string& text) {
+        const json j = json::parse(text, nullptr, false); if (!j.is_object()) return false;
+        if (auto i = j.find("info"); i != j.end() && i->is_object() && i->contains("module")) { info = *i; return true; }
+        const auto p = j.find("print"); if (p == j.end() || !p->is_object()) return false;
+        const std::string command = str(*p, "command");
+        if (command != "push_status") {                            // the answer to a command; a refusal is worth showing
+            answer = *p; std::string r = str(*p, "result"); for (char& c : r) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+            const bool was = failed; failed = r == "fail" || r == "failed"; return failed || was;
+        }
+        // Orca's DeviceManager: "msg" 0 is the whole state, 1 a change to it
+        if (num(*p, "msg", 0) == 0) state = *p; else merge(state, *p);
+        return true;
+    }
+    void clear() { state = info = answer = json::object(); failed = false; }
+    bool known() const { return state.contains("gcode_state"); }
+
+    /** For the panel. Absent values are left out, never guessed. */
+    json summary() const {
+        json r = {{"state", str(state, "gcode_state")}, {"job", str(state, "subtask_name")}, {"file", str(state, "gcode_file")}};
+        for (auto [from, to] : {std::pair{"mc_percent", "percent"}, {"mc_remaining_time", "minutes_left"}, {"layer_num", "layer"}, {"total_layer_num", "layers"}, {"nozzle_temper", "nozzle"},
+                                {"nozzle_target_temper", "nozzle_target"}, {"bed_temper", "bed"}, {"bed_target_temper", "bed_target"}, {"chamber_temper", "chamber"}, {"spd_lvl", "speed"}, {"print_error", "error"}})
+            if (auto i = state.find(from); i != state.end() && (i->is_number() || i->is_string())) r[to] = num(state, from, 0);
+        for (const char* k : {"nozzle_diameter", "wifi_signal"}) if (state.contains(k)) r[k] = str(state, k);
+        if (failed) r["refused"] = str(answer, "command") + (str(answer, "reason").empty() ? "" : ": " + str(answer, "reason"));
+        if (failed) r["refused_id"] = str(answer, "sequence_id");
+        r["hms"] = json::array();                                  // the codes the printer's screen and Bambu's wiki use
+        if (auto h = state.find("hms"); h != state.end() && h->is_array()) for (const json& e : *h) if (e.is_object()) {
+            const unsigned a = (unsigned)num(e, "attr", 0), c = (unsigned)num(e, "code", 0); char b[32]; std::snprintf(b, sizeof b, "%04X-%04X-%04X-%04X", a >> 16, a & 0xFFFF, c >> 16, c & 0xFFFF); r["hms"].push_back(b);
+        }
+        r["trays"] = json::array();
+        const json ams = obj(state, "ams"); if (auto u = ams.find("ams"); u != ams.end() && u->is_array()) for (const json& unit : *u) {
+            const auto t = unit.is_object() ? unit.find("tray") : unit.end(); if (!unit.is_object() || t == unit.end() || !t->is_array()) continue;
+            for (const json& x : *t) if (x.is_object()) r["trays"].push_back(tray(x, slot((int)num(unit, "id", 0), (int)num(x, "id", 0))));
+        }
+        if (auto v = state.find("vt_tray"); v != state.end() && v->is_object()) r["spool"] = tray(*v, 254);
+        if (ams.contains("tray_now")) r["tray_now"] = (int)num(ams, "tray_now", 255);
+        if (auto m = info.find("module"); m != info.end() && m->is_array()) for (const json& x : *m) if (x.is_object() && str(x, "name") == "ota") r["firmware"] = str(x, "sw_ver");
+        return r;
+    }
+    const json& lastAnswer() const { return answer; }
+
+private:
+    json state = json::object(), info = json::object(), answer = json::object(); bool failed = false;
+
+    static int slot(int unit, int i) { return unit >= 128 ? unit + i : unit * 4 + i; }      // Orca's DevMapping: an AMS HT has one slot and a number of its own
+    static void merge(json& to, const json& from) { for (auto& [k, v] : from.items()) if (v.is_object() && to.contains(k) && to[k].is_object()) merge(to[k], v); else to[k] = v; }
+    static json obj(const json& o, const char* k) { const auto i = o.find(k); return i != o.end() && i->is_object() ? *i : json::object(); }
+    static std::string str(const json& o, const char* k) { const auto i = o.find(k); return i == o.end() || i->is_null() ? "" : i->is_string() ? i->get<std::string>() : i->dump(); }
+    static double num(const json& o, const char* k, double none) {     // numbers come as numbers or as text, depending on the model
+        const auto i = o.find(k); if (i == o.end()) return none; if (i->is_number()) return i->get<double>();
+        if (i->is_string()) { const std::string s = i->get<std::string>(); char* e = nullptr; const double v = std::strtod(s.c_str(), &e); return e != s.c_str() ? v : none; }
+        return none;
+    }
+    static json tray(const json& x, int id) {
+        json t = {{"id", id}, {"type", str(x, "tray_type")}, {"color", str(x, "tray_color")}}; if (x.contains("remain")) t["remain"] = num(x, "remain", -1); return t;
+    }
+};
+
+} // namespace bambu
