@@ -413,7 +413,10 @@ def section(s):
     """The section view opens the object in the room too, along the line of sight, and changes nothing."""
     a = s.selected(); s.controllers(); look(s); pic = lambda: s.shot(f"{s.out}/{s.headset}-section.png", step=1); pic()
     before = open(f"{s.out}/{s.headset}-section.png", "rb").read(); s.controllers(); s.face(); s.tap(0.44, 0.835); time.sleep(0.6); s.tap(0.59, 0.753); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-section-panel.png", step=2)
-    look(s); pic(); check(open(f"{s.out}/{s.headset}-section.png", "rb").read() != before, "nothing changed"); s.controllers(); s.face(); s.tap(0.889, 0.753); time.sleep(0.4); s.tap(0.44, 0.835); s.becomes(a, 0.01, "the object")
+    look(s); pic(); check(open(f"{s.out}/{s.headset}-section.png", "rb").read() != before, "nothing changed"); s.controllers(); s.face()
+    def menu(): p = s.picture_of((0.44, 0.73, 0.9, 0.78)); return sum(v > 225 for v in p) > len(p) / 2
+    check(menu(), "the section's menu closed by itself"); s.tap(0.889, 0.753); time.sleep(0.4); s.tap(0.44, 0.835); time.sleep(0.5); s.becomes(a, 0.01, "the object")
+    check(not menu() and not s.green((0.42, 0.81, 0.46, 0.86), least=20), "the section view is still on")
 
 
 NUMBERS = (0.33, 5.5, 4, {**{c: (i + 0.5, 0) for i, c in enumerate("789")}, **{c: (i + 0.5, 1) for i, c in enumerate("456-")}, **{c: (i + 0.5, 2) for i, c in enumerate("123%")}, "0": (0.5, 3), ".": (1.5, 3), "CLEAR": (4.9, 0), "BACK": (3.6, 0), "OK": (4.5, 3), "HIDE": (4.7, 2)})
