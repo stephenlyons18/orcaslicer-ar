@@ -6,6 +6,7 @@
 
 #ifdef __ANDROID__
 #include <android/log.h>
+#include <unistd.h>
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "orcaxr", __VA_ARGS__)
 #else
 #define LOG(...) (std::fprintf(stderr, "orcaxr: " __VA_ARGS__), std::fputc('\n', stderr))
@@ -61,6 +62,12 @@ bool Headset::create(const PlatformInit& p, const char* appName, std::string* er
     if (handAim) enable.push_back(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
     handInteraction = kHandTracking && hasExtension(exts, XR_EXT_HAND_INTERACTION_EXTENSION_NAME);
     if (handInteraction) enable.push_back(XR_EXT_HAND_INTERACTION_EXTENSION_NAME);
+    perfSettings = hasExtension(exts, XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
+    if (perfSettings) enable.push_back(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
+#ifdef __ANDROID__
+    threadSettings = hasExtension(exts, XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME);
+    if (threadSettings) enable.push_back(XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME);
+#endif
     profiles.clear();
     for (const auto& c : controllerProfiles()) {
         if (c.extension && !hasExtension(exts, c.extension)) continue;
@@ -126,9 +133,38 @@ bool Headset::create(const PlatformInit& p, const char* appName, std::string* er
     if (!makeSwapchains()) return fail("Could not create the eye images");
     if (!makeActions()) return fail("Could not set up the controllers");
     makeHandTrackers(handExt);
+    askForSpeed();
     LOG("runtime %s, system %s, %dx%d per eye, %s space", runtimeName.c_str(), systemName.c_str(), eyes[0].w, eyes[0].h,
         type == XR_REFERENCE_SPACE_TYPE_STAGE ? "stage" : "local");
     return true;
+}
+
+/** A big scene drawn twice and an engine beside it: ask for the clocks that can be held, not a short boost. */
+void Headset::askForSpeed() {
+    PFN_xrPerfSettingsSetPerformanceLevelEXT set = nullptr;
+    if (perfSettings) xrGetInstanceProcAddr(instance, "xrPerfSettingsSetPerformanceLevelEXT", (PFN_xrVoidFunction*)&set);
+    if (set) for (auto d : {XR_PERF_SETTINGS_DOMAIN_CPU_EXT, XR_PERF_SETTINGS_DOMAIN_GPU_EXT}) {
+        const XrResult r = set(session, d, XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT);
+        if (XR_FAILED(r)) LOG("performance level not accepted (%d)", (int)r);
+    }
+    threadRole(true);
+}
+
+void Headset::threadRole(bool renderer) {
+#ifdef __ANDROID__
+    PFN_xrSetAndroidApplicationThreadKHR set = nullptr;
+    if (threadSettings && session) xrGetInstanceProcAddr(instance, "xrSetAndroidApplicationThreadKHR", (PFN_xrVoidFunction*)&set);
+    if (set) set(session, renderer ? XR_ANDROID_THREAD_TYPE_RENDERER_MAIN_KHR : XR_ANDROID_THREAD_TYPE_APPLICATION_WORKER_KHR, (uint32_t)gettid());
+#else
+    (void)renderer;
+#endif
+}
+
+void Headset::vibrate(int hand, float strength, float seconds) {
+    if (!aHaptic || state != XR_SESSION_STATE_FOCUSED) return;
+    XrHapticActionInfo hi{XR_TYPE_HAPTIC_ACTION_INFO}; hi.action = aHaptic; hi.subactionPath = hands[hand];
+    XrHapticVibration v{XR_TYPE_HAPTIC_VIBRATION}; v.amplitude = strength; v.duration = (XrDuration)(seconds * 1e9f); v.frequency = XR_FREQUENCY_UNSPECIFIED;
+    xrApplyHapticFeedback(session, &hi, (const XrHapticBaseHeader*)&v);
 }
 
 void Headset::makePassthrough(bool enabled) {
@@ -295,7 +331,7 @@ bool Headset::makeActions() {
     if (!make(&aAim, "aim", "Aim", XR_ACTION_TYPE_POSE_INPUT) || !make(&aGrip, "grip", "Hand", XR_ACTION_TYPE_POSE_INPUT) ||
         !make(&aSelect, "select", "Select / grab", XR_ACTION_TYPE_FLOAT_INPUT) || !make(&aSqueeze, "squeeze", "Grab", XR_ACTION_TYPE_FLOAT_INPUT) ||
         !make(&aStick, "stick", "Scale / turn", XR_ACTION_TYPE_VECTOR2F_INPUT) || !make(&aMenu, "menu", "Recenter", XR_ACTION_TYPE_BOOLEAN_INPUT) ||
-        !make(&aContext, "context", "Context menu", XR_ACTION_TYPE_BOOLEAN_INPUT))
+        !make(&aContext, "context", "Context menu", XR_ACTION_TYPE_BOOLEAN_INPUT) || !make(&aHaptic, "touch", "Vibration", XR_ACTION_TYPE_VIBRATION_OUTPUT))
         return false;
     // suggested bindings per controller (device.h)
     auto action = [&](Act a) {
@@ -307,11 +343,12 @@ bool Headset::makeActions() {
     };
     for (const ControllerProfile* c : profiles) {
         std::vector<XrActionSuggestedBinding> v;
+        auto bind = [&](XrAction a, const std::string& path) { XrPath p; if (XR_SUCCEEDED(xrStringToPath(instance, path.c_str(), &p))) v.push_back({a, p}); };
         for (const Bind& b : c->binds) {
-            XrPath p;
-            if (XR_SUCCEEDED(xrStringToPath(instance, (std::string("/user/hand/left/input/") + b.left).c_str(), &p))) v.push_back({action(b.act), p});
-            if (XR_SUCCEEDED(xrStringToPath(instance, (std::string("/user/hand/right/input/") + b.right).c_str(), &p))) v.push_back({action(b.act), p});
+            if (b.left) bind(action(b.act), std::string("/user/hand/left/input/") + b.left);
+            if (b.right) bind(action(b.act), std::string("/user/hand/right/input/") + b.right);
         }
+        if (c->haptic) for (const char* h : {"left", "right"}) bind(aHaptic, std::string("/user/hand/") + h + "/output/haptic");
         XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
         xrStringToPath(instance, c->path, &sb.interactionProfile);
         sb.countSuggestedBindings = (uint32_t)v.size(); sb.suggestedBindings = v.data();
@@ -429,8 +466,9 @@ bool Headset::frame(Interaction& ia, Renderer& r) {
         headValid = (hl.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) && (hl.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);
         if (headValid) head = toPose(hl.pose);
         if (needsPlacement && headValid) {
-            if (onPlaced) onPlaced(head);
-            if (ia.hasScene() || ia.plate) { ia.placeModel(head); needsPlacement = false; }
+            // the model may come much later (a slow start): from the same place as the panels, not from where the head is by then
+            if (!placing) { placing = true; placeFrom = head; if (onPlaced) onPlaced(placeFrom); }
+            if (ia.hasScene() || ia.plate) { ia.placeModel(placeFrom); needsPlacement = placing = false; }
         }
         HandInput hin[2]; readHands(fs.predictedDisplayTime, hin);
         if (!firstTime) firstTime = fs.predictedDisplayTime;
@@ -600,7 +638,7 @@ void Headset::destroy() {
     uiTried = false;
     for (int i = 0; i < 2; ++i) { if (aimSpace[i]) xrDestroySpace(aimSpace[i]); if (gripSpace[i]) xrDestroySpace(gripSpace[i]); aimSpace[i] = gripSpace[i] = XR_NULL_HANDLE; }
     if (appSpace) xrDestroySpace(appSpace); if (viewSpace) xrDestroySpace(viewSpace); appSpace = viewSpace = XR_NULL_HANDLE;
-    if (actionSet) xrDestroyActionSet(actionSet); actionSet = XR_NULL_HANDLE;
+    if (actionSet) xrDestroyActionSet(actionSet); actionSet = XR_NULL_HANDLE; aHaptic = XR_NULL_HANDLE;
     if (session) xrDestroySession(session); session = XR_NULL_HANDLE;
     if (instance) xrDestroyInstance(instance); instance = XR_NULL_HANDLE;
     sessionRunning = false;

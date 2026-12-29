@@ -116,10 +116,13 @@ public:
     std::function<void(const ElemRef& ref, V3 modelPoint)> onPick;          // invalid ref = click on empty space
     std::function<void(int action, float x, float y)> onPanelPointer;      // x, y in panel pixels (scroll: y = amount)
     std::function<void()> onMenu;
+    /** A short vibration of a held controller: something was pressed, taken or let go (strength 0..1). Never for bare hands. */
+    std::function<void(int hand, float strength, float seconds)> onHaptic;
     /** True size: the model at its real size, 1 mm = 1 mm. Scaling gestures then only move and turn it (free scaling
      *  outside this mode snaps to 1:1 on the way through). Toggled by the scale badge under the panel. */
     bool trueScale = false;
     void setTrueScale(bool on);
+    bool grabbing() const { return grab[0].on || grab[1].on; }
     float floorY = 0;            // world height of the floor (0 in stage space)
     /** Passthrough (the headset's cameras: your room behind the model and the UI). `passthroughAvailable` is set by the
      *  session; the badge's PASSTHROUGH button switches `passthrough`. */
@@ -193,6 +196,7 @@ private:
     bool pokeTouch[2] = {false, false}; float pokeDepth[2] = {1, 1};
     bool pokeAt(V3 tip, float* depth, Pose* aim) const;
     void handInput(HandInput hands[2], float dt);
+    void feel(const HandInput hands[2], int hand, float strength) { if (onHaptic && !hands[hand].hand) onHaptic(hand, strength, 0.012f); }
     bool pinchZoom = false;
     GltfModel handModel[2], ctrlModel[2];
     struct Grab { bool on = false; Pose handStart, objStart; float t = 0; V3 aimStart; bool panel = false, plate = false; bool slide = false; V3 slideStart; int sheet = -1; };

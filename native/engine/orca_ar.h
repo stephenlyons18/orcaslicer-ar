@@ -1,5 +1,6 @@
 /* What the AR app asks of the engine (exported by liborcacore.so, implemented in Ar.cpp). Lengths are millimetres in the
- * bed's frame, Z up; matrices are column-major. Call everything here from the render thread, except where noted. */
+ * bed's frame, Z up; matrices are column-major. Call everything here from the render thread, except where noted.
+ * All of it is safe before the engine has started: nothing is drawn, hit or boxed until then. */
 #pragma once
 #ifdef __cplusplus
 extern "C" {

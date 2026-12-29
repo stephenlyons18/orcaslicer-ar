@@ -24,11 +24,14 @@ int main(int argc, char** argv) {
     std::set<std::string> names;
     for (const auto& c : all) {
         const std::string n = c.path; check(names.insert(n).second, n + " is listed once");
-        std::set<Act> acts;
+        std::set<Act> acts; std::set<std::string> used;
         for (const Bind& b : c.binds) {
-            check(acts.insert(b.act).second, n + ": one binding per action");
+            check(acts.insert(b.act).second || b.act == Act::Menu, n + ": one binding per action (the menu may have two)");
+            check(b.left || b.right, n + ": a binding is on some hand");
             for (int h = 0; h < 2; ++h) {
-                const std::string path = h ? b.right : b.left; auto it = known.find(n + (h ? " right " : " left ") + path);
+                if (!(h ? b.right : b.left)) continue;
+                const std::string path = h ? b.right : b.left; check(used.insert((h ? "right " : "left ") + path).second, n + " " + path + " does one thing");
+                auto it = known.find(n + (h ? " right " : " left ") + path);
                 check(it != known.end(), n + " has " + path);           // one wrong path loses the whole controller
                 if (it == known.end()) continue;
                 const std::string& t = it->second;
@@ -40,6 +43,7 @@ int main(int argc, char** argv) {
         }
         // nothing on the plate may be out of reach with some controller (squeeze: a second way to grab)
         for (Act a : {Act::Aim, Act::Grip, Act::Select}) check(acts.count(a) == 1, n + " can point and select");
+        for (const char* h : {" left ", " right "}) check(known.count(n + h + "output/haptic") == (c.haptic ? 1u : 0u), n + h + "vibrates as listed");
     }
     check(names.count("/interaction_profiles/khr/simple_controller") == 1, "there is a profile every runtime knows");
 

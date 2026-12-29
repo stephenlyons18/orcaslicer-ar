@@ -45,8 +45,15 @@ public:
     bool frame(Interaction& ia, Renderer& r);
     void destroy();
 
+    /** Vibrates the controller in this hand, if there is one that can. */
+    void vibrate(int hand, float strength, float seconds);
+    /** Tells the system what a thread is for, so it runs on a fast core. Call on that thread. */
+    void threadRole(bool renderer);
+
     std::string runtimeName, systemName;
     bool needsPlacement = true;      // place the model in front of the viewer on the first tracked frame
+    bool placing = false; Pose placeFrom;                    // the panels are placed, the model is not there yet
+    void placeAgain() { needsPlacement = true; placing = false; }   // everything in front of the viewer
     // the left eye of the last frame, for a desktop mirror window
     GLuint mirrorTex = 0; int eyeW = 0, eyeH = 0;
     // frames rendered, and of those shown later than the display's next refresh (a refresh was missed), since reset
@@ -54,7 +61,7 @@ public:
     Pose head; bool headValid = false;
     /** Test hook: replaces the controllers' input after it is read (desktop --autotest); t = seconds since the first frame. */
     std::function<void(HandInput hands[2], const Pose& head, double t)> inputOverride;
-    /** Called with the head pose while `needsPlacement` is set (the app places its panels; the model is placed here). */
+    /** Called once with the head pose when `needsPlacement` is set (the app places its panels; the model is placed here). */
     std::function<void(const Pose& head)> onPlaced;
 
 private:
@@ -66,6 +73,8 @@ private:
     XrPassthroughFB passthrough = XR_NULL_HANDLE; XrPassthroughLayerFB passthroughLayer = XR_NULL_HANDLE; bool passthroughOn = false;
     PFN_xrPassthroughStartFB ptStart = nullptr; PFN_xrPassthroughPauseFB ptPause = nullptr;
     void makePassthrough(bool enabled);
+    bool perfSettings = false, threadSettings = false;
+    void askForSpeed();
     RoomView room;                   // how this headset shows the room (device.h)
     std::vector<const ControllerProfile*> profiles;   // the controllers this runtime can know
     /** One eye: its swapchain images, a framebuffer and a depth buffer. Rendered with 4x multisampling: on Android through
@@ -94,7 +103,7 @@ private:
     PFN_xrLocateHandJointsEXT locateJoints = nullptr; PFN_xrDestroyHandTrackerEXT destroyTracker = nullptr;
     void makeHandTrackers(bool enabled);
     XrActionSet actionSet = XR_NULL_HANDLE;
-    XrAction aAim = XR_NULL_HANDLE, aGrip = XR_NULL_HANDLE, aSelect = XR_NULL_HANDLE, aSqueeze = XR_NULL_HANDLE, aStick = XR_NULL_HANDLE, aMenu = XR_NULL_HANDLE, aContext = XR_NULL_HANDLE;
+    XrAction aAim = XR_NULL_HANDLE, aGrip = XR_NULL_HANDLE, aSelect = XR_NULL_HANDLE, aSqueeze = XR_NULL_HANDLE, aStick = XR_NULL_HANDLE, aMenu = XR_NULL_HANDLE, aContext = XR_NULL_HANDLE, aHaptic = XR_NULL_HANDLE;
     XrPath hands[2] = {XR_NULL_PATH, XR_NULL_PATH}; XrSpace aimSpace[2] = {}, gripSpace[2] = {};
     XrTime lastTime = 0, firstTime = 0;
     bool makeActions();

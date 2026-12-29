@@ -7,6 +7,7 @@
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
 #include <jni.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -38,12 +39,12 @@ struct App {
     Interaction ia; Renderer renderer; Headset headset;
     EGLDisplay dpy = EGL_NO_DISPLAY; EGLContext ctx = EGL_NO_CONTEXT; EGLSurface pbuffer = EGL_NO_SURFACE;
     jmethodID mAttach = nullptr, mUpdate = nullptr, mPointer = nullptr, mRoom = nullptr, mResult = nullptr, mExit = nullptr;
-    bool srgbControl = false, placePanel = true, havePlate = false;
+    bool srgbControl = false, havePlate = false;
     V3 plateMin, plateMax; double eyeDistance = 700;
     float hoverX = 0, hoverY = 0;
     // the ray's press on the scene
     bool pressed = false, dragging = false, selectSent = false; V3 pressO, pressD; std::string pressHit;
-    float engineMs = 0; int frames = 0;
+    float engineMs = 0, engineLongest = 0; int frames = 0;
 
     enum Room { Tap = 0, Menu = 1, Moved = 2, Grab = 3 };   // ArActivity.onRoom
     void room(Room kind, const std::string& json) {
@@ -100,7 +101,8 @@ struct App {
         if (srgbControl) glDisable(GL_FRAMEBUFFER_SRGB_EXT);          // the engine's colours are already encoded
         orca_ar_draw_eye(&c, e.index == 0);
         if (srgbControl) glEnable(GL_FRAMEBUFFER_SRGB_EXT);
-        engineMs += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        const float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        engineMs += ms; engineLongest = std::max(engineLongest, ms);   // (one long eye freezes the view: an average hides it)
         // GL state as our own renderer expects it
         glBindFramebuffer(GL_FRAMEBUFFER, e.fbo); glViewport(0, 0, e.w, e.h);
         glBindVertexArray(0); glUseProgram(0); glActiveTexture(GL_TEXTURE0);
@@ -132,8 +134,9 @@ struct App {
             if (action != PanelScroll) { hoverX = x; hoverY = y; }
             env->CallVoidMethod(gActivity, mPointer, (jint)action, hoverX, hoverY, amount);
         };
-        ia.onMenu = [this] { placePanel = true; headset.needsPlacement = true; };   // everything back in front of you
-        headset.onPlaced = [this](const Pose& head) { if (placePanel) { ia.placePanel(head); placePanel = false; } };
+        ia.onHaptic = [this](int hand, float strength, float seconds) { headset.vibrate(hand, strength, seconds); };
+        ia.onMenu = [this] { headset.placeAgain(); };   // everything back in front of you
+        headset.onPlaced = [this](const Pose& head) { ia.placePanel(head); };
     }
 
     void makePanel() {
@@ -181,12 +184,19 @@ struct App {
         return true;
     }
 
+    // where the plate came to rest, for the log (tests/sim_scenarios.py reads it)
+    void where() {
+        static Pose said; const V3 c = apply(ia.model, (plateMin + plateMax) * 0.5f), x = rotate(ia.model.rot, {1, 0, 0}); const Pose now{c, ia.model.rot, ia.model.scale};
+        if (!havePlate || headset.needsPlacement || ia.grabbing() || (len(now.pos - said.pos) < 5e-4f && std::fabs(now.scale / said.scale - 1) < 1e-3f && std::fabs(now.rot.x * said.rot.x + now.rot.y * said.rot.y + now.rot.z * said.rot.z + now.rot.w * said.rot.w) > 0.99999f)) return;
+        said = now; LOG("plate at %.3f %.3f %.3f, turned %.1f, scale %.4f", c.x, c.y, c.z, std::atan2(-x.z, x.x) * 57.29578f, ia.model.scale * 1000);
+    }
+
     void stats() {
         static auto since = std::chrono::steady_clock::now();
         const float s = std::chrono::duration<float>(std::chrono::steady_clock::now() - since).count();
         if (s < 1) return;
-        LOG("fps %.0f, missed %d, engine %.1f ms a frame", headset.framesDone / s, headset.framesLate, engineMs / std::max(1, headset.framesDone));
-        headset.framesDone = headset.framesLate = 0; engineMs = 0; since = std::chrono::steady_clock::now();
+        LOG("fps %.0f, missed %d, engine %.1f ms a frame, longest eye %.0f", headset.framesDone / s, headset.framesLate, engineMs / std::max(1, headset.framesDone), engineLongest);
+        headset.framesDone = headset.framesLate = 0; engineMs = engineLongest = 0; since = std::chrono::steady_clock::now();
     }
 
     void run() {
@@ -197,7 +207,7 @@ struct App {
         while (ok && gRun && !quit) {
             headset.pollEvents(&quit);
             if (env->CallBooleanMethod(gActivity, mUpdate)) ia.panelChanged(renderer);
-            if (headset.running()) { headset.frame(ia, renderer); stats(); }
+            if (headset.running()) { headset.frame(ia, renderer); where(); stats(); }
             else std::this_thread::sleep_for(std::chrono::milliseconds(10));
             if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); }
         }

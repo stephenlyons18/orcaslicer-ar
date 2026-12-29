@@ -386,6 +386,7 @@ void Interaction::update(const HandInput in[2], float dt) {
         if (viewHand < 0 && pointerHand < 0) for (int i : {1, 0})
             if (trig[i] && !prevTrig[i] && !target[i].panel && !target[i].badge && !target[i].rim && !target[i].keys && !grab[i].on) {
                 V3 o, d; modelRay(hands[i].aim, &o, &d); viewHand = i; viewHover = false;
+                if (target[i].elem.valid()) feel(hands, i, 0.3f);
                 onViewport(0, o, d, depthMm(i, hands[i].aim)); break;
             }
         int hv = -1;
@@ -403,6 +404,7 @@ void Interaction::update(const HandInput in[2], float dt) {
         for (int i : {1, 0}) if (trig[i] && !prevTrig[i] && target[i].panel && !grab[i].on) {
             pointerHand = i; hoverX = target[i].px; hoverY = target[i].py; pointerSheet = target[i].sheet;
             if (onPanelPointer) onPanelPointer(PanelDown, hoverX, hoverY);
+            feel(hands, i, 0.3f);
             break;
         }
     }
@@ -427,6 +429,7 @@ void Interaction::update(const HandInput in[2], float dt) {
             triggerOnModel[i] = !target[i].panel && !target[i].badge && !target[i].keys; triggerOnBadge[i] = target[i].badge;
         }
         if (trig[i]) triggerT[i] += dt;
+        const bool wasOn = grab[i].on;
         if (!grab[i].on) {
             if (sqStart && (target[i].panel || target[i].badge || target[i].keys)) {
                 // grip on a window moves that window (a menu / dialog, or the scale badge: all of them)
@@ -442,7 +445,8 @@ void Interaction::update(const HandInput in[2], float dt) {
                 grab[i] = {true, unscaled(h.grip), model, 0, h.aim.pos, false};
         }
         bool holding = grab[i].plate ? (squeeze[i] || trig[i]) : (grab[i].panel || host) ? squeeze[i] : (squeeze[i] || trig[i]);
-        if (grab[i].on && !holding) grab[i].on = false;
+        if (grab[i].on != wasOn) feel(hands, i, 0.6f);
+        if (grab[i].on && !holding) { grab[i].on = false; feel(hands, i, 0.3f); }
         // a short trigger press that did not move = click: pick what the ray is on
         if (!host && !trig[i] && prevTrig[i] && triggerOnModel[i] && triggerT[i] < 0.35f && len(h.aim.pos - triggerStart[i]) < 0.02f) {
             ElemRef e = target[i].panel ? ElemRef{} : target[i].elem;
@@ -456,6 +460,7 @@ void Interaction::update(const HandInput in[2], float dt) {
         if (!trig[i] && prevTrig[i] && triggerOnBadge[i]) {
             int b = target[i].badge ? badgeButtonAt(target[i].px) : -1;
             if (b == 0) setTrueScale(!trueScale); else if (b == 1) passthrough = !passthrough;
+            if (b >= 0) feel(hands, i, 0.3f);
             triggerOnBadge[i] = false;
         }
         prevTrig[i] = trig[i]; prevSqueeze[i] = squeeze[i];
@@ -700,6 +705,15 @@ void Interaction::renderPointers(Renderer& r, const M4& vp, V3 eye) {
         // close is reprojected a few cm off, so a model never lines up with the real thing); the rays and cursors stay.
         if (room) continue;
         if (h.hand) {
+            if (!handModel[i].loaded()) {                              // no model shipped: the joints and bones as they are
+                const V3 c = h.select > 0.55f ? V3{0.40f, 0.68f, 1.f} : V3{0.78f, 0.82f, 0.88f};
+                for (int k = 1; k < kHandJoints; ++k) {
+                    dot(h.joints[k].pos, c);
+                    const bool root = k == JThumbMeta || k == JIndexMeta || k == JMiddleMeta || k == JRingMeta || k == JLittleMeta;
+                    if (k != JWrist) l.add(h.joints[root ? JWrist : k - 1].pos, h.joints[k].pos, c);
+                }
+                continue;
+            }
             // the hand model, its bones on the tracked joints
             handModel[i].drawSkinned(r, vp, eye, [&](const std::string& name, Pose* p) {
                 for (int k = 1; k < kHandJoints; ++k) if (name == jointName(k)) { *p = Pose{h.joints[k].pos, h.joints[k].rot, 1}; return true; }

@@ -2,6 +2,7 @@
 #include "orca_ar.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -16,6 +17,19 @@ using namespace Slic3r;
 #define AR_API extern "C" __attribute__((visibility("default")))
 
 namespace {
+
+// The headset draws from its first moment, while the engine loads its profiles on another thread (seconds; much longer on
+// the first run). Core::init holds the engine's lock throughout, so a free lock and a preset bundle mean it is done.
+bool started()
+{
+    static std::atomic<bool> yes{false};
+    if (yes) return true;
+    std::unique_lock<std::recursive_mutex> lock(Core::get().mutex, std::try_to_lock);
+    if (lock.owns_lock() && Core::get().preset_bundle) yes = true;
+    return yes;
+}
+
+std::atomic<bool> gl_new{false};   // a GL context the engine has not been told of yet
 
 // Gizmos::inv_zoom reads distance, fov and height: give it the asked size of a pixel
 void set_pixel_size(Camera &c, double distance, double mm_per_px)
@@ -46,10 +60,12 @@ int box_out(const BoundingBoxf3 &b, double *min, double *max)
 
 } // namespace
 
-AR_API void orca_ar_gl_created(void) { Viewport::get().gl_created(); }
+AR_API void orca_ar_gl_created(void) { gl_new = true; }
 
 AR_API int orca_ar_draw_eye(const OrcaArEye *e, int first)
 {
+    if (!started()) return 0;
+    if (gl_new.exchange(false)) Viewport::get().gl_created();
     Camera c;
     c.width   = std::max(1, e->width);
     c.height  = std::max(1, e->height);
@@ -63,7 +79,7 @@ AR_API int orca_ar_draw_eye(const OrcaArEye *e, int first)
 AR_API void orca_ar_set_ray(const double origin[3], const double dir[3], double distance, double mm_per_px)
 {
     const Vec3d o(origin[0], origin[1], origin[2]), f = Vec3d(dir[0], dir[1], dir[2]).normalized();
-    if (!f.allFinite() || f.squaredNorm() < 0.5 || !o.allFinite()) return;
+    if (!started() || !f.allFinite() || f.squaredNorm() < 0.5 || !o.allFinite()) return;
     const Vec3d up = std::abs(f.z()) > 0.99 ? Vec3d(0, 1, 0) : Vec3d(0, 0, 1);
     const Vec3d s = f.cross(up).normalized(), u = s.cross(f);
     Camera c;
@@ -79,15 +95,16 @@ AR_API void orca_ar_set_ray(const double origin[3], const double dir[3], double 
     Viewport::get().set_camera(c);                  // the view's own camera is not used for drawing in AR
 }
 
-AR_API int  orca_ar_pick(char *json, int cap) { return copy_out(Viewport::get().pick(ORCA_AR_RAY_PX, ORCA_AR_RAY_PX), json, cap); }
-AR_API int  orca_ar_drag_start(void) { return Viewport::get().drag_start(ORCA_AR_RAY_PX, ORCA_AR_RAY_PX); }
-AR_API void orca_ar_drag_move(void) { Viewport::get().drag_move(ORCA_AR_RAY_PX, ORCA_AR_RAY_PX); }
-AR_API int  orca_ar_drag_end(char *json, int cap) { return copy_out(Viewport::get().drag_end(), json, cap); }
+AR_API int  orca_ar_pick(char *json, int cap) { return copy_out(started() ? Viewport::get().pick(ORCA_AR_RAY_PX, ORCA_AR_RAY_PX) : nlohmann::json(), json, cap); }
+AR_API int  orca_ar_drag_start(void) { return started() && Viewport::get().drag_start(ORCA_AR_RAY_PX, ORCA_AR_RAY_PX); }
+AR_API void orca_ar_drag_move(void) { if (started()) Viewport::get().drag_move(ORCA_AR_RAY_PX, ORCA_AR_RAY_PX); }
+AR_API int  orca_ar_drag_end(char *json, int cap) { return copy_out(started() ? Viewport::get().drag_end() : nlohmann::json(), json, cap); }
 
-AR_API int orca_ar_selection_box(double min[3], double max[3]) { return box_out(Viewport::get().selection_box(), min, max); }
+AR_API int orca_ar_selection_box(double min[3], double max[3]) { return started() ? box_out(Viewport::get().selection_box(), min, max) : 0; }
 
 AR_API int orca_ar_plate_box(double min[3], double max[3])
 {
+    if (!started()) return 0;
     std::unique_lock<std::recursive_mutex> lock(Core::get().mutex, std::try_to_lock);   // never wait for a slice here
     if (!lock.owns_lock()) return 0;
     Plater &p = Plater::get();
@@ -97,6 +114,7 @@ AR_API int orca_ar_plate_box(double min[3], double max[3])
 
 AR_API void orca_ar_preview_selection(const double matrix[16])
 {
+    if (!started()) return;
     if (!matrix) { Viewport::get().preview_selection(nullptr); return; }
     Transform3d t;
     t.matrix() = Eigen::Map<const Eigen::Matrix4d>(matrix);

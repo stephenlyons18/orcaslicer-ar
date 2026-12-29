@@ -22,6 +22,7 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import org.json.JSONArray
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
 import org.orcaport.mobile.AppState
 import org.orcaport.mobile.OrcaApp
@@ -44,7 +45,7 @@ class ArActivity : ComponentActivity() {
     private lateinit var panelTexture: SurfaceTexture
     private var display: VirtualDisplay? = null
     private var presentation: Presentation? = null
-    @Volatile private var panelFrame = false
+    private val panelFrames = AtomicInteger()   // drawn by the panel, not taken yet
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,7 +72,7 @@ class ArActivity : ComponentActivity() {
     private fun showPanel() {
         panelTexture = SurfaceTexture(false).apply {
             setDefaultBufferSize(WIDTH, HEIGHT)
-            setOnFrameAvailableListener { panelFrame = true }
+            setOnFrameAvailableListener { panelFrames.incrementAndGet() }
         }
         val d = getSystemService(DisplayManager::class.java).createVirtualDisplay("OrcaSlicer AR", WIDTH, HEIGHT, DENSITY,
             Surface(panelTexture), DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY)
@@ -85,7 +86,7 @@ class ArActivity : ComponentActivity() {
                         OrcaTheme {
                             val dark = androidx.compose.foundation.isSystemInDarkTheme()
                             LaunchedEffect(dark, app.ready) { if (app.ready) app.call("app.appearance", jobj("dark" to dark)) }
-                            MainScreen(app, owner)
+                            PanelWindowHost { MainScreen(app, owner) }     // its dialogs and menus stay in this one window
                         }
                     }
                 }
@@ -103,9 +104,11 @@ class ArActivity : ComponentActivity() {
     @Suppress("unused") private fun attachPanel(texture: Int) = panelTexture.attachToGLContext(texture)
 
     @Suppress("unused") private fun updatePanel(): Boolean {
-        if (!panelFrame) return false
-        panelFrame = false
-        return runCatching { panelTexture.updateTexImage() }.onFailure { Log.w(TAG, "panel", it) }.isSuccess
+        // each call takes one frame. Taking one of two leaves the panel a frame behind until it draws again: what you see is
+        // then not what you press
+        val n = panelFrames.getAndSet(0)
+        if (n == 0) return false
+        return runCatching { repeat(n) { panelTexture.updateTexImage() } }.onFailure { Log.w(TAG, "panel", it) }.isSuccess
     }
 
     private var downTime = 0L

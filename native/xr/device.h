@@ -7,12 +7,14 @@
 namespace oxr {
 
 enum class Act { Aim, Grip, Select, Squeeze, Stick, Menu, Context };
-struct Bind { Act act; const char* left; const char* right; };          // below /user/hand/<side>/input/
+/** Below /user/hand/<side>/input/; nullptr: not on that side. An action may be on more than one button. */
+struct Bind { Act act; const char* left; const char* right; };
 struct ControllerProfile {
     const char* path;
     const char* extension;      // must be enabled for it; nullptr: core OpenXR
     std::vector<Bind> binds;
     bool touchModel = false;    // our controller models (assets/models) show this one
+    bool haptic = true;         // it vibrates (/user/hand/<side>/output/haptic)
 };
 
 /** A runtime picks the profile that fits its controllers best; one it does not know is skipped. */
@@ -25,12 +27,16 @@ inline const std::vector<ControllerProfile>& controllerProfiles() {
         return b;
     };
     const std::vector<Bind> xyab{{Act::Menu, "x/click", "a/click"}, {Act::Context, "y/click", "b/click"}};
+    std::vector<Bind> touch = xyab; touch.push_back({Act::Menu, "menu/click", nullptr});   // and the left one's menu button
     static const std::vector<ControllerProfile> all{
         {"/interaction_profiles/khr/simple_controller", nullptr,
          {{Act::Aim, "aim/pose", "aim/pose"}, {Act::Grip, "grip/pose", "grip/pose"}, {Act::Select, "select/click", "select/click"}, {Act::Menu, "menu/click", "menu/click"}}},
         {"/interaction_profiles/khr/generic_controller", "XR_KHR_generic_controller",
          with("squeeze/value", "thumbstick", {{Act::Menu, "primary/click", "primary/click"}, {Act::Context, "secondary/click", "secondary/click"}})},
-        {"/interaction_profiles/oculus/touch_controller", nullptr, with("squeeze/value", "thumbstick", xyab), true},
+        // Meta Quest: 3 and 3S, Pro, then every other Touch controller (and what a runtime maps to Touch)
+        {"/interaction_profiles/meta/touch_controller_plus", "XR_META_touch_controller_plus", with("squeeze/value", "thumbstick", touch), true},
+        {"/interaction_profiles/facebook/touch_controller_pro", "XR_FB_touch_controller_pro", with("squeeze/value", "thumbstick", touch), true},
+        {"/interaction_profiles/oculus/touch_controller", nullptr, with("squeeze/value", "thumbstick", touch), true},
         // Steam Frame (partner.steamgames.com/doc/steamhardware/steamframe/input; not in the Khronos registry yet)
         {"/interaction_profiles/valve/frame_controller_valve", "XR_VALVE_frame_controller_interaction",
          with("squeeze/value", "thumbstick", {{Act::Menu, "view/click", "menu/click"}, {Act::Context, "dpad_up/click", "b/click"}})},
@@ -54,7 +60,7 @@ inline const std::vector<ControllerProfile>& controllerProfiles() {
 inline const ControllerProfile& handProfileBindings() {
     static const ControllerProfile p{"/interaction_profiles/ext/hand_interaction_ext", "XR_EXT_hand_interaction",
         {{Act::Aim, "aim/pose", "aim/pose"}, {Act::Grip, "grip/pose", "grip/pose"},
-         {Act::Select, "aim_activate_ext/value", "aim_activate_ext/value"}, {Act::Squeeze, "grasp_ext/value", "grasp_ext/value"}}};
+         {Act::Select, "aim_activate_ext/value", "aim_activate_ext/value"}, {Act::Squeeze, "grasp_ext/value", "grasp_ext/value"}}, false, false};
     return p;
 }
 
