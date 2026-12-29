@@ -53,7 +53,7 @@ int  orca_ar_selection_size(double size[3], double *scale);
 void orca_ar_preview_selection(const double matrix[16]);
 
 /* The open tool, for how a hand works it. */
-enum { ORCA_AR_NO_TOOL, ORCA_AR_PLACING /* Move, Rotate, Scale */, ORCA_AR_BRUSH, ORCA_AR_CUT, ORCA_AR_LAYERS, ORCA_AR_OTHER_TOOL, ORCA_AR_LOCKED /* Preview: nothing to edit */ };
+enum { ORCA_AR_NO_TOOL, ORCA_AR_PLACING /* Move, Rotate, Scale */, ORCA_AR_BRUSH, ORCA_AR_CUT, ORCA_AR_LAYERS, ORCA_AR_OTHER_TOOL, ORCA_AR_PREVIEW /* a sliced print */, ORCA_AR_LOCKED /* nothing to edit */ };
 int  orca_ar_tool(void);
 /* The brush paints where its ray meets the open object between two distances (around a fingertip, or all along a ray).
  * action: 0 begin (it may start beside the object), 1 move, 2 end: one undo step. Computed in a thread of its own. */
@@ -71,6 +71,12 @@ int  orca_ar_cut_connectors(void);   /* how many there are while they are edited
 /* Variable layer height, on the object: 0 press, 1 move, 2 release (one undo step), 3 only show the band; z: mm above the plate, < 0 none. */
 void orca_ar_layers(int action, double z);
 double orca_ar_layer_height(double z);   /* mm; 0: not known now */
+
+/* The preview: the box of the whole print, whatever is shown of it (0: nothing sliced), and its top shown layer. */
+int  orca_ar_preview_box(double min[3], double max[3]);
+enum { ORCA_AR_TOP_READ, ORCA_AR_TOP_PUT /* at the height *z */, ORCA_AR_TOP_STEP /* layers up or down */, ORCA_AR_TOP_TELL /* the window's slider follows */ };
+/* Returns how many layers there are; layer (from 0) and z (mm over the bed): the top one after it. */
+int  orca_ar_preview_top(int action, int step, int *layer, double *z);
 /* What the window writes beside its 3D view, to stand in the room. Update: how many there are, -1: as before (the engine is busy). */
 enum { ORCA_AR_PLATE_NAME, ORCA_AR_OBJECT_NAME, ORCA_AR_MEASURE };
 int  orca_ar_labels(void);

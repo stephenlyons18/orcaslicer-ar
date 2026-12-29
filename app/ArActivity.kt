@@ -31,11 +31,13 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
 import kotlinx.coroutines.launch
 import org.orcaport.mobile.AppState
+import org.orcaport.mobile.MainTab
 import org.orcaport.mobile.OrcaApp
 import org.orcaport.mobile.engine.jobj
 import org.orcaport.mobile.prepare.GLView
 import org.orcaport.mobile.ui.MainScreen
 import org.orcaport.mobile.ui.OrcaTheme
+import org.orcaport.mobile.ui.tr
 import kotlin.math.abs
 
 /**
@@ -45,6 +47,7 @@ import kotlin.math.abs
  */
 class ArActivity : ComponentActivity() {
     private external fun nativeStart(width: Int, height: Int)
+    private external fun nativeStatus(text: String)
     private external fun nativeStop()
     private external fun nativeView(surface: Surface?, width: Int, height: Int)
     private external fun nativeRedraw()
@@ -67,7 +70,9 @@ class ArActivity : ComponentActivity() {
         app = (application as OrcaApp).state; files = PanelFiles(this)
         if (!app.ready && app.startupError == null && !app.starting) { app.starting = true; app.start(this) }
         if (savedInstanceState == null) open(intent)
-        lifecycleScope.launch { app.engine.host.events.collect { if (it.kind == "backed_up") Log.i(TAG, "project set aside") } }
+        lifecycleScope.launch {
+            app.engine.host.events.collect { when (it.kind) { "backed_up" -> Log.i(TAG, "project set aside"); "slice_finished" -> Log.i(TAG, "slicing ended") } }
+        }
         GLView.arHost = object : GLView.ArHost {
             override fun surface(s: Surface?, w: Int, h: Int) = nativeView(s, w, h)
             override fun redraw() = nativeRedraw()
@@ -120,6 +125,10 @@ class ArActivity : ComponentActivity() {
                             LaunchedEffect(dark, app.ready) { if (app.ready) app.call("app.appearance", jobj("dark" to dark)) }
                             LaunchedEffect(app.settled, given, app.menuDialog) {          // after the question about an unsaved project: what is restored comes first
                                 if (app.settled && given > 0 && app.menuDialog == null) { val uris = app.pendingOpen.toList(); app.pendingOpen.clear(); given = 0; app.importUris(owner, uris) }
+                            }
+                            LaunchedEffect(app.slicing, app.sliceEvent, app.tab) {
+                                val failed = app.tab == MainTab.Preview && app.sliceResults[app.project.optInt("current_plate")]?.optString("state") == "error"
+                                nativeStatus(if (app.slicing) "${tr("Slicing")} ${app.sliceEvent?.optInt("percent") ?: 0} %" else if (failed) "Not sliced: the window says why" else "")
                             }
                             keyboard.Around { PanelWindowHost { MainScreen(app, owner); files.Window() } }     // its dialogs and menus stay in this one window
                         }

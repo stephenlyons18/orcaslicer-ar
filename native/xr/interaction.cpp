@@ -376,7 +376,7 @@ void Interaction::update(const HandInput in[2], float dt) {
         const bool down = h.active && h.select > (prevTrig[i] || stale[i] ? 0.35f : 0.55f);
         if (h.active) stale[i] = down && (stale[i] || !seen[i]);
         seen[i] = h.active; trig[i] = down && !stale[i]; const bool press = trig[i] && !prevTrig[i]; squeeze[i] = h.active && h.squeeze > 0.55f;
-        FreeHand& f = freeHands[i]; f.tracked = h.active; f.bare = h.hand; f.noContext = h.noContext; f.aim = h.aim; f.grip = unscaled(h.grip);
+        FreeHand& f = freeHands[i]; f.tracked = h.active; f.bare = h.hand; f.noContext = h.noContext; f.stick = h.stickY; f.aim = h.aim; f.grip = unscaled(h.grip);
         f.at = h.hand ? (h.joints[JThumbTip].pos + h.joints[JIndexTip].pos) * 0.5f : h.aim.pos;
         if (!h.active || h.poke || inWindow || pointerHand == i || secondHand == i || grab[i].on) f.near = false;
         else if (press) f.near = onNear && onNear(f.at);                                 // where the fingers met
