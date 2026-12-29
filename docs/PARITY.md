@@ -53,7 +53,7 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Import and save files (STL, 3MF, STEP, OBJ, SVG) | panel: a file window of our own, with the app's Models folder and the folders you allowed (allowing one opens the headset's own window, once) | sim |
 | Import ZIP archives, AMF, configs | panel, the same window | no |
 | Open with, share: a model from the browser or the headset's file window | native; after Orca's question about an unsaved project | sim (open with) |
-| Restore an unsaved project | panel; set aside when the headset's menu opens too, as the app is often quit from there | sim |
+| Restore an unsaved project | panel; set aside when the headset's menu opens too, as the app is often quit from there; also after an undo | sim |
 | Clone, copy, paste, delete, select all | panel; seen on the plate in the room | sim |
 | Plates: add, remove | panel, or the small buttons beside a plate by ray; a removed plate's objects stay beside the plates | sim |
 | Undo, redo | panel | sim (undo) |
