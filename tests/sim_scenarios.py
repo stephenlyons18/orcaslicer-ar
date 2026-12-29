@@ -612,6 +612,7 @@ def asked(s):
 
 def quit_from_menu(s):
     """Work that was not saved outlives the app being ended from the system's menu."""
+    if everything(s)[5]: edit(s, "copy"); edit(s, "paste")                      # a change: a project just opened or saved has nothing to restore
     a = everything(s); check(a[5] > 0, "nothing to lose"); n = s.log().count("project set aside"); s.send("focus", 0); s.wait(lambda: s.log().count("project set aside") > n, 5, "the project set aside")
     launch(s); s.wait(lambda: asked(s), 20, "the question"); s.panel_shot(f"{s.out}/{s.headset}-restore.png", step=2); s.tap(0.655, 0.547); time.sleep(2); s.ready(); near(everything(s), a, 0.01, "the restored project")
 
