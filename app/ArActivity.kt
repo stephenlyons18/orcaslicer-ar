@@ -43,8 +43,10 @@ class ArActivity : ComponentActivity() {
     private external fun nativeView(surface: Surface?, width: Int, height: Int)
     private external fun nativeRedraw()
     private external fun nativeEdit(inWindow: Boolean)
+    private external fun nativeKeyboard(layout: Int)
 
     private lateinit var app: AppState
+    private val keyboard = PanelKeyboard { nativeKeyboard(it) }
     private lateinit var panelTexture: SurfaceTexture
     private var display: VirtualDisplay? = null
     private var presentation: Presentation? = null
@@ -96,7 +98,7 @@ class ArActivity : ComponentActivity() {
                         OrcaTheme {
                             val dark = androidx.compose.foundation.isSystemInDarkTheme()
                             LaunchedEffect(dark, app.ready) { if (app.ready) app.call("app.appearance", jobj("dark" to dark)) }
-                            PanelWindowHost { MainScreen(app, owner) }     // its dialogs and menus stay in this one window
+                            keyboard.Around { PanelWindowHost { MainScreen(app, owner) } }     // its dialogs and menus stay in this one window
                         }
                     }
                 }
@@ -130,6 +132,8 @@ class ArActivity : ComponentActivity() {
 
     @Suppress("unused") private fun onWindowDrawn() = runOnUiThread { GLView.arListener?.onFrame() }
 
+    @Suppress("unused") private fun onKey(code: Int, text: String) = runOnUiThread { keyboard.key(code, text) }
+
     private var downTime = 0L
     private var lastX = 0f; private var lastY = 0f                      // the first finger
     private var second: MotionEvent.PointerCoords? = null
@@ -157,7 +161,9 @@ class ArActivity : ComponentActivity() {
         when (action) {
             0 -> { lastX = x; lastY = y; downTime = SystemClock.uptimeMillis(); send(MotionEvent.ACTION_DOWN, x, y, finger = true) }
             1 -> { lastX = x; lastY = y; if (second != null) sendTwo(MotionEvent.ACTION_MOVE) else send(MotionEvent.ACTION_MOVE, x, y, finger = true) }
-            2 -> { second?.let { panelSecond(2, it.x, it.y) }; send(MotionEvent.ACTION_UP, x, y, finger = true) }
+            2 -> { second?.let { panelSecond(2, it.x, it.y) }; send(MotionEvent.ACTION_UP, x, y, finger = true)
+                presentation?.window?.decorView?.let { v -> v.postDelayed({ keyboard.afterTouch(v) }, 300) }      // once the page has moved its focus
+            }
             3 -> send(MotionEvent.ACTION_HOVER_MOVE, x, y)
             4 -> send(MotionEvent.ACTION_HOVER_EXIT, x, y)
             5 -> send(MotionEvent.ACTION_SCROLL, x, y, scroll = amount)

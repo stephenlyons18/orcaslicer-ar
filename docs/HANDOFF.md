@@ -12,7 +12,7 @@ first-run wizard, screens, menus, bare hands, controllers, grabbing the plate, l
 
 1. When the user says adb works: `adb install -r dist/OrcaSlicer-AR.apk` with Windows' adb, then `adb logcat -s orca-ar orcacore`.
    Check passthrough, true size against a ruler, both inputs, reading the panel, and the frame rate it logs each second.
-2. The tools in the room: B12. The engine takes the ray as its mouse, so their handles may already work: try each one first. `docs/PARITY.md` has the state of every feature.
+2. Files and objects (B6), slicing and the preview in the room (B7), the Bambu client (B8). `docs/PARITY.md` has the state of every feature.
 
 ## Only a headset can tell
 
@@ -24,8 +24,7 @@ first-run wizard, screens, menus, bare hands, controllers, grabbing the plate, l
 ## Known gaps
 
 - The grab thresholds (8 mm, 5 %, 5 degrees, 12 mm reach; the cut plane 4 mm, 4 degrees; the brush 15 mm) are guesses until someone wears it.
-- Text entry on the panel is untested and may not work (B4).
-- Panel labels that follow the 3D camera (plate numbers, object names) are not placed for AR.
+- The app's own keyboard (`native/ar/keyboard.h`) has Latin letters only, and no paste.
 - Controllers without a grip button (the plain Khronos profile) cannot move the plate (B15).
 - `ninja -k 0` carries on after a failed dependency: check the log for `FAILED:`.
 

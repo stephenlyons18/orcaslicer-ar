@@ -1,0 +1,447 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+index d998cff..ce455dc 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+@@ -274,6 +274,8 @@ class AppState(ctx: Context) {
+     /** extra arguments of the next gizmo.set (the volume type of "Add part > Text"), and a counter that reopens the same gizmo */
+     var gizmoArgs: org.json.JSONObject? = null
+     var gizmoRequest by mutableIntStateOf(0)
++    /** the gizmo that is open, with its request: after another tab it is continued, not opened anew */
++    var gizmoOpened: Pair<String, Int>? = null
+     /** the cut gizmo is in connector editing: taps on the 3D view add / select connectors */
+     var cutEditing by mutableStateOf(false)
+     /** opens the system file picker for import (set by the main screen) */
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/MeasurePanel.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/MeasurePanel.kt
+index c9a846e..d682a40 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/MeasurePanel.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/MeasurePanel.kt
+@@ -115,13 +115,13 @@ fun MeasurePanel(app: AppState, modifier: Modifier) {
+ 
+ /** render_dimensioning's labels (ImGui windows on the desktop): the distance with "Edit to scale", the angle */
+ @Composable
+-fun MeasureLabels(app: AppState) {
++fun MeasureLabels(app: AppState, inRoom: Boolean = false) {
+     val labels = app.overlay.optJSONArray("measure") ?: return
+     var editing by remember { mutableStateOf<JSONObject?>(null) }
+     val c = desk()
+     for (i in 0 until labels.length()) {
+         val l = labels.getJSONObject(i)
+-        Row(Modifier.offset { IntOffset(l.getDouble("x").toInt(), l.getDouble("y").toInt() - 40) }.background(Color.White.copy(alpha = 0.5f))
++        Row((if (inRoom) Modifier else Modifier.offset { IntOffset(l.getDouble("x").toInt(), l.getDouble("y").toInt() - 40) }).background(Color.White.copy(alpha = 0.5f))
+             .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+             Text(l.optString("text"), style = deskText(13, color = Color.Black))
+             if (l.optBoolean("editable")) Box(Modifier.size(28.dp).clickable { editing = l }, Alignment.Center) { OrcaIcon("edit", 16.dp) }
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt
+index 3831046..3b6314c 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt
+@@ -85,12 +85,16 @@ private fun Canvas(app: AppState, modifier: Modifier, preview: Boolean, collapse
+     LaunchedEffect(hasSel) { if (!hasSel && app.gizmo != null && app.gizmo != "Measure") app.gizmo = null }
+     LaunchedEffect(app.gizmo, preview, app.gizmoRequest) {
+         val args = (app.gizmoArgs ?: JSONObject()).put("name", if (preview) "" else (app.gizmo ?: ""))
++        // on the desktop a gizmo stays open behind the other tabs: coming back goes on with it and adds no new text
++        val now = app.gizmo?.let { it to app.gizmoRequest }
++        if (now != null && now == app.gizmoOpened && app.gizmoArgs == null) args.put("back", true)
++        app.gizmoOpened = now
+         app.gizmoArgs = null
+         app.call("gizmo.set", args) { r ->
+             if (r is JSONObject && r.has("objects")) { app.project = r; app.gizmoRevision++ }
+             if (r is JSONObject) {
+                 r.optString("error").takeIf { it.isNotEmpty() }?.let { app.toast = it }
+-                if (r.has("svg_active") && !r.optBoolean("svg_active")) app.gizmo = null
++                if (r.has("svg_active") && !r.optBoolean("svg_active") || r.optBoolean("closed")) app.gizmo = null
+             }
+             app.redraw()
+         }
+@@ -213,6 +217,10 @@ private fun Canvas(app: AppState, modifier: Modifier, preview: Boolean, collapse
+         if (inRoom) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+             Text("The plate is in the room", style = deskText(16, color = desk().textDim))
+             PanelButton("Edit in this window") { GLView.arHost?.edit(true) }
++            if (!preview && (app.gizmo == "Measure" || app.gizmo == "Assemble")) {   // the values stand in the room; here they can be typed
++                LaunchedEffect(app.gizmoRevision, app.project) { app.call("measure.labels") { if (it is JSONArray) app.overlay = JSONObject().put("measure", it) } }
++                MeasureLabels(app, inRoom = true)
++            }
+         }
+         if (!inRoom) PlateLabels(app)          // they follow this view's camera
+         if (!preview && !inRoom) ObjectLabels(app)
+diff --git a/mobile/core/src/Core.cpp b/mobile/core/src/Core.cpp
+index 9b4d22c..2a080ba 100644
+--- a/mobile/core/src/Core.cpp
++++ b/mobile/core/src/Core.cpp
+@@ -263,6 +263,9 @@ json Core::call(const std::string &cmd, const json &args)
+     if (it == commands().end())
+         throw CommandError("unknown command " + cmd);
+     std::lock_guard<std::recursive_mutex> lock(mutex);
++    const std::optional<Camera>          cam = Viewport::get().command_camera(args.is_object() && args.contains("x") && args.contains("y"));
++    std::optional<Viewport::CameraScope> scope;
++    if (cam) scope.emplace(*cam);
+     return it->second(args);
+ }
+ 
+diff --git a/mobile/core/src/GizmoCommands.cpp b/mobile/core/src/GizmoCommands.cpp
+index 1924ea5..8960904 100644
+--- a/mobile/core/src/GizmoCommands.cpp
++++ b/mobile/core/src/GizmoCommands.cpp
+@@ -440,7 +440,8 @@ json cut_connector_tap(const json &a)
+         double d = (screen(mo->cut_connectors[i].pos + e.offset) - Vec2d(px, py)).norm();
+         if (d < best) { best = d; hit = int(i); }
+     }
+-    const double tol = 40.0;
++    // AR: a ray is finer than a fingertip on a screen: the connector itself and a little around it
++    const double tol = !cam.xr ? 40.0 : hit < 0 ? 0 : 10.0 + mo->cut_connectors[hit].radius / Gizmos::get().inv_zoom(cam);
+     if (hit >= 0 && best < tol) {
+         Plater &p = Plater::get();
+         if (a.value("delete", false)) {
+diff --git a/mobile/core/src/Gizmos.cpp b/mobile/core/src/Gizmos.cpp
+index 1f75709..c1d56c6 100644
+--- a/mobile/core/src/Gizmos.cpp
++++ b/mobile/core/src/Gizmos.cpp
+@@ -505,6 +505,19 @@ bool Gizmos::emboss_ring_drag_start(const Camera &cam, double px, double py)
+     return true;
+ }
+ 
++// How far along an axis a drag is. On a screen (as upstream) from the point of the ray nearest to the start: the view hardly
++// turns meanwhile. AR: a hand's ray comes from anywhere, so the place on the axis nearest to the ray; `now` when it points
++// along the axis and says nothing.
++static double ray_along(const Camera &cam, const Vec3d &o, const Vec3d &d, const Vec3d &start, const Vec3d &axis, double now)
++{
++    if (!cam.xr) return (o + (start - o).dot(d) * d - start).dot(axis);
++    const Vec3d  w = start - o, u = d.normalized();
++    const double b = axis.dot(u), den = 1. - b * b;
++    if (den < 0.01) return now;
++    const double t = (b * u.dot(w) - axis.dot(w)) / den;
++    return (start + t * axis - o).dot(u) > 0 ? t : now;   // not behind the hand
++}
++
+ bool Gizmos::drag_start(const std::vector<RenderVolume> &vols, unsigned revision, const Camera &cam, double px, double py)
+ {
+     std::lock_guard<std::mutex> l(m_mutex);
+@@ -557,6 +570,11 @@ bool Gizmos::drag_start(const std::vector<RenderVolume> &vols, unsigned revision
+         best.value = 0;
+         best.start.center = m_cut.center;
+         best.cut_rotation = m_cut.rotation;
++        if (best.grabber == 0 && cam.xr) {
++            Vec3d o, d;
++            cam.ray(px, py, o, d);
++            best.along0 = ray_along(cam, o, d, best.start_pos, (m_cut.rotation.linear() * Vec3d::UnitZ()).normalized(), 0);
++        }
+         if (best.grabber > 0) {
+             // the rotation angle is measured in the plane perpendicular to the rotation axis through the plane centre
+             Vec3d axis = (m_cut.rotation.linear() * Vec3d::Unit(best.grabber == 1 ? 0 : 1)).normalized();
+@@ -618,8 +636,14 @@ bool Gizmos::drag_start(const std::vector<RenderVolume> &vols, unsigned revision
+         best.value = 1;
+         best.plane_normal = Vec3d::UnitZ();
+         best.single_sided = single_sided_scale;   // on_start_dragging: m_starting.ctrl_down
+-    } else
++        if (cam.xr && best.grabber < 6) {
++            const Vec3d pivot = best.single_sided ? scale_grabber_pos(best.start.box, scale_constraint_id(best.grabber)) : Vec3d(box.center.x(), box.center.y(), box.box.min.z());
++            best.along0 = ray_along(cam, o, d, best.start_pos, (best.start_pos - pivot).normalized(), 0);
++        }
++    } else {
+         best.value = 0;
++        if (cam.xr) best.along0 = ray_along(cam, o, d, best.start_pos, Vec3d::Unit(best.grabber), 0);
++    }
+     m_drag = best;
+     return true;
+ }
+@@ -670,8 +694,8 @@ void Gizmos::drag_move(const Camera &cam, double px, double py)
+         if (dg.grabber == 0) {
+             // GLGizmoCut3D::dragging_grabber_z: along the plane normal, the closest point of the ray
+             Vec3d n = (dg.cut_rotation.linear() * Vec3d::UnitZ()).normalized();
+-            Vec3d inters = o + (dg.start_pos - o).dot(d) * d;
+-            double t = (inters - dg.start_pos).dot(n);
++            double t = ray_along(cam, o, d, dg.start_pos, n, dg.value + dg.along0) - dg.along0;
++            dg.value = t;
+             Vec3d c = dg.start.center + t * n;
+             c.z() = std::clamp(c.z(), m_cut.box.min.z(), m_cut.box.max.z());
+             m_cut.center = c;
+@@ -695,8 +719,7 @@ void Gizmos::drag_move(const Camera &cam, double px, double py)
+     if (m_active == "move") {
+         // GLGizmoMove3D::calc_projection: the closest point of the ray to the start, along the axis
+         Vec3d axis = Vec3d::Unit(dg.grabber);
+-        Vec3d inters = o + (dg.start_pos - o).dot(d) * d;
+-        dg.value = (inters - dg.start_pos).dot(axis);
++        dg.value = ray_along(cam, o, d, dg.start_pos, axis, dg.value + dg.along0) - dg.along0;
+         // GLGizmoMove3D::calc_projection: Shift snaps to m_snap_step (1 mm)
+         if (shift_down) dg.value = 1.0 * std::round(dg.value / 1.0);
+     } else if (m_active == "rotate") {
+@@ -729,9 +752,11 @@ void Gizmos::drag_move(const Camera &cam, double px, double py)
+         if (dg.grabber == 5) normal = d.cross(dg.plane_normal).cross(dg.plane_normal);
+         normal.normalize();
+         double angle = std::acos(std::clamp(normal.dot(d), -1.0, 1.0)) * 180 / PI;
+-        if (angle < 95 && angle > 85) return;
+-        Vec3d inters = ray_plane(o, d, dg.start_pos, normal);
+-        double proj = (inters - dg.start_pos).dot(starting_vec.normalized());
++        const bool along = cam.xr && dg.grabber < 6;   // AR: along its own line, wherever the hand is
++        if (!along && angle < 95 && angle > 85) return;
++        double proj;
++        if (along) proj = ray_along(cam, o, d, dg.start_pos, starting_vec.normalized(), (dg.value - 1.) * len0 + dg.along0) - dg.along0;
++        else       proj = (ray_plane(o, d, dg.start_pos, normal) - dg.start_pos).dot(starting_vec.normalized());
+         double ratio = (len0 + proj) / len0;
+         // GLGizmoScale3D::calc_ratio: Shift snaps to m_snap_step (0.05)
+         if (shift_down) ratio = 0.05 * std::round(ratio / 0.05);
+diff --git a/mobile/core/src/Gizmos.hpp b/mobile/core/src/Gizmos.hpp
+index 9da1ddc..bc1f741 100644
+--- a/mobile/core/src/Gizmos.hpp
++++ b/mobile/core/src/Gizmos.hpp
+@@ -128,6 +128,7 @@ private:
+         Slic3r::Vec3d plane_normal{0, 0, 1};
+         double        start_angle{0};
+         double        value{0};               // displacement, angle or ratio
++        double        along0{0};              // AR: ray_along at the start, so nothing jumps when a handle is taken beside its middle
+         double        inv_zoom{1};
+         bool          single_sided{false};    // scale with Ctrl (GLGizmoScale3D m_starting.ctrl_down)
+         Slic3r::Transform3d cut_rotation{Slic3r::Transform3d::Identity()};
+diff --git a/mobile/core/src/LayersEditing.cpp b/mobile/core/src/LayersEditing.cpp
+index d02363d..7b68b40 100644
+--- a/mobile/core/src/LayersEditing.cpp
++++ b/mobile/core/src/LayersEditing.cpp
+@@ -190,6 +190,7 @@ nlohmann::json LayersEditing::command(const nlohmann::json &a)
+ // the cursor's height on the bar, 0..1 from the bottom (get_cursor_z_relative), -1000 off the bar
+ float LayersEditing::cursor_z_relative() const
+ {
++    if (const float z = m_room_z; z >= 0.f && m_object_max_z > 0.f) return z / m_object_max_z;
+     if (m_cursor_y < 0) return -1000.f;
+     const Camera cam = Viewport::get().camera();
+     const float b = float(cam.height), t = bar_top();
+@@ -222,7 +223,12 @@ void LayersEditing::move(double px, double py)
+     if (!m_editing) return;
+     const Camera cam = Viewport::get().camera();
+     m_cursor_y = std::clamp(py, double(bar_top()), double(cam.height));
+-    last_z = m_object_max_z * float((cam.height - m_cursor_y - 1.0) / (cam.height - double(bar_top())));
++    act(m_object_max_z * float((cam.height - m_cursor_y - 1.0) / (cam.height - double(bar_top()))));
++}
++
++void LayersEditing::act(float z)
++{
++    last_z = z;
+     // the mouse buttons and Shift: left = decrease (add detail), right = increase, Shift+left = reduce (reset), Shift+right = smooth
+     static const LayerHeightEditActionType actions[] = {LAYER_HEIGHT_EDIT_ACTION_DECREASE, LAYER_HEIGHT_EDIT_ACTION_INCREASE,
+                                                         LAYER_HEIGHT_EDIT_ACTION_REDUCE, LAYER_HEIGHT_EDIT_ACTION_SMOOTH};
+@@ -232,6 +238,31 @@ void LayersEditing::move(double px, double py)
+     Viewport::get().request_redraw();
+ }
+ 
++void LayersEditing::point(int action, float z)
++{
++    if (action != 2) m_room_z = z;
++    if (action == 3) { Viewport::get().request_redraw(); return; }
++    if (action == 2) { release(); return; }
++    std::lock_guard<std::recursive_mutex> core(Core::get().mutex);
++    std::lock_guard<std::recursive_mutex> l(m_mutex);
++    if (!m_enabled || m_obj < 0) return;
++    if (action == 0) m_editing = true;
++    if (m_editing) act(std::clamp(z, 0.f, m_object_max_z));
++}
++
++double LayersEditing::height_at(float z)
++{
++    std::unique_lock<std::recursive_mutex> l(m_mutex, std::try_to_lock);
++    if (!l.owns_lock() || !m_enabled) return 0;
++    const std::vector<double> &p = m_layer_height_profile;   // z, height, z, height ...
++    for (size_t i = 0; i + 3 < p.size(); i += 2)
++        if (z <= p[i + 2]) {
++            const double d = p[i + 2] - p[i], t = d > 0 ? std::clamp((z - p[i]) / d, 0., 1.) : 0.;
++            return p[i + 1] + t * (p[i + 3] - p[i + 1]);
++        }
++    return p.empty() ? 0 : p.back();
++}
++
+ void LayersEditing::release()
+ {
+     std::lock_guard<std::recursive_mutex> core(Core::get().mutex);
+@@ -315,6 +346,7 @@ void LayersEditing::render_overlay()
+     std::lock_guard<std::recursive_mutex> l(m_mutex);
+     if (!m_enabled || m_obj < 0 || m_layers_texture.cells <= 0 || !m_slicing_parameters || !m_z_texture_id) return;
+     const Camera cam = Viewport::get().camera();
++    if (cam.xr) return;   // the bar is a part of the window
+     const float cnv_width = float(cam.width), cnv_height = float(cam.height);
+     if (cnv_width == 0.f || cnv_height == 0.f) return;
+     GLuint prog = gl::orca_program("variable_layer_height");
+diff --git a/mobile/core/src/LayersEditing.hpp b/mobile/core/src/LayersEditing.hpp
+index eee7489..0908e0b 100644
+--- a/mobile/core/src/LayersEditing.hpp
++++ b/mobile/core/src/LayersEditing.hpp
+@@ -2,6 +2,7 @@
+ // object and as a curve in the thickness bar at the right edge of the 3D view; touching the bar adds / removes detail
+ // (repeating every 100 ms while held, like the desktop's timer), Adaptive / Smooth / Reset from the panel.
+ #pragma once
++#include <atomic>
+ #include <chrono>
+ #include <memory>
+ #include <mutex>
+@@ -32,6 +33,9 @@ public:
+     bool           press(double px, double py);
+     void           move(double px, double py);
+     void           release();
++    // AR, on the object instead of the bar: action 0 press, 1 move, 2 release, 3 only show the band; z: mm above the plate, < 0 none
++    void           point(int action, float z);
++    double         height_at(float z);   // the layer height there now, mm; 0 when it is not known at once
+     bool           tick();   // GL thread, every frame: the repeating action while held; true while editing
+ 
+     void           gl_created();
+@@ -42,6 +46,7 @@ private:
+     void select_object(int obj);
+     void update_slicing_parameters();
+     void adjust_layer_height_profile();
++    void act(float z);
+     void generate_layer_height_texture();
+     void accept_changes();
+     float bar_width() const;
+@@ -63,6 +68,7 @@ private:
+     Slic3r::LayerHeightEditActionType   last_action{Slic3r::LAYER_HEIGHT_EDIT_ACTION_INCREASE};
+     int                                 m_touch_action{0};   // what a touch does: 0 add detail, 1 remove detail, 2 reset to base, 3 smoothing
+     bool                                m_editing{false};
++    std::atomic<float>                  m_room_z{-1.f};      // AR: the band's height instead of m_cursor_y
+     double                              m_cursor_y{-1};      // the finger on the bar (pixels), -1 when away
+     std::chrono::steady_clock::time_point m_last_action_time;
+     // the texture (m_layers_texture)
+diff --git a/mobile/core/src/MeasureGizmo.cpp b/mobile/core/src/MeasureGizmo.cpp
+index 25b377e..e41d970 100644
+--- a/mobile/core/src/MeasureGizmo.cpp
++++ b/mobile/core/src/MeasureGizmo.cpp
+@@ -961,7 +961,7 @@ nlohmann::json MeasureGizmo::labels(const Camera &cam)
+             const Vec3d normal = e1_unit.cross(e2_unit).normalized();
+             const Vec3d pos = ang.center + ang.radius * (Eigen::Quaterniond(Eigen::AngleAxisd(0.5 * ang.angle, normal)) * e1_unit);
+             const Vec2d s = to_ss(pos);
+-            out.push_back({{"x", s.x()}, {"y", s.y()}, {"text", format_double(Geometry::rad2deg(ang.angle)) + "°"}});
++            out.push_back({{"x", s.x()}, {"y", s.y()}, {"text", format_double(Geometry::rad2deg(ang.angle)) + "°"}, {"pos", {pos.x(), pos.y(), pos.z()}}});
+             (void) edge_edge;
+         }
+     }
+@@ -970,9 +970,10 @@ nlohmann::json MeasureGizmo::labels(const Camera &cam)
+         if ((dap.to - dap.from).squaredNorm() >= 0.000001 && std::abs(dap.dist) >= 0.001) {
+             const Vec2d s = 0.5 * (to_ss(dap.from) + to_ss(dap.to));
+             const double value = use_inches ? mm_to_in * dap.dist : dap.dist;
++            const Vec3d pos = 0.5 * (dap.from + dap.to);
+             // "Edit to scale" only when both features are on one part (m_hit_different_volumes.size() < 2)
+             out.push_back({{"x", s.x()}, {"y", s.y()}, {"text", format_double(value) + " " + units}, {"value", value},
+-                           {"editable", m_hit_different_volumes.size() < 2}});
++                           {"editable", m_hit_different_volumes.size() < 2}, {"pos", {pos.x(), pos.y(), pos.z()}}});
+         }
+     }
+     return out;
+diff --git a/mobile/core/src/TextGizmo.cpp b/mobile/core/src/TextGizmo.cpp
+index 5608c22..87d777e 100644
+--- a/mobile/core/src/TextGizmo.cpp
++++ b/mobile/core/src/TextGizmo.cpp
+@@ -598,6 +598,7 @@ json TextGizmo::open(const json &a)
+         auto [o, i, v] = *vols.begin();
+         if (m.objects[o]->volumes[v]->is_text()) { select_volume(o, i, v); return p.state(); }
+     }
++    if (a.value("back", false)) return {{"closed", true}};   // the gizmo was open behind another tab, its text is gone: nothing new
+     return create(ModelVolumeType::MODEL_PART, std::nullopt);
+ }
+ 
+diff --git a/mobile/core/src/TextureDisp.cpp b/mobile/core/src/TextureDisp.cpp
+index 9fb79e5..06e6f77 100644
+--- a/mobile/core/src/TextureDisp.cpp
++++ b/mobile/core/src/TextureDisp.cpp
+@@ -1335,7 +1335,8 @@ void texture_disp_open(bool open) { if (open) gizmo().open(); else gizmo().close
+ // took it (action -1 only asks)
+ int texture_disp_mouse(int action, double px, double py)
+ {
+-    std::lock_guard<std::recursive_mutex> l(Core::get().mutex);
++    std::unique_lock<std::recursive_mutex> l(Core::get().mutex, std::defer_lock);
++    if (action != -2) l.lock(); else if (!l.try_lock()) return -1;   // -2: as -1, without waiting
+     GLGizmoTextureDisplacement &g = gizmo();
+     using Slic3r::GUI::td::wxMouseEvent;
+     const int type = action == 0 ? Slic3r::GUI::td::wxEVT_LEFT_DOWN : action == 1 ? Slic3r::GUI::td::wxEVT_MOTION : Slic3r::GUI::td::wxEVT_LEFT_UP;
+diff --git a/mobile/core/src/Viewport.cpp b/mobile/core/src/Viewport.cpp
+index fa310b9..bc8471c 100644
+--- a/mobile/core/src/Viewport.cpp
++++ b/mobile/core/src/Viewport.cpp
+@@ -1379,8 +1379,17 @@ Camera Viewport::camera()
+ 
+ bool Viewport::draw() { return draw_scene(true); }
+ 
++std::optional<Camera> Viewport::command_camera(bool click)
++{
++    if (t_camera) return {};
++    std::lock_guard<std::mutex> l(m_cam_mutex);
++    if (!m_cam.xr) return {};
++    return click ? m_tap_cam : m_eye_cam;
++}
++
+ bool Viewport::draw_eye(const Camera &eye, bool first)
+ {
++    if (first) { std::lock_guard<std::mutex> l(m_cam_mutex); m_eye_cam = eye; }
+     CameraScope scope(eye);
+     glViewport(0, 0, eye.width, eye.height);
+     return draw_scene(first);
+@@ -1645,6 +1654,7 @@ static bool ray_box(const Vec3d &o, const Vec3d &d, const BoundingBoxf3 &b)
+ nlohmann::json Viewport::pick(double px, double py)
+ {
+     Camera cam = camera();
++    if (cam.xr) { std::lock_guard<std::mutex> l(m_cam_mutex); m_tap_cam = cam; }
+     Vec3d o, d;
+     cam.ray(px, py, o, d);
+     // the plate icons (PartPlate picking) lie on the bed plane
+@@ -1939,13 +1949,13 @@ nlohmann::json Viewport::overlay()
+         Vec3d name_at(bed.min.x() + o.x(), bed.max.y() + o.y() + size * 0.15, 0), num_at(bed.max.x() + o.x() + PARTPLATE_ICON_GAP_LEFT * f, bed.min.y() + o.y(), 0);
+         auto a = project(name_at), b = project(num_at), c = project(name_at + Vec3d(size, 0, 0));
+         double px = (a.is_array() && c.is_array()) ? std::hypot(c[0].get<double>() - a[0].get<double>(), c[1].get<double>() - a[1].get<double>()) : 0;
+-        plates.push_back({{"name", a}, {"number", b}, {"icon_px", px}, {"name_text", p.plates[i].name}, {"index", i}});
++        plates.push_back({{"name", a}, {"number", b}, {"icon_px", px}, {"name_text", p.plates[i].name}, {"index", i}, {"pos", {name_at.x(), name_at.y(), name_at.z()}}});
+     }
+     // GLCanvas3D::Labels::render: the name of each instance on the current plate at its box centre, "(n)" when the
+     // object has several; unselected first, then by eye depth
+     nlohmann::json labels = nlohmann::json::array();
+     if (m_show_labels && !m_preview && Gizmos::get().active().empty() && !Painter::get().active()) {   // not while a gizmo runs
+-        struct Owner { std::string label; Vec3d center; double eye_z; bool selected; };
++        struct Owner { std::string label; Vec3d center; double top, eye_z; bool selected; };
+         std::vector<Owner> owners;
+         const Model &model = p.model();
+         const Eigen::Matrix4d view = cam.view();
+@@ -1955,7 +1965,9 @@ nlohmann::json Viewport::overlay()
+             Owner ow;
+             ow.label = mo->name;
+             if (mo->instances.size() > 1) ow.label += " (" + std::to_string(i + 1) + ")";
+-            ow.center = mo->instance_bounding_box(size_t(i)).center();
++            const BoundingBoxf3 ibox = mo->instance_bounding_box(size_t(i));
++            ow.center = ibox.center();
++            ow.top    = ibox.max.z();
+             ow.eye_z = (view * Eigen::Vector4d(ow.center.x(), ow.center.y(), ow.center.z(), 1.0)).z();
+             ow.selected = p.selection.count(SelItem{o, -1, -1}) || p.selection.count(SelItem{o, i, -1});
+             owners.push_back(ow);
+@@ -1966,9 +1978,10 @@ nlohmann::json Viewport::overlay()
+         });
+         for (const Owner &ow : owners) {
+             auto at = project(ow.center);
++            if (cam.xr) at = nlohmann::json::array({0., 0.});
+             if (!at.is_array() || at[0].get<double>() < 0 || at[0].get<double>() > cam.width || at[1].get<double>() < 0 || at[1].get<double>() > cam.height)
+                 continue;
+-            labels.push_back({{"text", ow.label}, {"at", at}, {"selected", ow.selected}});
++            labels.push_back({{"text", ow.label}, {"at", at}, {"selected", ow.selected}, {"pos", {ow.center.x(), ow.center.y(), ow.top}}});
+         }
+     }
+     return {{"plates", plates}, {"current", p.current_plate}, {"measure", MeasureGizmo::get().labels(cam)}, {"labels", labels}};
+diff --git a/mobile/core/src/Viewport.hpp b/mobile/core/src/Viewport.hpp
+index 5ad8d77..ae3c5b1 100644
+--- a/mobile/core/src/Viewport.hpp
++++ b/mobile/core/src/Viewport.hpp
+@@ -1,5 +1,6 @@
+ // The 3D view: plates, objects, camera, picking; the G-code preview is drawn by libvgcode (Preview.cpp).
+ #pragma once
++#include <optional>
+ #include "ImexPlate.hpp"
+ #include <atomic>
+ #include <memory>
+@@ -119,6 +120,9 @@ public:
+     // the box of the selected volumes as drawn (Selection::get_bounding_box)
+     Slic3r::BoundingBoxf3 selection_box();
+     Camera camera();
++    // AR: what a command sees: for a click ("x" and "y") the ray at the moment it was pressed, not where the hand has moved
++    // since; for the others the wearer's eye. Nothing outside AR.
++    std::optional<Camera> command_camera(bool click);
+     void   set_camera(const Camera &c) { std::lock_guard<std::mutex> l(m_cam_mutex); m_cam = c; m_dirty = true; }
+     void request_redraw() { m_dirty = true; }
+     void show_volume(bool on) { m_show_volume = on; }   // AR: the outline of the build volume
+@@ -174,6 +178,7 @@ private:
+ 
+     std::mutex                m_cam_mutex;
+     Camera                    m_cam;
++    std::optional<Camera> m_tap_cam, m_eye_cam;   // AR, with m_cam_mutex
+     std::mutex                m_scene_mutex;
+     std::vector<RenderVolume> m_volumes;
+     unsigned                  m_volumes_revision{0};

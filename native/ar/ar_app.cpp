@@ -20,6 +20,7 @@
 #include "../engine/orca_ar.h"
 #include "../xr/xr_session.h"
 #include "grab.h"
+#include "keyboard.h"
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "orca-ar", __VA_ARGS__)
 #ifndef GL_TEXTURE_EXTERNAL_OES
@@ -35,6 +36,7 @@ constexpr float  kDragStart = 0.012f;      // radians the ray turns (or metres t
 constexpr float  kLongPress = 0.7f;       // s a press on the empty plate rests before it opens the menu, as on a touch screen
 constexpr float  kReach = 12.f;            // mm in the room: a hand this close to an object is at it
 constexpr float  kBrushReach = 15.f, kToolReach = 40.f;   // mm in the room: a hand painting a surface; working a tool's handles
+constexpr float  kRepeatAfter = 0.45f, kRepeatEvery = 0.08f;   // s: a held key
 constexpr double kPixelAngle = 0.0012;     // size of a gizmo "pixel" as seen from the eye, radians
 
 JavaVM* gVm = nullptr; jobject gActivity = nullptr;
@@ -42,13 +44,13 @@ std::thread gThread; std::atomic<bool> gRun{false};
 int gPanelW = 0, gPanelH = 0;
 // the 3D view in the app's window: its surface comes and goes with the screens (UI thread); the render thread draws into it
 struct { std::mutex m; std::condition_variable taken; ANativeWindow* window = nullptr; int w = 0, h = 0; bool changed = false; } gView;
-std::atomic<bool> gRedraw{false}; std::atomic<int> gEdit{-1};    // gEdit: the UI asks for 0 the room, 1 the window
+std::atomic<bool> gRedraw{false}; std::atomic<int> gEdit{-1}, gKeyboard{-1};    // gEdit: the UI asks for 0 the room, 1 the window
 
 struct App {
     JNIEnv* env = nullptr;
     Interaction ia; Renderer renderer; Headset headset;
     EGLDisplay dpy = EGL_NO_DISPLAY; EGLContext ctx = EGL_NO_CONTEXT; EGLSurface pbuffer = EGL_NO_SURFACE;
-    jmethodID mAttach = nullptr, mUpdate = nullptr, mPointer = nullptr, mRoom = nullptr, mResult = nullptr, mExit = nullptr, mSecond = nullptr, mEditing = nullptr, mDrawn = nullptr;
+    jmethodID mAttach = nullptr, mUpdate = nullptr, mPointer = nullptr, mRoom = nullptr, mResult = nullptr, mExit = nullptr, mSecond = nullptr, mEditing = nullptr, mDrawn = nullptr, mKey = nullptr;
     bool srgbControl = false, havePlate = false;
     V3 plateMin, plateMax; double eyeDistance = 700;
     float hoverX = 0, hoverY = 0;
@@ -58,8 +60,10 @@ struct App {
     ar::ObjectGrab hold; int holder = -1, holdObj = -1, holdInst = 0; bool holdable = false, holding = false, felt = false, sized = false;
     V3 holdPoint, holdPivot; float holdHeight = 0, takeWait = 0, pressed_s = 0; double holdSize[3] = {}, holdScale = 1;
     // a tool in the hand: what the press started
-    enum Work { Nothing, Painting, Cutting } work = Nothing; int workHand = 0; Pose cutHand;
+    enum Work { Nothing, Painting, Cutting, Layering } work = Nothing; int workHand = 0; Pose cutHand;
     double brushAt[3] = {}, brushNormal[3] = {}, brushRadius = 0; bool brushShown = false;
+    V3 layerPoint, layerFacing; double layerZ = -1; std::string workLabel; float labelsAge = 1; int connectorsSeen = 0;
+    ar::Keyboard keys; GLuint keysTex = 0; int keyLit[2] = {-1, -1}; bool keyDown[2] = {}; float keyHeld[2] = {}; bool keysStale = false; float frameTime = 0;
     // the ray's press on the scene
     bool pressed = false, dragging = false, selectSent = false; V3 pressO, pressD; std::string pressHit;
     float engineMs = 0, engineLongest = 0; int frames = 0;
@@ -159,7 +163,7 @@ struct App {
             case ORCA_AR_NO_TOOL: return hit(touched(at));
             case ORCA_AR_PLACING: return hit(touched(at)) || around(kToolReach * mm);
             case ORCA_AR_CUT:     return orca_ar_cut_near(a, kReach * mm) || around(kToolReach * mm);
-            case ORCA_AR_BRUSH: case ORCA_AR_OTHER_TOOL: return around(kBrushReach * mm);
+            case ORCA_AR_BRUSH: case ORCA_AR_LAYERS: case ORCA_AR_OTHER_TOOL: return around(kBrushReach * mm);
             default: return false;
         }
     }
@@ -167,20 +171,67 @@ struct App {
     bool startWork(int i) {
         const int tool = orca_ar_tool(); const auto& f = ia.freeHands[i]; workHand = i;
         if (tool == ORCA_AR_BRUSH) {
-            const BrushRay r = brushRay(i);
+            const BrushRay r = brushRay(i); if (!orca_ar_brush_paints()) return false;
             if (!orca_ar_brush_at(r.o, r.d, r.from, r.to, brushAt, brushNormal, &brushRadius)) return false;   // beside it: an ordinary press
             work = Painting; orca_ar_brush_stroke(0, r.o, r.d, r.from, r.to);
         } else if (tool == ORCA_AR_CUT) {
             const V3 p = apply(inverse(ia.model), f.at); const double a[3] = {p.x, p.y, p.z};
             if (!f.near || !orca_ar_cut_near(a, kReach * 0.001 / ia.model.scale)) return false;                // from afar: its handles, by ray
             double m[16]; handPose(i, m); work = Cutting; orca_ar_cut_hold(0, m);
+        } else if (tool == ORCA_AR_LAYERS) {
+            V3 o, d; aimAt(i, &o, &d); double lo[3], hi[3]; if (!orca_ar_selection_box(lo, hi)) return false;
+            if (!f.near) {                                                                                      // by ray: along the height through the point it met
+                ray(o, d); const std::string at = text([](char* b, int n) { return orca_ar_pick(b, n); }); if (!hit(at)) return false;
+                layerPoint = v3((float)number(at, "point", 0), (float)number(at, "point", 1), (float)number(at, "point", 2));
+                layerFacing = v3(d.x, d.y, 0); if (len(layerFacing) < 0.05f) return false; layerFacing = norm(layerFacing);
+            }
+            work = Layering; layerZ = layerAt(i, lo[2]); orca_ar_layers(0, layerZ);
         } else return false;
         ia.objectHeld = true; return true;
     }
     void moveWork() {
         if (work == Nothing || !ia.freeHands[workHand].tracked) return;                 // out of sight: it stays where it was
         if (work == Painting) { const BrushRay r = brushRay(workHand); orca_ar_brush_stroke(1, r.o, r.d, r.from, r.to); }
+        else if (work == Layering) { double lo[3], hi[3]; if (orca_ar_selection_box(lo, hi)) { layerZ = layerAt(workHand, lo[2]); orca_ar_layers(1, layerZ); } }
         else { double m[16]; handPose(workHand, m); orca_ar_cut_hold(1, m); cutLabel(); }
+    }
+    void aimAt(int i, V3* o, V3* d) const {
+        const Pose inv = inverse(ia.model); const auto& f = ia.freeHands[i];
+        *o = apply(inv, f.aim.pos); *d = norm(rotate(inv.rot, rotate(f.aim.rot, V3{0, 0, -1}))); eyeRay(i, o, d);
+    }
+    double layerAt(int i, double foot) const {                  // the height a hand is at: its fingertips, or its ray at the object
+        if (ia.freeHands[i].near) return std::max(0., apply(inverse(ia.model), ia.freeHands[i].at).z - foot);
+        V3 o, d; aimAt(i, &o, &d); const float along = oxr::dot(d, layerFacing); if (along < 0.02f) return std::max(0., layerZ);
+        return std::max(0., (double)(o + d * (oxr::dot(layerPoint - o, layerFacing) / along)).z - foot);
+    }
+    /** Variable layer height: the band at the height a hand is at, and the layer height there. */
+    void showLayers() {
+        if (orca_ar_tool() != ORCA_AR_LAYERS || ia.inWindow) { if (layerZ >= 0) { layerZ = -1; orca_ar_layers(3, -1); ia.overlay.labels.clear(); } return; }
+        double lo[3], hi[3]; if (!orca_ar_selection_box(lo, hi)) return;
+        if (work != Layering) {
+            double z = -1;
+            for (int i = 1; i >= 0 && z < 0; --i) {
+                const auto& f = ia.freeHands[i]; if (!f.tracked) continue;
+                if (f.near) { z = layerAt(i, lo[2]); continue; }
+                V3 o, d; aimAt(i, &o, &d); const float oo[3] = {o.x, o.y, o.z}, dd[3] = {d.x, d.y, d.z}; double in = 0, out = 1e9;       // the box around it
+                for (int k = 0; k < 3; ++k) { const double a = (lo[k] - oo[k]) / dd[k], b = (hi[k] - oo[k]) / dd[k]; in = std::max(in, std::min(a, b)); out = std::min(out, std::max(a, b)); }
+                if (in < out && in > 0) z = o.z + d.z * in - lo[2];
+            }
+            if (std::fabs(z - layerZ) > 0.05) { layerZ = z; orca_ar_layers(3, z); }
+        }
+        ia.overlay.labels.clear(); if (layerZ < 0) return;
+        const double z = std::min(layerZ, hi[2] - lo[2]), h = orca_ar_layer_height(z); char b[64]; if (h <= 0) return;
+        std::snprintf(b, sizeof b, "%.2f mm layers", h); ia.overlay.labels = {{v3((float)hi[0], (float)(lo[1] + hi[1]) / 2, (float)(lo[2] + z)), b}};
+    }
+    /** Names and measured values: in the window they are beside the 3D view, here where they belong. */
+    void stand(float dt) {
+        if ((labelsAge += dt) < 0.25f) return;
+        const int c = orca_ar_cut_connectors(); if (c != connectorsSeen) { connectorsSeen = c; LOG("connectors: %d", c); }
+        labelsAge = 0; const int n = ia.inWindow ? 0 : orca_ar_labels(); if (n < 0) return;
+        ia.overlay.names.clear();
+        for (int i = 0; i < n; ++i) { double at[3]; char t[128]; if (orca_ar_label(i, at, t, sizeof t) >= 0) ia.overlay.names.push_back({v3((float)at[0], (float)at[1], (float)at[2]), t}); }
+        std::string all; for (auto& [p, t] : ia.overlay.names) all += (all.empty() ? "" : ", ") + t;
+        if (all != workLabel) { workLabel = all; LOG("labels: %s", all.c_str()); }
     }
     /** Where the plane is, beside it, while it is held. */
     void cutLabel() {
@@ -192,6 +243,7 @@ struct App {
     }
     void endWork() {
         if (work == Painting) { orca_ar_brush_stroke(2, nullptr, nullptr, 0, 0); }
+        else if (work == Layering) { orca_ar_layers(2, layerZ); LOG("layer heights changed at %.1f mm", layerZ); }
         else if (work == Cutting) { 
             orca_ar_cut_hold(2, nullptr); room(Moved, "{\"gizmo\":\"cut\"}"); ia.overlay.labels.clear();
             double c[3], n[3]; if (orca_ar_cut_plane(c, n)) LOG("cut plane at %.2f %.2f %.2f, facing %.3f %.3f %.3f", c[0], c[1], c[2], n[0], n[1], n[2]);
@@ -253,9 +305,35 @@ struct App {
         ia.overlay.labels = {{holdPivot + g.move + v3(0, 0, (float)holdSize[2] * g.scale + 5), b}};
     }
 
+    // ---- the keyboard
+    void keyboard(int layout) {
+        keys.show((ar::Keyboard::Layout)layout); keysStale = true; for (int i = 0; i < 2; ++i) { keyLit[i] = -1; keyDown[i] = false; }
+        Floater& f = ia.keyboard; f.visible = layout != ar::Keyboard::Hidden; if (!f.visible) { LOG("keyboard away"); return; }
+        LOG("keyboard for %s", layout == ar::Keyboard::Number ? "numbers" : "text");
+    }
+    void keyboardTouch(int hand, int action, float u, float v, float dt) {
+        const int k = action == 4 ? -1 : keys.at(u, v); const bool down = action <= 1;
+        if (k != keyLit[hand] || down != keyDown[hand]) keysStale = true;
+        const bool moved = k != keyLit[hand]; keyLit[hand] = k; keyDown[hand] = down;
+        if (action == 0) keyHeld[hand] = 0;
+        else if (action == 1 && !moved && keys.repeats(k) && (keyHeld[hand] += dt) > kRepeatAfter) keyHeld[hand] -= kRepeatEvery;
+        else return;
+        std::string t; ar::Keyboard::Code c; if (!keys.press(k, &t, &c)) return;
+        jstring s = env->NewStringUTF(t.c_str()); env->CallVoidMethod(gActivity, mKey, (jint)c, s); env->DeleteLocalRef(s);
+    }
+    void drawKeyboard() {
+        if (const int k = gKeyboard.exchange(-1); k >= 0 && k != keys.layout()) keyboard(k);
+        Floater& f = ia.keyboard; if (!f.visible) return;
+        // below the window, nearer and leaning back like a desk's; it goes where the window goes
+        const bool sheet = !ia.panel.sheets.empty(); const float h = sheet ? ia.panel.sheets[0].h / ia.panel.sheets[0].pxPerM : ia.panel.height;
+        const Pose below{{0, -h / 2 - 0.05f - keys.height() * 0.35f, 0.18f}, axisAngle({1, 0, 0}, -0.7f), 1}; f.local = sheet ? compose(ia.panel.sheets[0].local, below) : below;
+        if (!keysStale) return;
+        keysStale = false; const oxr::Canvas c = keys.draw(keyLit, keyDown); keysTex = renderer.makeTexture(c.w, c.h, c.px.data(), keysTex); f.tex = keysTex; f.w = keys.width(); f.h = keys.height();
+    }
+
     /** Every frame, after pointer(). */
     void hands(float dt) {
-        moveWork(); showBrush();
+        frameTime = dt; moveWork(); showBrush(); showLayers(); stand(dt);
         const float view = ia.model.scale * 1000; const Pose inv = inverse(ia.model); ar::GrabHand g[2];
         for (int i = 0; i < 2; ++i) {
             const Interaction::FreeHand& f = ia.freeHands[i];
@@ -272,8 +350,11 @@ struct App {
             g[i].ray = true; g[i].point = holdPoint * view;
         }
         const auto e = hold.update(g, V3{}, view, dt); using E = ar::ObjectGrab::Event; using P = ar::ObjectGrab::Phase;
-        if (pressed && !holdable && !dragging && !selectSent && (pressed_s += dt) > kLongPress && ia.viewportHand() >= 0 && !hit(pressHit)) {
-            pressed = false; ray(pressO, pressD); room(Menu, pressHit);
+        // a press that rests opens the menu: on the empty plate, and on an object for a controller that has no button for it
+        const bool rests = holdable ? ia.freeHands[holder].noContext && !holding && e == E::None && hold.phase() == P::Holding && hold.hands() == 1 : !hit(pressHit);
+        if (pressed && rests && !dragging && !selectSent && (pressed_s += dt) > kLongPress && ia.viewportHand() >= 0) {
+            pressed = false; if (holdable) { hold.cancel(); letGo(); }
+            ray(pressO, pressD); room(Menu, pressHit);
         }
         if (!holdable) return;
         const bool changed = hold.phase() == P::Changed;
@@ -335,6 +416,7 @@ struct App {
         ia.onViewport = [this](int action, V3 o, V3 d, float) { pointer(action, o, d); };
         ia.onNear = [this](V3 at) { return nearWork(at); };
         ia.onHands = [this](float dt) { hands(dt); };
+        ia.onKeyboard = [this](int hand, int action, float u, float v) { keyboardTouch(hand, action, u, v, frameTime); };
         ia.onContextMenu = [this](V3 o, V3 d) { contextMenu(o, d); };
         ia.onPanelPointer = [this](int action, float x, float y) {
             const float amount = action == PanelScroll ? y : 0;
@@ -376,6 +458,7 @@ struct App {
     bool start(std::string* error) {
         jclass c = env->GetObjectClass(gActivity);
         mAttach = env->GetMethodID(c, "attachPanel", "(I)V"); mUpdate = env->GetMethodID(c, "updatePanel", "()Z");
+        mKey = env->GetMethodID(c, "onKey", "(ILjava/lang/String;)V");
         mPointer = env->GetMethodID(c, "panelPointer", "(IFFF)V"); mRoom = env->GetMethodID(c, "onRoom", "(ILjava/lang/String;)V");
         mResult = env->GetMethodID(c, "onXrResult", "(ZLjava/lang/String;)V"); mExit = env->GetMethodID(c, "onXrExit", "()V");
         mSecond = env->GetMethodID(c, "panelSecond", "(IFF)V"); mEditing = env->GetMethodID(c, "onEditing", "(Z)V"); mDrawn = env->GetMethodID(c, "onWindowDrawn", "()V");
@@ -446,7 +529,7 @@ struct App {
 
     // where the plate came to rest, for the log (tests/sim_scenarios.py reads it)
     void where() {
-        static Pose said; const V3 c = apply(ia.model, (plateMin + plateMax) * 0.5f), x = rotate(ia.model.rot, {1, 0, 0}); const Pose now{c, ia.model.rot, ia.model.scale};
+        static Pose said; const V3 c = apply(ia.model, v3((plateMin.x + plateMax.x) / 2, (plateMin.y + plateMax.y) / 2, 0)), x = rotate(ia.model.rot, {1, 0, 0}); const Pose now{c, ia.model.rot, ia.model.scale};
         if (!havePlate || headset.needsPlacement || ia.grabbing() || (len(now.pos - said.pos) < 5e-4f && std::fabs(now.scale / said.scale - 1) < 1e-3f && std::fabs(now.rot.x * said.rot.x + now.rot.y * said.rot.y + now.rot.z * said.rot.z + now.rot.w * said.rot.w) > 0.99999f)) return;
         said = now; LOG("plate at %.3f %.3f %.3f, turned %.1f, scale %.4f", c.x, c.y, c.z, std::atan2(-x.z, x.x) * 57.29578f, ia.model.scale * 1000);
     }
@@ -475,6 +558,7 @@ struct App {
         while (ok && gRun && !quit) {
             headset.pollEvents(&quit);
             if (env->CallBooleanMethod(gActivity, mUpdate)) ia.panelChanged(renderer);
+            drawKeyboard();
             if (headset.running()) { headset.frame(ia, renderer); keepPlace(); where(); whatIsSelected(); drawWindow(); stats(); }
             else { drawWindow(); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
             if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); }
@@ -506,6 +590,7 @@ extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeV
     if (!surface && gRun) gView.taken.wait_for(l, std::chrono::milliseconds(500), [] { return !gView.changed; });   // it must not be drawn into after this
 }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeRedraw(JNIEnv*, jobject) { gRedraw = true; }
+extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeKeyboard(JNIEnv*, jobject, jint layout) { gKeyboard = layout; }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeEdit(JNIEnv*, jobject, jboolean window) { gEdit = window ? 1 : 0; }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeStop(JNIEnv* e, jobject) {
     if (!gRun.exchange(false)) return;

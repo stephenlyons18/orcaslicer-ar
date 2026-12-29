@@ -27,7 +27,8 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | The selected printer's bed: its own model as a solid body, true size, with the build volume outlined | works on the simulated headset |
 | Cutting and painting in your hands: hold the cut plane, paint with a fingertip, the controller's tip or its ray | works on the simulated headset |
 | Edit in the room or in the normal view in the window, switched at any time | works on the simulated headset |
-| The rest of the object toolbar on the 3D plate ([all features](docs/PARITY.md)) | in progress |
+| The rest of the object toolbar on the 3D plate: handles, layer heights, measuring, text, mesh boolean and more ([all features](docs/PARITY.md)) | works on the simulated headset, except as listed there |
+| Typing: a keyboard and a number pad in front of the window, by ray or fingertip | works on the simulated headset |
 | Bambu LAN printing and monitoring | planned |
 
 ## Get it
@@ -48,7 +49,7 @@ tools/build.sh apk             # everything, optimized -> dist/OrcaSlicer-AR.apk
 tests/run.sh                   # host tests; seconds
 tools/sim.sh setup             # a simulated headset on the Windows side of WSL (7 GB, once)
 tools/sim.sh build; tools/sim.sh start; tools/sim.sh install
-tools/sim.sh test              # uses the APK as a person would; about five minutes
+tools/sim.sh test              # uses the APK as a person would; about ten minutes a headset
 ```
 
 The engine is [orcaslicer-android](https://github.com/LucasCoraca/orcaslicer-android) at the commit pinned in

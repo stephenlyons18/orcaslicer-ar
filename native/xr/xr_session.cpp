@@ -422,6 +422,7 @@ void Headset::readHands(XrTime t, HandInput out[2]) {
         gi.action = aMenu; if (XR_SUCCEEDED(xrGetActionStateBoolean(session, &gi, &b)) && b.isActive) h.menu = b.currentState;
         b = {XR_TYPE_ACTION_STATE_BOOLEAN};
         gi.action = aContext; if (XR_SUCCEEDED(xrGetActionStateBoolean(session, &gi, &b)) && b.isActive) h.context = b.currentState;
+        h.noContext = h.active && !b.isActive;
         // a tracked hand (the runtime tracks hands while no controller is held): its joints replace that side's input
         if (!trackers[i] || !locateJoints) continue;
         XrHandJointLocationEXT jl[XR_HAND_JOINT_COUNT_EXT];

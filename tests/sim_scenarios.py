@@ -8,10 +8,10 @@ Each headset starts the app once. A scenario fails on a wrong result, a crash, o
 It says nothing about speed or feel on a real headset. The app gets its settings from here (PRINTERS), as after its wizard."""
 import argparse, json, math, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
-from sim import Sim
+from sim import Sim, rotate
 
 HEADSETS = ("quest3s", "blend", "vr")     # Meta passthrough; standard blending and core controllers; no view of the room
-NEEDS = {"hands": "hands", "object_hand": "hands", "paint_hand": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "grip", "tracking_loss": "grip", "system_menu": "grip"}
+NEEDS = {"hands": "hands", "object_hand": "hands", "paint_hand": "hands", "typing": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "grip", "tracking_loss": "grip", "system_menu": "grip"}
 LACKS = {"vr": {"hands", "grip"}}         # its controllers have a trigger and a menu button, nothing else
 MENU = {"blend": "primary/click"}         # the button that is "menu" there
 FLOOR = {"vr": 1.6}                       # without a floor level the app counts heights from the head at the start
@@ -216,6 +216,7 @@ def object_ray(s):
     s.press("R", "trigger")
     for k in range(12): s.aim("R", s.room([top[0] + (2 if k % 2 else -2), top[1], top[2]])); s.frames(1)
     s.release("R", "trigger"); time.sleep(0.6); near(s.selected(), a, 0.01, "an unsteady press moved the object")
+    if s.headset == "vr": s.face(); s.tap(0.8, 0.8); time.sleep(0.4); s.head(); s.at("R", (0.15, 1.6, -0.35))        # no menu button there: such a press opens the object's menu
     s.aim("R", s.room(top)); s.frames(4); s.press("R", "trigger")
     for i in range(1, 13): s.aim("R", s.room([top[0] - 60 * i / 12, top[1] + 30 * i / 12, top[2]])); s.frames(1)
     s.frames(20); s.release("R", "trigger"); time.sleep(0.8); b = s.selected(); far = math.hypot(b[0] - a[0] + 60, b[1] - a[1] - 30)
@@ -246,7 +247,8 @@ def object_loss(s):
     s.becomes(shifted(a, 40, 0), 0.3, "the object after the loss"); s.undo(); s.becomes(a, 0.01, "the object after one undo")
 
 
-TOOL = {"Lay on face": 0.6996, "Cut": 0.7245, "Mesh boolean": 0.75, "Support painting": 0.776, "Seam painting": 0.801, "Color painting": 0.852, "Measure": 0.953}
+TOOL = {"Variable layer height": 0.5917, "Move": 0.6226, "Rotate": 0.648, "Scale": 0.674, "Lay on face": 0.6996, "Cut": 0.7245, "Mesh boolean": 0.75, "Support painting": 0.776,
+        "Seam painting": 0.801, "Fuzzy skin painting": 0.827, "Color painting": 0.852, "Texture displacement": 0.877, "Text": 0.9025, "Measure": 0.928, "Assemble": 0.953, "Brim ears": 0.979}
 
 
 def tool(s, name):
@@ -301,6 +303,162 @@ def paint_ray(s):
 def paint_hand(s):
     """The same with bare hands, thumb and index finger as the brush."""
     s.bare(); paint(s, lambda s, p: s.send("pinch", "R", *map(float, p), 0.0, -0.3, -1.0), "pinch"); s.controllers()
+
+
+def look(s): s.head(0, 1.38, -0.42, 0, -0.75); s.at("R", (0.25, 1.4, -0.4)); s.frames(3)       # close to the object, the hand beside the plate
+def tap_at(s, p): s.aim("R", s.room(p)); s.frames(6); s.click("R"); time.sleep(0.5)
+
+
+def ray_drag(s, *way):
+    s.aim("R", s.room(way[0])); s.frames(6); s.press("R", "trigger"); s.frames(3)
+    for p, q in zip(way, way[1:]):
+        for i in range(1, 9): s.aim("R", s.room([u + (v - u) * i / 8 for u, v in zip(p, q)])); s.frames(1)
+    s.frames(4); s.release("R", "trigger"); time.sleep(0.5)
+
+
+def handles(s):
+    """The desktop's handles by ray: an arrow moves along its own axis only, the ring turns in steps, the top handle makes it lower, a face goes onto the plate."""
+    a = s.selected(); c = middle(a)
+    tool(s, "Move"); look(s); ray_drag(s, (150, 128, 12.8), (170, 128, 12.8)); b = s.selected(); near(b, shifted(a, b[0] - a[0], 0), 0.011, "moved off its axis")
+    check(17 < b[0] - a[0] < 23, f"the arrow was dragged 20 mm, the object went {b[0] - a[0]:.1f}"); s.undo(); s.becomes(a, 0.01, "the object after one undo"); tool(s, "Rotate"); look(s)
+    k = 31.2 * math.sqrt(0.5); ray_drag(s, (159.2, 128, 12.8), (128 + 28.8, 128 + 11.9, 12.8), (128 + k, 128 + k, 12.8)); w = 12.8 * math.sqrt(2)
+    s.becomes([c[0] - w, c[1] - w, 0, c[0] + w, c[1] + w, 25.6], 0.05, "turned by 45 degrees"); s.undo(); s.becomes(a, 0.01, "the object after one undo")
+    tool(s, "Scale"); look(s); ray_drag(s, (128, 128, 25.6), (128, 128, 15.6)); b = s.selected(); check(b[:5] == a[:5] and 12 < b[5] < 19, f"the top handle: {b}"); tool(s, "Lay on face"); look(s)
+    tap_at(s, (128, 115.2, b[5] / 2)); w = b[5] / 2; s.becomes([c[0] - 12.8, c[1] - w, 0, c[0] + 12.8, c[1] + w, 25.6], 0.05, "its front on the plate"); s.undo(); s.becomes(b, 0.05, "not laid down")
+    s.undo(); s.becomes(a, 0.01, "the object at the start")
+
+
+def connectors(s):
+    """Connectors are put where the ray meets the cut, also close together; then the cut makes the two halves."""
+    a = s.selected(); tool(s, "Cut"); s.controllers(); s.face(); s.tap(0.348, 0.69); time.sleep(0.4); s.tap(0.37, 0.443); time.sleep(0.8); look(s)       # Reset: the plane in the middle
+    for p in ((122, 122, 12.8), (134, 134, 12.8)): tap_at(s, p)
+    s.wait(lambda: re.findall(r"connectors: (\d+)", s.log())[-1:] == ["2"], 5, "two connectors"); s.shot(f"{s.out}/{s.headset}-connectors.png", step=1)
+    s.controllers(); s.face(); s.tap(0.48, 0.672); time.sleep(0.6); s.tap(0.56, 0.69); s.head(); s.wait(lambda: s.selected() != a, 8, "the cut")
+    for i in range(6):                                                                       # each connector and the cut are steps of their own
+        s.undo(); time.sleep(0.4)
+        if s.selected() == a and i > 1: break
+    s.becomes(a, 0.01, "the object after undoing")
+
+
+def layers(s):
+    """Layer heights are changed on the object, at the height the ray or the hand is at."""
+    a = s.selected(); tool(s, "Variable layer height"); look(s)
+    def done(): return re.findall(r"layer heights changed at (\S+) mm", s.log())
+    s.aim("R", s.room((128, 115.2, 10))); s.frames(6); s.press("R", "trigger"); time.sleep(0.8); s.release("R", "trigger"); s.wait(lambda: len(done()) == 1, 5, "a change by ray")
+    s.shot(f"{s.out}/{s.headset}-layers.png", step=1); check(abs(float(done()[0]) - 10) < 1, f"it was held at 10 mm, not {done()[0]}")
+    s.at("R", s.room((128, 128, 18))); s.frames(20); s.press("R", "trigger"); time.sleep(0.4); s.release("R", "trigger"); s.wait(lambda: len(done()) == 2, 5, "a change by hand")
+    check(abs(float(done()[1]) - 18) < 0.5, f"it was held at 18 mm, not {done()[1]}"); check(s.selected() == a, "the object moved"); s.undo(); s.undo(); tool(s, "Variable layer height")
+
+
+def measure(s):
+    """Two edges are picked, their distance stands in the room."""
+    tool(s, "Measure"); look(s); tap_at(s, (128, 115.4, 25.6)); tap_at(s, (128, 140.5, 25.6))
+    s.wait(lambda: "labels: 25.600 mm" in s.log(), 5, "the distance in the room"); s.shot(f"{s.out}/{s.headset}-measure.png", step=1); tool(s, "Measure")
+
+
+def text(s):
+    """Text on the object, slid over its top by ray."""
+    a = s.selected(); s.controllers(); s.face(); s.tap(TOOL["Text"], 0.138); s.wait(lambda: s.selected() not in (a, [0.0] * 6), 10, "the text"); time.sleep(1); b = s.selected(); look(s); c = middle(b)
+    ray_drag(s, (c[0] - 1.5, c[1], b[5]), (c[0] - 1.5, c[1] + 6, b[5])); d = s.selected(); s.shot(f"{s.out}/{s.headset}-text.png", step=1)
+    check(abs(d[1] - b[1] - 6) < 1.5 and abs(d[0] - b[0]) < 1.5 and abs(d[5] - b[5]) < 0.05, f"the text did not follow the ray: {b} -> {d}"); s.undo(); s.undo(); s.head()
+    if not any(s.selected()): tap_at(s, (128, 128, 25.6))
+    s.becomes(a, 0.01, "the object without text")
+    tabs(s); time.sleep(1.5); s.becomes(a, 0.01, "no new text after a look at the Preview")            # with the tool still open
+
+
+def brushes(s):
+    """The other painting tools with the same brush: each marks the object where the ray goes, one undo takes it away."""
+    a = s.selected(); s.head(0, 1.38, -0.42, 0, -0.75)
+    for name in ("Seam painting", "Fuzzy skin painting", "Color painting", "Texture displacement"):
+        tool(s, name); time.sleep(0.7); look(s); n = len(painted(s)); ray_drag(s, (120, 128, 25.6), (136, 128, 25.6)); s.wait(lambda: len(painted(s)) > n, 8, f"a {name} stroke")
+        time.sleep(0.8); s.shot(f"{s.out}/{s.headset}-{name.split()[0].lower()}.png", step=1); print(f"     {name}: {painted(s)[-1]} mm2"); check(5 < painted(s)[-1] < 90, f"{name}: a 16 mm stroke painted {painted(s)[-1]} mm2")
+        s.undo(); time.sleep(0.4); tool(s, name); s.becomes(a, 0.01, "the object")
+
+
+def drag_panel(s, p, q):
+    """The finger along the window, and still before it lifts: a list then stays where it was brought to."""
+    s.aim("R", s.window(*p)); s.frames(4); s.press("R", "trigger")
+    for i in range(1, 16): s.aim("R", s.window(p[0] + (q[0] - p[0]) * i / 15, p[1] + (q[1] - p[1]) * i / 15)); s.frames(1)
+    s.frames(20); s.release("R", "trigger"); time.sleep(0.5)
+
+
+def boolean(s):
+    """Two parts, picked in the room, one taken from the other; three undos and the object is as before."""
+    a = s.selected(); s.controllers(); look(s); s.aim("R", s.room((128, 128, 25.6))); s.frames(6); button = {"quest3s": "b/click", "blend": "secondary/click"}.get(s.headset)
+    box = (0.2, 0.05, 0.38, 0.95); s.face(); s.at("R", (0.25, 1.4, -0.4)); s.aim("R", s.room((128, 128, 25.6))); before = s.picture_of(box); s.press("R", "trigger"); time.sleep(1.2); s.release("R", "trigger"); time.sleep(0.6)
+    opened = s.changed(before, box) > 0.1; check(opened == (not button), f"a press resting on the object {'opens' if opened else 'does not open'} its menu")      # only where no button does it
+    if button: s.click("R", button); time.sleep(0.8)
+    s.face()
+    drag_panel(s, (0.29, 0.93), (0.29, 0.33)); s.panel_shot(f"{s.out}/{s.headset}-object-menu.png", step=2); s.tap(0.29, 0.416); time.sleep(1); s.tap(0.44, 0.597); s.wait(lambda: s.selected()[0] == a[3], 8, "a ball beside the cube"); ball = s.selected(); time.sleep(0.6); s.tap(0.8, 0.8); time.sleep(0.4);      # (Orca may tell that it now shows the object's settings)
+    s.controllers(); look(s)
+    tap_at(s, (118, 118, 25.6)); s.becomes(a[:3] + ball[3:], 0.05, "the whole object"); tool(s, "Mesh boolean"); s.controllers(); s.face(); s.tap(0.47, 0.22); time.sleep(0.4)
+    look(s); tap_at(s, (120, 120, 25.6)); tap_at(s, (middle(ball)[0], 128, ball[5] - 0.1)); s.shot(f"{s.out}/{s.headset}-boolean.png", step=1)
+    s.controllers(); s.face(); s.tap(0.334, 0.373); time.sleep(0.4); s.tap(0.358, 0.425); s.becomes(a, 0.05, "the cube without the ball"); tool(s, "Mesh boolean")
+    s.undo(); s.becomes(a[:3] + ball[3:], 0.05, "both parts after one undo"); s.undo(); time.sleep(0.5); s.head(); look(s)
+    if not any(s.selected()): tap_at(s, (120, 120, 25.6))
+    s.becomes(a, 0.05, "the cube alone")
+
+
+def assembly(s):
+    """The assembly view stands in the room without its bed. What is moved there stays where it was on the plate."""
+    a = s.selected(); s.controllers(); s.face(); drag_panel(s, (0.9, 0.138), (0.5, 0.138)); s.tap(0.984, 0.138); time.sleep(1); look(s); ray_drag(s, (128, 128, 25.6), (160, 128, 25.6)); b = s.selected(); s.shot(f"{s.out}/{s.headset}-assembly.png", step=1)
+    check(b[0] - a[0] > 15 and b[2] == a[2], f"dragging in the assembly view did not move it: {b}"); s.controllers(); s.face(); s.tap(0.375, 0.138); time.sleep(0.8); look(s)
+    if not any(s.selected()): tap_at(s, (128, 128, 25.6))
+    s.becomes(a, 0.01, "the object's place on the plate"); s.undo(); time.sleep(0.4)
+    if not any(s.selected()): look(s); tap_at(s, (128, 128, 25.6))
+    s.becomes(a, 0.01, "the object after undo"); s.controllers(); s.face(); drag_panel(s, (0.55, 0.138), (0.95, 0.138))
+
+
+def section(s):
+    """The section view opens the object in the room too, along the line of sight, and changes nothing."""
+    a = s.selected(); s.controllers(); look(s); pic = lambda: s.shot(f"{s.out}/{s.headset}-section.png", step=1); pic()
+    before = open(f"{s.out}/{s.headset}-section.png", "rb").read(); s.controllers(); s.face(); s.tap(0.44, 0.835); time.sleep(0.6); s.tap(0.59, 0.753); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-section-panel.png", step=2)
+    look(s); pic(); check(open(f"{s.out}/{s.headset}-section.png", "rb").read() != before, "nothing changed"); s.controllers(); s.face()
+    def menu(): p = s.picture_of((0.44, 0.73, 0.9, 0.78)); return sum(v > 225 for v in p) > len(p) / 2
+    check(menu(), "the section's menu closed by itself"); s.tap(0.889, 0.753); time.sleep(0.4); s.tap(0.44, 0.835); time.sleep(0.5); s.becomes(a, 0.01, "the object")
+    check(not menu() and not s.green((0.42, 0.81, 0.46, 0.86), least=20), "the section view is still on")
+
+
+NUMBERS = (0.33, 5.5, 4, {**{c: (i + 0.5, 0) for i, c in enumerate("789")}, **{c: (i + 0.5, 1) for i, c in enumerate("456-")}, **{c: (i + 0.5, 2) for i, c in enumerate("123%")}, "0": (0.5, 3), ".": (1.5, 3), "CLEAR": (4.9, 0), "BACK": (3.6, 0), "OK": (4.5, 3), "HIDE": (4.7, 2)})
+LETTERS = (0.62, 11.5, 5, {**{c: (i + 0.5, 1) for i, c in enumerate("qwertyuiop")}, **{c: (i + 1, 2) for i, c in enumerate("asdfghjkl")}, **{c: (i + 2, 3) for i, c in enumerate("zxcvbnm,.-")}, "SHIFT": (0.7, 3), "CLEAR": (10.7, 1), "BACK": (10.7, 0), "HIDE": (10.5, 4)})
+
+
+def key_place(s, keys, name):
+    """Where a key of the app's keyboard is in the room (native/ar/keyboard.h; the pose is drawKeyboard's)."""
+    w, columns, rows, at = keys; h = w * rows / columns; x, y = at[name]; a = -0.7; panel = s.windows()[0]
+    u, v = (x / columns - 0.5) * w, (0.5 - (y + 0.5) / rows) * h
+    p = [u, -panel["size"][1] / 2 - 0.05 - h * 0.35 + v * math.cos(a), 0.18 + v * math.sin(a)]; return [i + j for i, j in zip(panel["pos"], rotate(panel["rot"], p))]
+
+
+def type_keys(s, keys, names, what="trigger"):
+    for n in names: s.aim("R", key_place(s, keys, n)); s.frames(3); s.click("R", what)
+
+
+def keyboard(s):
+    """A field of the window takes typing: numbers with the number pad, by ray and with a fingertip. It goes when the field is done with."""
+    a = s.selected(); tool(s, "Move"); s.controllers(); s.face(); s.tap(0.43, 0.272); s.wait(lambda: "keyboard for numbers" in s.log(), 5, "the keyboard"); s.at("R", (0.2, 1.5, -0.4)); s.head(0, 1.6, -0.2)
+    s.frames(4); s.shot(f"{s.out}/{s.headset}-keyboard.png", step=1); type_keys(s, NUMBERS, ["CLEAR", "1", "4", "8", "8", "BACK", ".", "5"]); type_keys(s, NUMBERS, ["OK"])
+    s.wait(lambda: "keyboard away" in s.log(), 5, "the keyboard going away"); s.becomes(shifted(a, 20.5, 0), 0.01, "the object at the typed place"); s.undo(); s.becomes(a, 0.01, "the object after one undo")
+    tool(s, "Move")
+
+
+def typing(s):
+    """Words, with bare fingertips: the text on the object is written anew. A finger over a key does not press it."""
+    a = s.selected(); s.controllers(); s.face(); s.tap(TOOL["Text"], 0.138); s.wait(lambda: s.selected() not in (a, [0.0] * 6), 10, "the text"); time.sleep(1); b = s.selected()
+    s.tap(0.45, 0.235); s.wait(lambda: "keyboard for text" in s.log(), 5, "the keyboard"); s.head(0, 1.6, -0.35); s.bare(); n = s.windows()[0]["rot"]
+    def poke(name, deep=True):
+        w, columns, rows, at = LETTERS; p = key_place(s, LETTERS, name); out = rotate(n, (0, math.sin(0.7), math.cos(0.7)))
+        for d in (0.045, 0.02, 0.012) + ((-0.004,) if deep else ()) + (0.02, 0.045): s.send("tip", "R", *[i + j * d for i, j in zip(p, out)], *[-j for j in out]); s.frames(2)
+    typed = lambda: len(re.findall("typed ", s.log())); k = typed(); poke("a", False); check(typed() == k, "a finger over a key typed"); s.shot(f"{s.out}/{s.headset}-typing.png", step=1)
+    poke("CLEAR"); poke("SHIFT"); [poke(c) for c in "hi"]; s.wait(lambda: typed() == k + 3, 5, f"three keys, there were {typed() - k}")
+    s.wait(lambda: 3 < s.selected()[3] - s.selected()[0] < 15, 8, f"a short text, it is {s.selected()}"); poke("HIDE"); s.wait(lambda: "keyboard away" in s.log()[s.log().rfind("keyboard for text"):], 5, "the keyboard going away")
+    s.controllers(); s.face(); s.tap(0.607, 0.811); time.sleep(0.4)          # Done
+    for i in range(8):
+        s.undo(); time.sleep(0.3)
+        if s.selected() == a or not any(s.selected()): break
+    look(s)
+    if not any(s.selected()): tap_at(s, (128, 128, 25.6))
+    s.becomes(a, 0.01, "the object without text")
 
 
 VIEW = (0.33, 0.2, 0.98, 0.72)            # the 3D view in the panel, clear of its buttons
@@ -363,7 +521,7 @@ def running(s):
     a = s.status()["frames"]; time.sleep(0.4); return s.status()["frames"] > a + 3
 
 
-ORDER = [placed, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, window, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, leave]
+ORDER = [placed, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, window, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, leave]
 
 
 def main():

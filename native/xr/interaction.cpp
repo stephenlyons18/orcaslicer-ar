@@ -329,6 +329,7 @@ bool Interaction::pokeAt(V3 tip, float* depth, Pose* aim) const {
         *depth = l.z; *aim = Pose{tip + n * 0.08f, lookRot(n * -1.f), 1};
         return true;
     };
+    if (keyboard.visible && at(keyboardPose(), keyboard.w, keyboard.h)) return true;
     if (panel.sheets.empty()) return at(panel.pose, panel.width, panel.height);
     for (size_t k = panel.popups.size() / 4; k-- > 0;) { Sheet s = panel.popupSheet(k); if (at(sheetPose(s), s.w / s.pxPerM, s.h / s.pxPerM)) return true; }
     float best = 1e9f; Pose a; float d;
@@ -347,7 +348,7 @@ void Interaction::handInput(HandInput hands[2], float dt) {
         bool near = pointerHand != i || pokeTouch[i] ? pokeAt(h.joints[JIndexTip].pos, &d, &aim) : false;
         if (near && !gest[i].pinch && !gest[i].fist) {
             if (pokeTouch[i]) pokeTouch[i] = d < 0.012f;
-            else if (d < 0.006f && pokeDepth[i] >= 0.006f && aimAt(aim).panel) pokeTouch[i] = true;
+            else if (d < 0.006f && pokeDepth[i] >= 0.006f) { const Target t = aimAt(aim); if (t.panel || t.keys) pokeTouch[i] = true; }
             pokeDepth[i] = d;
             h.aim = aim; h.select = pokeTouch[i] ? 1.f : 0.f; h.poke = true; h.context = false;
         } else { pokeTouch[i] = false; pokeDepth[i] = near ? d : 1; }
@@ -375,7 +376,7 @@ void Interaction::update(const HandInput in[2], float dt) {
         const bool down = h.active && h.select > (prevTrig[i] || stale[i] ? 0.35f : 0.55f);
         if (h.active) stale[i] = down && (stale[i] || !seen[i]);
         seen[i] = h.active; trig[i] = down && !stale[i]; const bool press = trig[i] && !prevTrig[i]; squeeze[i] = h.active && h.squeeze > 0.55f;
-        FreeHand& f = freeHands[i]; f.tracked = h.active; f.bare = h.hand; f.aim = h.aim; f.grip = unscaled(h.grip);
+        FreeHand& f = freeHands[i]; f.tracked = h.active; f.bare = h.hand; f.noContext = h.noContext; f.aim = h.aim; f.grip = unscaled(h.grip);
         f.at = h.hand ? (h.joints[JThumbTip].pos + h.joints[JIndexTip].pos) * 0.5f : h.aim.pos;
         if (!h.active || h.poke || inWindow || pointerHand == i || secondHand == i || grab[i].on) f.near = false;
         else if (press) f.near = onNear && onNear(f.at);                                 // where the fingers met
@@ -411,6 +412,15 @@ void Interaction::update(const HandInput in[2], float dt) {
         if (hv >= 0) { V3 o, d; modelRay(hands[hv].aim, &o, &d); onViewport(3, o, d, depthMm(hv, hands[hv].aim)); viewHover = true; }
         else if (viewHover && viewHand < 0) { onViewport(4, V3{}, V3{}, 0); viewHover = false; }
         if (onHands) onHands(dt);
+    }
+    // ---- the keyboard: each hand types for itself
+    if (onKeyboard) for (int i = 0; i < 2; ++i) {
+        const bool over = keyboard.visible && target[i].keys; if (over) { keysU[i] = target[i].ku; keysV[i] = target[i].kv; }
+        if (over && trig[i] && !prevTrig[i]) { keysDown[i] = true; feel(hands, i, 0.3f); onKeyboard(i, 0, keysU[i], keysV[i]); }
+        else if (keysDown[i]) { if (trig[i] && over) onKeyboard(i, 1, keysU[i], keysV[i]); else { keysDown[i] = false; onKeyboard(i, 2, keysU[i], keysV[i]); } }
+        else if (over) onKeyboard(i, 3, keysU[i], keysV[i]);
+        else if (keysOver[i]) onKeyboard(i, 4, 0, 0);
+        keysOver[i] = over;
     }
     // ---- the panel: one touch pointer, owned by the hand that pressed
     if (pointerHand >= 0) {
@@ -453,7 +463,6 @@ void Interaction::update(const HandInput in[2], float dt) {
     for (int i = 0; i < 2; ++i) {
         const HandInput& h = hands[i];
         bool trigStart = trig[i] && !prevTrig[i], sqStart = squeeze[i] && !prevSqueeze[i];
-        if (trigStart && target[i].keys && onKeyboard) onKeyboard(target[i].ku, target[i].kv);
         if (trigStart && pointerHand != i) {
             triggerT[i] = 0; triggerStart[i] = h.aim.pos;
             triggerOnModel[i] = !target[i].panel && !target[i].badge && !target[i].keys; triggerOnBadge[i] = target[i].badge;
@@ -637,7 +646,8 @@ void Interaction::render(Renderer& r, const M4& vp, V3 eye) {
     }
     glDisable(GL_DEPTH_TEST);                                           // (drawDots turns it back on)
     if (labelTex.size() > 256) { for (auto& [k, t] : labelTex) glDeleteTextures(1, &t.first); labelTex.clear(); }
-    for (auto& [p0, text] : overlay.labels) {                         // text labels: billboards, under 2 degrees tall
+    if (labelTex.size() > 200) { for (auto& [t, tex] : labelTex) glDeleteTextures(1, &tex.first); labelTex.clear(); }
+    for (const auto* list : {&overlay.names, &overlay.labels}) for (auto& [p0, text] : *list) {                         // text labels: billboards, under 2 degrees tall
         auto it = labelTex.find(text);
         if (it == labelTex.end()) {
             std::string t = text.substr(0, 48); int W = Canvas::textWidth(t, 2) + 24, H = 44;
