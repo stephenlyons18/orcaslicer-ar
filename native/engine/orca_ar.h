@@ -52,6 +52,12 @@ int  orca_ar_selection_size(double size[3], double *scale);
  * NULL. Nothing in the model changes: commit with the command selection.transform_world. */
 void orca_ar_preview_selection(const double matrix[16]);
 
+/* The normal view in the app's window. on: the engine's own camera (orbit, touches in pixels) is in use again and gets this
+ * size; off: it is kept, and rays take its place. Then draw it into framebuffer 0 of a surface that size, opaque.
+ * draw returns 1 while something is animating. */
+void orca_ar_window(int on, int width, int height);
+int  orca_ar_draw_window(void);
+
 #ifdef __cplusplus
 }
 #endif

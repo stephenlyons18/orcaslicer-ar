@@ -6,11 +6,14 @@
 #include <GLES3/gl3.h>
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
+#include <android/native_window_jni.h>
 #include <jni.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -36,15 +39,20 @@ constexpr double kPixelAngle = 0.0012;     // size of a gizmo "pixel" as seen fr
 JavaVM* gVm = nullptr; jobject gActivity = nullptr;
 std::thread gThread; std::atomic<bool> gRun{false};
 int gPanelW = 0, gPanelH = 0;
+// the 3D view in the app's window: its surface comes and goes with the screens (UI thread); the render thread draws into it
+struct { std::mutex m; std::condition_variable taken; ANativeWindow* window = nullptr; int w = 0, h = 0; bool changed = false; } gView;
+std::atomic<bool> gRedraw{false}; std::atomic<int> gEdit{-1};    // gEdit: the UI asks for 0 the room, 1 the window
 
 struct App {
     JNIEnv* env = nullptr;
     Interaction ia; Renderer renderer; Headset headset;
     EGLDisplay dpy = EGL_NO_DISPLAY; EGLContext ctx = EGL_NO_CONTEXT; EGLSurface pbuffer = EGL_NO_SURFACE;
-    jmethodID mAttach = nullptr, mUpdate = nullptr, mPointer = nullptr, mRoom = nullptr, mResult = nullptr, mExit = nullptr;
+    jmethodID mAttach = nullptr, mUpdate = nullptr, mPointer = nullptr, mRoom = nullptr, mResult = nullptr, mExit = nullptr, mSecond = nullptr, mEditing = nullptr, mDrawn = nullptr;
     bool srgbControl = false, havePlate = false;
     V3 plateMin, plateMax; double eyeDistance = 700;
     float hoverX = 0, hoverY = 0;
+    // the window's 3D view
+    EGLConfig config = nullptr; EGLSurface view = EGL_NO_SURFACE; ANativeWindow* viewWindow = nullptr; int viewW = 0, viewH = 0; bool viewStale = true, animating = false;
     // an object in the hands: grab.h says how far it went, turned and grew, the engine shows that, and does it once at the end
     ar::ObjectGrab hold; int holder = -1, holdObj = -1, holdInst = 0; bool holdable = false, holding = false, felt = false, sized = false;
     V3 holdPoint, holdPivot; float holdHeight = 0, takeWait = 0, pressed_s = 0; double holdSize[3] = {}, holdScale = 1;
@@ -68,6 +76,7 @@ struct App {
 
     /** The ray in the room, plate frame (mm): 0 press 1 drag 2 release 3 hover 4 leave 5 cancel. */
     void pointer(int action, V3 o, V3 d) {
+        if (ia.inWindow) return;
         if (action == 0) {
             ray(o, d); pressed = true; dragging = selectSent = false; pressed_s = 0; pressO = o; pressD = norm(d);
             const int i = std::max(0, ia.viewportHand());
@@ -180,7 +189,7 @@ struct App {
         if (e == E::Release && ia.freeHands[holder].tracked && !selectSent) room(Tap, pressHit);
         if (e == E::Commit || e == E::Release || hold.phase() == P::Idle) letGo();
     }
-    void contextMenu(V3 o, V3 d) { if (pressed) return; ray(o, d); room(Menu, text([](char* b, int n) { return orca_ar_pick(b, n); })); }
+    void contextMenu(V3 o, V3 d) { if (pressed || ia.inWindow) return; ray(o, d); room(Menu, text([](char* b, int n) { return orca_ar_pick(b, n); })); }
 
     void drawScene(const M4& view, const EyeView& e) {
         OrcaArEye c{};
@@ -216,7 +225,7 @@ struct App {
         };
         // how long the ray is drawn: to the plate. (Exact picking walks every triangle: only on a press.)
         ia.host.hit = [this](V3 o, V3 d) {
-            if (!havePlate || std::fabs(d.z) < 1e-6f) return -1.f;
+            if (!havePlate || ia.inWindow || std::fabs(d.z) < 1e-6f) return -1.f;
             const float t = -o.z / d.z; const V3 p = o + d * t;
             return t > 0 && p.x >= plateMin.x && p.x <= plateMax.x && p.y >= plateMin.y && p.y <= plateMax.y ? t : -1.f;
         };
@@ -230,6 +239,8 @@ struct App {
             if (action != PanelScroll) { hoverX = x; hoverY = y; }
             env->CallVoidMethod(gActivity, mPointer, (jint)action, hoverX, hoverY, amount);
         };
+        ia.onPanelSecond = [this](int action, float x, float y) { env->CallVoidMethod(gActivity, mSecond, (jint)action, x, y); };
+        ia.onEditInWindow = [](bool on) { gEdit = on; };
         ia.onHaptic = [this](int hand, float strength, float seconds) { headset.vibrate(hand, strength, seconds); };
         ia.onMenu = [this] { headset.placeAgain(); };   // everything back in front of you
         headset.onPlaced = [this](const Pose& head) { ia.placePanel(head); };
@@ -265,12 +276,14 @@ struct App {
         mAttach = env->GetMethodID(c, "attachPanel", "(I)V"); mUpdate = env->GetMethodID(c, "updatePanel", "()Z");
         mPointer = env->GetMethodID(c, "panelPointer", "(IFFF)V"); mRoom = env->GetMethodID(c, "onRoom", "(ILjava/lang/String;)V");
         mResult = env->GetMethodID(c, "onXrResult", "(ZLjava/lang/String;)V"); mExit = env->GetMethodID(c, "onXrExit", "()V");
+        mSecond = env->GetMethodID(c, "panelSecond", "(IFF)V"); mEditing = env->GetMethodID(c, "onEditing", "(Z)V"); mDrawn = env->GetMethodID(c, "onWindowDrawn", "()V");
         dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-        const EGLint want[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
+        const EGLint want[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT | EGL_WINDOW_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+            EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8, EGL_SAMPLES, 0, EGL_NONE};   // depth, stencil: the window's 3D view
         const EGLint attrs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE}, pb[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
         EGLConfig cfg = nullptr; EGLint n = 0;
         if (!eglInitialize(dpy, nullptr, nullptr) || !eglChooseConfig(dpy, want, &cfg, 1, &n) || n < 1) { *error = "No OpenGL ES 3"; return false; }
-        ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, attrs); pbuffer = eglCreatePbufferSurface(dpy, cfg, pb);
+        config = cfg; ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, attrs); pbuffer = eglCreatePbufferSurface(dpy, cfg, pb);
         if (ctx == EGL_NO_CONTEXT || !eglMakeCurrent(dpy, pbuffer, pbuffer, ctx)) { *error = "No OpenGL ES 3 context"; return false; }
         const char* ext = (const char*)glGetString(GL_EXTENSIONS); srgbControl = ext && std::strstr(ext, "GL_EXT_sRGB_write_control");
         LOG("GL %s; sRGB write control %d", (const char*)glGetString(GL_RENDERER), srgbControl);
@@ -278,6 +291,47 @@ struct App {
         if (!headset.create(p, "OrcaSlicer AR", error)) return false;
         renderer.init(); orca_ar_gl_created(); hook(); makePanel(); loadModels();
         return true;
+    }
+
+    /** Where the scene is edited: the room, or the app's window. What is held is let go where it is. */
+    void editIn(bool window) {
+        if (window == ia.inWindow) return;
+        if (holding) orca_ar_preview_selection(nullptr);
+        hold.cancel(); if (dragging) pointer(5, V3{}, V3{});
+        letGo(); pressed = dragging = false; ia.inWindow = window; viewStale = true;
+        orca_ar_window(window, viewW, viewH);
+        env->CallVoidMethod(gActivity, mEditing, (jboolean)window);
+    }
+
+    /** The 3D view in the app's window, after the headset's frame: only when it changed, at most every other frame. */
+    void drawWindow() {
+        const int ask = gEdit.exchange(-1); if (ask >= 0) editIn(ask);
+        {
+            std::lock_guard<std::mutex> l(gView.m);
+            if (gView.changed) {
+                if (view != EGL_NO_SURFACE) eglDestroySurface(dpy, view);
+                if (viewWindow) ANativeWindow_release(viewWindow);
+                view = EGL_NO_SURFACE; viewWindow = gView.window; gView.window = nullptr; gView.changed = false; viewStale = true; viewW = gView.w; viewH = gView.h;
+                if (viewWindow) {
+                    EGLint format = 0; eglGetConfigAttrib(dpy, config, EGL_NATIVE_VISUAL_ID, &format); ANativeWindow_setBuffersGeometry(viewWindow, 0, 0, format);
+                    view = eglCreateWindowSurface(dpy, config, viewWindow, nullptr);
+                    if (view == EGL_NO_SURFACE) LOG("no surface for the window's 3D view: %x", eglGetError());
+                    if (ia.inWindow) orca_ar_window(1, viewW, viewH);
+                }
+                gView.taken.notify_all();
+            }
+        }
+        static bool odd = false; odd = !odd;
+        if (view == EGL_NO_SURFACE || !odd) return;
+        if (!(ia.inWindow ? gRedraw.exchange(false) || animating || viewStale : viewStale)) return;
+        if (!eglMakeCurrent(dpy, view, view, ctx)) return;
+        eglSwapInterval(dpy, 0);                                // never wait for the window in the headset's loop
+        const bool started = havePlate;
+        if (ia.inWindow && started) animating = orca_ar_draw_window();
+        else { glBindFramebuffer(GL_FRAMEBUFFER, 0); glDisable(GL_SCISSOR_TEST); glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); glClearColor(0.33f, 0.33f, 0.35f, 1); glClear(GL_COLOR_BUFFER_BIT); }
+        viewStale = ia.inWindow && !started;
+        eglSwapBuffers(dpy, view); eglMakeCurrent(dpy, pbuffer, pbuffer, ctx);
+        if (ia.inWindow) env->CallVoidMethod(gActivity, mDrawn);
     }
 
     // another printer's bed, or another plate, takes the place of the last one: their origins differ (a corner, or the middle)
@@ -319,12 +373,14 @@ struct App {
         while (ok && gRun && !quit) {
             headset.pollEvents(&quit);
             if (env->CallBooleanMethod(gActivity, mUpdate)) ia.panelChanged(renderer);
-            if (headset.running()) { headset.frame(ia, renderer); keepPlace(); where(); whatIsSelected(); stats(); }
-            else std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            if (headset.running()) { headset.frame(ia, renderer); keepPlace(); where(); whatIsSelected(); drawWindow(); stats(); }
+            else { drawWindow(); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
             if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); }
         }
         headset.destroy();
         eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (view != EGL_NO_SURFACE) eglDestroySurface(dpy, view);
+        if (viewWindow) ANativeWindow_release(viewWindow);
         if (pbuffer != EGL_NO_SURFACE) eglDestroySurface(dpy, pbuffer);
         if (ctx != EGL_NO_CONTEXT) eglDestroyContext(dpy, ctx);
         if (quit) env->CallVoidMethod(gActivity, mExit);
@@ -341,6 +397,14 @@ extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeS
         gVm->DetachCurrentThread();
     });
 }
+extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeView(JNIEnv* e, jobject, jobject surface, jint w, jint h) {
+    std::unique_lock<std::mutex> l(gView.m);
+    if (gView.window) ANativeWindow_release(gView.window);      // one that was never taken
+    gView.window = surface ? ANativeWindow_fromSurface(e, surface) : nullptr; gView.w = w; gView.h = h; gView.changed = true;
+    if (!surface && gRun) gView.taken.wait_for(l, std::chrono::milliseconds(500), [] { return !gView.changed; });   // it must not be drawn into after this
+}
+extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeRedraw(JNIEnv*, jobject) { gRedraw = true; }
+extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeEdit(JNIEnv*, jobject, jboolean window) { gEdit = window ? 1 : 0; }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeStop(JNIEnv* e, jobject) {
     if (!gRun.exchange(false)) return;
     if (gThread.joinable()) gThread.join();

@@ -7,6 +7,8 @@
 #include <cstring>
 #include <string>
 
+#include <GLES3/gl3.h>
+
 #include "Core.hpp"
 #include "Gizmos.hpp"
 #include "Plater.hpp"
@@ -29,6 +31,11 @@ bool started()
     if (lock.owns_lock() && Core::get().preset_bundle) yes = true;
     return yes;
 }
+
+Camera        window_camera;                                       // of the normal view, while the room is edited
+bool          window_on = false, window_fresh = true;
+int           window_w = 1, window_h = 1;
+BoundingBoxf3 window_plate;                                        // the plate that camera was made for
 
 std::atomic<bool> gl_new{false};   // a GL context the engine has not been told of yet
 
@@ -148,6 +155,35 @@ AR_API int orca_ar_plate_box(double min[3], double max[3])
     Plater &p = Plater::get();
     if (p.current_plate < 0 || size_t(p.current_plate) >= p.plates.size()) return 0;
     return box_out(p.plate_box(p.current_plate), min, max);
+}
+
+AR_API void orca_ar_window(int on, int width, int height)
+{
+    if (!started()) return;
+    Viewport &v = Viewport::get();
+    if (!on) {
+        if (window_on) window_camera = v.camera();
+        window_on = false;
+        return;
+    }
+    if (!window_on) v.set_camera(window_camera);
+    window_on = true;
+    v.resize(window_w = std::max(1, width), window_h = std::max(1, height));
+    double a[3], b[3];
+    if (!orca_ar_plate_box(a, b)) return;
+    const BoundingBoxf3 plate(Vec3d(a[0], a[1], a[2]), Vec3d(b[0], b[1], b[2]));
+    if (window_fresh || (plate.min - window_plate.min).norm() + (plate.max - window_plate.max).norm() > 1.) v.zoom_to("plate");
+    window_fresh = false;
+    window_plate = plate;
+}
+
+AR_API int orca_ar_draw_window(void)
+{
+    if (!started() || !window_on) return 0;
+    if (gl_new.exchange(false)) Viewport::get().gl_created();
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, window_w, window_h);
+    return Viewport::get().draw();
 }
 
 AR_API void orca_ar_preview_selection(const double matrix[16])

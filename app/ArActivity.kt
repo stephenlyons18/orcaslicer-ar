@@ -40,6 +40,9 @@ import kotlin.math.abs
 class ArActivity : ComponentActivity() {
     private external fun nativeStart(width: Int, height: Int)
     private external fun nativeStop()
+    private external fun nativeView(surface: Surface?, width: Int, height: Int)
+    private external fun nativeRedraw()
+    private external fun nativeEdit(inWindow: Boolean)
 
     private lateinit var app: AppState
     private lateinit var panelTexture: SurfaceTexture
@@ -54,7 +57,13 @@ class ArActivity : ComponentActivity() {
         GLView.ar = true                       // before the first screen: the 3D view leaves the engine's renderer to us
         app = (application as OrcaApp).state
         if (!app.ready && app.startupError == null && !app.starting) { app.starting = true; app.start(this) }
+        GLView.arHost = object : GLView.ArHost {
+            override fun surface(s: Surface?, w: Int, h: Int) = nativeView(s, w, h)
+            override fun redraw() = nativeRedraw()
+            override fun edit(inWindow: Boolean) = nativeEdit(inWindow)
+        }
         showPanel()
+        nativeEdit(prefs().getBoolean("edit_in_window", false))
         nativeStart(WIDTH, HEIGHT)
     }
 
@@ -65,6 +74,7 @@ class ArActivity : ComponentActivity() {
 
     override fun onDestroy() {
         nativeStop()
+        GLView.arHost = null
         presentation?.dismiss(); display?.release(); panelTexture.release()
         super.onDestroy()
     }
@@ -111,14 +121,43 @@ class ArActivity : ComponentActivity() {
         return runCatching { repeat(n) { panelTexture.updateTexImage() } }.onFailure { Log.w(TAG, "panel", it) }.isSuccess
     }
 
+    private fun prefs() = getSharedPreferences("ar", MODE_PRIVATE)
+
+    /** the scene is now edited in the window (or in the room), as asked for by either's button */
+    @Suppress("unused") private fun onEditing(inWindow: Boolean) = runOnUiThread {
+        GLView.inWindow = inWindow; prefs().edit().putBoolean("edit_in_window", inWindow).apply(); Log.i(TAG, "editing in the ${if (inWindow) "window" else "room"}")
+    }
+
+    @Suppress("unused") private fun onWindowDrawn() = runOnUiThread { GLView.arListener?.onFrame() }
+
     private var downTime = 0L
+    private var lastX = 0f; private var lastY = 0f                      // the first finger
+    private var second: MotionEvent.PointerCoords? = null
+
+    /** the other hand on the panel, as a second finger: 0 press 1 drag 2 release */
+    @Suppress("unused") private fun panelSecond(action: Int, x: Float, y: Float) = runOnUiThread {
+        val at = MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 1f }
+        when (action) {
+            0 -> { second = at; sendTwo(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)) }
+            1 -> if (second != null) { second = at; sendTwo(MotionEvent.ACTION_MOVE) }
+            2 -> if (second != null) { sendTwo(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)); second = null }
+        }
+    }
+
+    private fun sendTwo(action: Int) {
+        val root = presentation?.window?.decorView ?: return
+        val ids = Array(2) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        val first = MotionEvent.PointerCoords().apply { x = lastX; y = lastY; pressure = 1f }
+        val e = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, 2, ids, arrayOf(first, second ?: return), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        root.dispatchTouchEvent(e); e.recycle()
+    }
 
     /** a ray or fingertip on the panel (its pixels): 0 press 1 drag 2 release 3 hover 4 leave 5 scroll 6 right click */
     @Suppress("unused") private fun panelPointer(action: Int, x: Float, y: Float, amount: Float) = runOnUiThread {
         when (action) {
-            0 -> { downTime = SystemClock.uptimeMillis(); send(MotionEvent.ACTION_DOWN, x, y, finger = true) }
-            1 -> send(MotionEvent.ACTION_MOVE, x, y, finger = true)
-            2 -> send(MotionEvent.ACTION_UP, x, y, finger = true)
+            0 -> { lastX = x; lastY = y; downTime = SystemClock.uptimeMillis(); send(MotionEvent.ACTION_DOWN, x, y, finger = true) }
+            1 -> { lastX = x; lastY = y; if (second != null) sendTwo(MotionEvent.ACTION_MOVE) else send(MotionEvent.ACTION_MOVE, x, y, finger = true) }
+            2 -> { second?.let { panelSecond(2, it.x, it.y) }; send(MotionEvent.ACTION_UP, x, y, finger = true) }
             3 -> send(MotionEvent.ACTION_HOVER_MOVE, x, y)
             4 -> send(MotionEvent.ACTION_HOVER_EXIT, x, y)
             5 -> send(MotionEvent.ACTION_SCROLL, x, y, scroll = amount)
