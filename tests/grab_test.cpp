@@ -72,8 +72,22 @@ static void lossThroughFilter() {
     for (int i = 0; i < 5; ++i) CHECK(run(1, false) == E::None);
     CHECK(run(1, true) == E::None); CHECK(r.g.phase() == P::Changed);
 }
+static void rays() {
+    Rig r; GrabHand& a = r.h[0]; a.pinch = a.onObject = a.ray = true; a.slack = 20; r.step();
+    a.bed.x = 500; r.step(); CHECK(r.g.phase() == P::Holding);                    // the hand itself does not count, its ray does
+    a.point.x = 19; r.step(); CHECK(r.g.phase() == P::Holding);                   // a steady ray's wander, far away
+    a.point.x = 70; r.step(); CHECK(near(r.g.delta().move.x, 50) && r.g.phase() == P::Changed);
+    a.bed = {0, 0, 0}; r.h[1].pinch = true; r.step(); CHECK(r.g.hands() == 2 && near(r.g.delta().move.x, 50));   // the second hand: no jump
+    a.point.x = 900; r.step(); CHECK(near(r.g.delta().move.x, 50));               // now both hands count, no ray
+    a.bed.x = -55; r.h[1].bed.x = 155; r.step(); CHECK(near(r.g.delta().scale, 2));
+    r.h[1].pinch = false; r.step(); CHECK(r.g.hands() == 1 && near(r.g.delta().move.x, 50));   // back to one, and it stays with the hand
+    a.point.x = -900; r.step(); CHECK(near(r.g.delta().move.x, 50)); a.bed.x = -45; r.step(); CHECK(near(r.g.delta().move.x, 60));
+    a.pinch = false; CHECK(r.step() == E::Commit); CHECK(r.g.hands() == 0);
+    Rig c; c.h[0].pinch = c.h[0].onObject = true; c.step(); c.h[0].bed.x = 58; c.step(); c.g.cancel();   // a tool's handle took it
+    CHECK(c.g.phase() == P::Idle); for (int k = 0; k < 5; ++k) CHECK(c.step() == E::None);
+}
 int main() {
-    pinch(); quiet(); move(); scaleAndTurn(); trackingLoss(); lossThroughFilter();
+    rays(); pinch(); quiet(); move(); scaleAndTurn(); trackingLoss(); lossThroughFilter();
     std::printf("%d checks, %d failed\n", checks, failed);
     return failed != 0;
 }

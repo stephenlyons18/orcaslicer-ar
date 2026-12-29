@@ -257,6 +257,10 @@ std::string command(const std::string& line, bool* picture) {
     if (c == "aim") { const int i = hand(); setAim(i, vec()); return "ok"; }
     if (c == "palm") { const int i = hand(); const V3 p = vec(), d = vec(); S.hand[i].aim = {p, lookRot(norm(d)), 1}; S.hand[i].rayDir = norm(d); return "ok"; }
     if (c == "tip") { const int i = hand(); const V3 p = vec(), d = vec(); S.hand[i].aim = palmForTip(i == 0, p, norm(d)); S.hand[i].rayDir = norm(d); return "ok"; }
+    if (c == "pinch") {                                        // a bare hand whose thumb and index finger meet at this place
+        const int i = hand(); const V3 p = vec(), d = vec(); Pose at{p, lookRot(norm(d)), 1}; HandInput h; syntheticHand(h, at, i == 0, 1, 0, 0, 0.25f);
+        at.pos = at.pos + p - (h.joints[JThumbTip].pos + h.joints[JIndexTip].pos) * 0.5f; S.hand[i].aim = at; S.hand[i].rayDir = norm(d); return "ok";
+    }
     if (c == "set") { const int i = hand(); std::string n; float v = 0; in >> n >> v; S.hand[i].value[n] = v; return "ok"; }
     if (c == "track") { const int i = hand(); int v = 1; in >> v; S.hand[i].tracked = v; return "ok"; }
     if (c == "focus") { int v = 1; in >> v; if (S.begun) S.states.push_back(v ? XR_SESSION_STATE_FOCUSED : XR_SESSION_STATE_VISIBLE); return "ok"; }

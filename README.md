@@ -21,11 +21,11 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | ---- | ----- |
 | Build toolchain (WSL / Linux) | works, from an empty machine to an APK |
 | Engine side: per-eye drawing, hand rays, live preview (`patches/`, `native/engine/`) | works on the simulated headset |
-| Grab, slide, scale and turn gestures (logic only) | written, host-tested; not in an app yet |
+| Objects in your hands: pinch one to move it, a second hand scales and turns it, by hand, controller or ray | works on the simulated headset |
 | Headset differences: 15 controller profiles, bare hands, passthrough by layer or blend mode, or none | host-tested; three kinds of headset simulated |
 | Headset app: passthrough, plate in the room, hands, controllers, floating panel, first-run wizard | works on the simulated headset |
 | The selected printer's bed: its own model as a solid body, true size, with the build volume outlined | works on the simulated headset |
-| The whole object toolbar on the 3D plate, and a switch to the normal view | planned |
+| The rest of the object toolbar on the 3D plate, and a switch to the normal view ([all features](docs/PARITY.md)) | in progress |
 | Bambu LAN printing and monitoring | planned |
 
 ## Get it
@@ -46,7 +46,7 @@ tools/build.sh apk             # everything, optimized -> dist/OrcaSlicer-AR.apk
 tests/run.sh                   # host tests; seconds
 tools/sim.sh setup             # a simulated headset on the Windows side of WSL (7 GB, once)
 tools/sim.sh build; tools/sim.sh start; tools/sim.sh install
-tools/sim.sh test              # uses the APK as a person would; about two minutes
+tools/sim.sh test              # uses the APK as a person would; about five minutes
 ```
 
 The engine is [orcaslicer-android](https://github.com/LucasCoraca/orcaslicer-android) at the commit pinned in

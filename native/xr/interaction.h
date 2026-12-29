@@ -141,6 +141,13 @@ public:
     std::function<void(int action, V3 o, V3 d, float depthMm)> onViewport;   // 0 press 1 drag 2 release 3 hover 4 leave 5 cancel; model mm
     std::function<void(V3 o, V3 d)> onContextMenu;            // B / Y off the windows: the ray (model mm)
     ElemRef hostHover;                       // the app's preselection
+    /** Hands on the app's objects (host scenes). `near`: the hand is at one (onNear said so), which then goes before
+     *  whatever its ray points at behind it. `pinch`: trigger or pinch, pressed off the windows. */
+    struct FreeHand { bool tracked = false, bare = false, pinch = false, near = false; Pose aim; V3 at; } freeHands[2];
+    std::function<bool(V3 at)> onNear;                        // world: is something of the app's there to take hold of?
+    std::function<void(float dt)> onHands;                    // every frame, after onViewport
+    int viewportHand() const { return viewHand; }             // the hand whose press onViewport reports
+    bool objectHeld = false;                                  // set by the app: pinching and the stick are then the object's
     float fade = 1;                          // < 1: the model drawn see-through (the app dims it while a sketch is edited)
     /** What the app's view draws over the model, in model coordinates (mm): lines (x y z x y z r g b), dots (x y z r g b
      *  sizeDp), text labels. */
@@ -206,6 +213,8 @@ private:
     struct Grab { bool on = false; Pose handStart, objStart; float t = 0; V3 aimStart; bool panel = false, plate = false; bool slide = false; V3 slideStart; int sheet = -1; };
     Grab grab[2];
     bool twoHand = false; float twoDist = 0; Pose twoModel; V3 twoMid, twoDir;
+    bool offWindows[2] = {false, false};      // where the trigger was pressed
+    bool seen[2] = {false, false}, stale[2] = {false, false};   // stale: it came (back) into view already pressed: no new press
     bool prevTrig[2] = {false, false}, prevSqueeze[2] = {false, false}, prevMenu[2] = {false, false};
     int pointerHand = -1;                     // hand holding a touch on the panel
     int hoverHand = -1; float hoverX = 0, hoverY = 0;

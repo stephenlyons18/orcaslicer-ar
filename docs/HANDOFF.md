@@ -12,8 +12,8 @@ first-run wizard, screens, menus, bare hands, controllers, grabbing the plate, l
 
 1. When the user says adb works: `adb install -r dist/OrcaSlicer-AR.apk` with Windows' adb, then `adb logcat -s orca-ar orcacore`.
    Check passthrough, true size against a ruler, both inputs, reading the panel, and the frame rate it logs each second.
-2. B17 (solid 3D bed), B5 (move, rotate and scale the object by hand: `ObjectGrab` through `orca_ar_preview_selection` and
-   `selection.transform_world`), B18 (switch between Room and Panel).
+2. B18 (switch between Room and Panel), then the tools: B10 (cut), B11 (paint), B12 (the rest). The engine takes the ray as its
+   mouse, so their handles may already work: try each one first. `docs/PARITY.md` has the state of every feature.
 
 ## Only a headset can tell
 
@@ -24,7 +24,7 @@ first-run wizard, screens, menus, bare hands, controllers, grabbing the plate, l
 
 ## Known gaps
 
-- Two hands scale the *view* of the plate, not the object, until B5.
+- The grab thresholds (8 mm, 5 %, 5 degrees, 12 mm reach) are guesses until someone wears it.
 - Text entry on the panel is untested and may not work (B4).
 - Panel labels that follow the 3D camera (plate numbers, object names) are not placed for AR.
 - Controllers without a grip button (the plain Khronos profile) cannot move the plate (B15).

@@ -22,7 +22,8 @@ bool PinchFilter::update(float s, bool tracked, float dt) {
 
 void ObjectGrab::rebase(const GrabHand hands[2]) {
     base = cur;
-    for (int i = 0; i < 2; ++i) start[i] = hands[i].bed;
+    shared = shared || (held[0] && held[1]);
+    for (int i = 0; i < 2; ++i) start[i] = at(hands[i]);
     const V3 d = flat(hands[1].bed - hands[0].bed);
     span0 = len(hands[1].bed - hands[0].bed); ang0 = std::atan2(d.y, d.x); scale0 = 1;
     scaling = turning = false;
@@ -41,7 +42,7 @@ ObjectGrab::Event ObjectGrab::update(const GrabHand hands[2], V3 pivot, float vi
     if (ph == Phase::Idle) {
         for (int i = 0; i < 2; ++i) held[i] = fresh[i] && hands[i].onObject;
         if (!held[0] && !held[1]) return Event::None;
-        cur = GrabDelta{}; piv = pivot; moving = false; lost = 0; ph = Phase::Holding;
+        cur = GrabDelta{}; piv = pivot; moving = shared = false; lost = 0; ph = Phase::Holding;
         rebase(hands);
         return Event::Begin;
     }
@@ -62,18 +63,19 @@ ObjectGrab::Event ObjectGrab::update(const GrabHand hands[2], V3 pivot, float vi
     if (now[0] != held[0] || now[1] != held[1]) { held[0] = now[0]; held[1] = now[1]; rebase(hands); return Event::None; }
 
     const float toBed = 1.f / std::max(viewScale, 1e-6f);
-    V3 travel = held[0] && held[1] ? (hands[0].bed + hands[1].bed - start[0] - start[1]) * 0.5f
-                                   : (held[0] ? hands[0].bed - start[0] : hands[1].bed - start[1]);
+    const bool both = held[0] && held[1]; const GrabHand& one = hands[held[0] ? 0 : 1];
+    V3 travel = both ? (hands[0].bed + hands[1].bed - start[0] - start[1]) * 0.5f : at(one) - start[held[0] ? 0 : 1];
     travel = flat(travel);
-    if (!moving && len(travel) > kMoveStart) {
+    const float slack = !both && one.ray && !shared ? std::max(kMoveStart, one.slack) : kMoveStart;
+    if (!moving && len(travel) > slack) {
         moving = true;                    // start from the threshold, not with a jump over it
-        const V3 skip = norm(travel) * kMoveStart;
+        const V3 skip = norm(travel) * slack;
         for (V3& s : start) s = s + skip;
         travel = travel - skip;
     }
     if (moving) cur.move = base.move + travel * toBed;
 
-    if (held[0] && held[1]) {
+    if (both) {
         const V3 d = flat(hands[1].bed - hands[0].bed);
         const float span = len(hands[1].bed - hands[0].bed);
         if (span0 >= kMinSpan && span >= kMinSpan) {

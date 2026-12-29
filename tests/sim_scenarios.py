@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from sim import Sim
 
 HEADSETS = ("quest3s", "blend", "vr")     # Meta passthrough; standard blending and core controllers; no view of the room
-NEEDS = {"hands": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "grip", "tracking_loss": "grip", "system_menu": "grip"}
+NEEDS = {"hands": "hands", "object_hand": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "grip", "tracking_loss": "grip", "system_menu": "grip"}
 LACKS = {"vr": {"hands", "grip"}}         # its controllers have a trigger and a menu button, nothing else
 MENU = {"blend": "primary/click"}         # the button that is "menu" there
 FLOOR = {"vr": 1.6}                       # without a floor level the app counts heights from the head at the start
@@ -73,6 +73,21 @@ class App(Sim):
 
     def bare(self): self.mode("L", "hand"); self.mode("R", "hand"); self.frames(12)
     def controllers(self): self.mode("L", "controller"); self.mode("R", "controller"); self.at("L", (-0.2, 1.2, -0.3)); self.at("R", (0.2, 1.2, -0.3)); self.frames(12)
+
+    def selected(self):
+        """The box around the selected objects, mm on the bed: x y z x y z; zeros when nothing is."""
+        m = re.findall(r"selected from (\S+) (\S+) (\S+) to (\S+) (\S+) (\S+)", self.log()); return [float(v) for v in m[-1]] if m else [0.0] * 6
+
+    def room(self, p):
+        """A place on the bed (mm; the plate not turned, at real size) in the room."""
+        x, y, z = self.plate()[:3]; return [x + (p[0] - 128) / 1000, y + p[2] / 1000, z - (p[1] - 128) / 1000]
+
+    def becomes(self, want, tol, what):
+        self.wait(lambda: all(abs(a - b) <= tol for a, b in zip(self.selected(), want)), 5, f"{what}: {[round(v, 1) for v in want]}, it is {self.selected()}")
+
+    def undo(self):
+        """With the panel's button. A hand still at an object belongs to that object, so it is drawn back first."""
+        self.controllers(); self.face(); self.tap(0.142, 0.027); self.head()
 
     def hold(self, hand, p, d=(0.0, -0.25, -1.0), what="squeeze"):
         """Takes hold at p. The ray points past everything."""
@@ -158,6 +173,70 @@ def two_hands(s):
     s.frames(3); s.release("L", "squeeze"); s.release("R", "squeeze"); near(s.settled()[3:4], (a[3] + math.degrees(0.5),), 1.5, "the turn")
 
 
+def middle(b): return [(b[i] + b[i + 3]) / 2 for i in range(3)]
+def shifted(b, x, y): return [b[0] + x, b[1] + y, b[2], b[3] + x, b[4] + y, b[5]]
+
+
+def cube(s):
+    """A cube, selected, in the middle of an empty plate: from the menu a long press on the plate opens."""
+    s.controllers(); s.head()
+    s.at("R", (0.2, 1.5, -0.3)); s.aim("R", s.room((60, 60, 0))); s.frames(4); s.press("R", "trigger"); time.sleep(1.2); s.release("R", "trigger"); time.sleep(0.6)
+    s.face(); s.tap(0.27, 0.33); time.sleep(0.8); s.tap(0.415, 0.33); s.head(); s.wait(lambda: s.selected()[5] > 0, 8, "the cube"); near(s.selected(), (115.2, 115.2, 0, 140.8, 140.8, 25.6), 0.1, "the cube")
+
+
+def object_move(s, put=lambda s, p: s.at("R", p), what="trigger"):
+    """Taken hold of where it is, the object follows the hand (from 8 mm on), the plate stays; one undo puts it back."""
+    a, plate, p = s.selected(), s.plate(), s.room(middle(s.selected())); put(s, [p[0] + 0.06, p[1], p[2]])
+    s.frames(20); s.press("R", what); s.frames(10); put(s, [p[0] + 0.12, p[1], p[2]]); s.frames(10); s.release("R", what); time.sleep(0.6)
+    check(s.selected() == a or not any(s.selected()), f"a pinch beside the object changed it: {s.selected()}")
+    if not any(s.selected()): put(s, p); s.frames(20); s.press("R", what); s.release("R", what); s.becomes(a, 0.01, "the object selected by a touch")
+    put(s, p); s.frames(20); s.press("R", what); s.frames(10)
+    for i in range(1, 13): put(s, [p[0] + 0.048 * i / 12, p[1], p[2]]); s.frames(1)
+    s.frames(4); s.shot(f"{s.out}/{s.headset}-{'hand' if what == 'pinch' else 'object'}.png", step=2); s.release("R", what); s.becomes(shifted(a, 40, 0), 0.3, "the object after the move")
+    near(s.settled(), plate, 0.0005, "the plate"); s.undo(); s.becomes(a, 0.01, "the object after one undo")
+
+
+def object_hand(s):
+    """The same with bare hands, thumb and index finger at the object."""
+    s.bare(); object_move(s, lambda s, p: s.send("pinch", "R", *map(float, p), 0.0, -0.3, -1.0), "pinch"); s.controllers()
+
+
+def object_ray(s):
+    """From a distance: an unsteady ray only selects, a drag moves the object with the point the ray took hold of."""
+    a = s.selected(); top = middle(a); top[2] = a[5]; s.controllers(); s.head(); s.at("R", (0.15, 1.6, -0.35)); s.aim("R", s.room(top)); s.frames(4)
+    s.press("R", "trigger")
+    for k in range(12): s.aim("R", s.room([top[0] + (2 if k % 2 else -2), top[1], top[2]])); s.frames(1)
+    s.release("R", "trigger"); time.sleep(0.6); near(s.selected(), a, 0.01, "an unsteady press moved the object")
+    s.aim("R", s.room(top)); s.frames(4); s.press("R", "trigger")
+    for i in range(1, 13): s.aim("R", s.room([top[0] - 60 * i / 12, top[1] + 30 * i / 12, top[2]])); s.frames(1)
+    s.frames(20); s.release("R", "trigger"); time.sleep(0.8); b = s.selected(); far = math.hypot(b[0] - a[0] + 60, b[1] - a[1] - 30)
+    check(far < 14 and b[0] < a[0] - 40, f"the object is {far:.1f} mm from where the ray put it: {b}"); near([b[3] - b[0], b[4] - b[1], b[5]], [25.6] * 3, 0.01, "its size")
+    s.undo(); s.becomes(a, 0.01, "the object after one undo")
+
+
+def object_two_hands(s):
+    """The second hand joins: apart makes it larger, about each other turns it, its foot stays on the plate. Not the view's size."""
+    a, plate = s.selected(), s.plate(); p = s.room(middle(a)); s.controllers(); s.head()
+    def both(r, t): s.at("R", [p[0] + r * math.cos(t), p[1], p[2] - r * math.sin(t)]); s.at("L", [p[0] - 0.1 - r * math.cos(t), p[1], p[2] + r * math.sin(t)])
+    both(0, 0); s.frames(8); s.press("R", "trigger"); s.press("L", "trigger"); s.frames(4)
+    for i in range(1, 13): both(0.055 * i / 12, 0); s.frames(1)
+    s.frames(6); s.shot(f"{s.out}/{s.headset}-scaled.png", step=2); s.release("L", "trigger"); s.release("R", "trigger"); c = middle(a)
+    s.becomes([c[0] - 25.6, c[1] - 25.6, 0, c[0] + 25.6, c[1] + 25.6, 51.2], 0.4, "twice the size"); near(s.settled(), plate, 0.0005, "the plate")
+    s.undo(); s.becomes(a, 0.01, "the object after one undo")
+    both(0, 0); s.frames(8); s.press("R", "trigger"); s.press("L", "trigger"); s.frames(4)
+    for i in range(1, 13): t = 0.5 * i / 12; s.at("R", [p[0] - 0.05 + 0.05 * math.cos(t), p[1], p[2] - 0.05 * math.sin(t)]); s.at("L", [p[0] - 0.05 - 0.05 * math.cos(t), p[1], p[2] + 0.05 * math.sin(t)]); s.frames(1)
+    s.frames(6); s.release("L", "trigger"); s.release("R", "trigger"); t = 0.5 - 0.09; w = 12.8 * (math.cos(t) + math.sin(t))
+    s.becomes([c[0] - w, c[1] - w, 0, c[0] + w, c[1] + w, 25.6], 0.4, "turned by 23 degrees"); s.undo(); s.becomes(a, 0.01, "the object after one undo")
+
+
+def object_loss(s):
+    """The controller drops out while it holds the object: it stays where it was last seen, once, also when the controller is back elsewhere."""
+    a = s.selected(); p = s.room(middle(a)); s.controllers(); s.head(); s.at("R", p); s.frames(8); s.press("R", "trigger"); s.frames(4)
+    for i in range(1, 13): s.at("R", [p[0] + 0.048 * i / 12, p[1], p[2]]); s.frames(1)
+    s.frames(3); s.send("track", "R", 0); s.frames(40); s.at("R", (0.5, 1.7, 0.1)); s.send("track", "R", 1); s.frames(20); s.release("R", "trigger")
+    s.becomes(shifted(a, 40, 0), 0.3, "the object after the loss"); s.undo(); s.becomes(a, 0.01, "the object after one undo")
+
+
 def tracking_loss(s):
     """A controller that drops out in the middle of a move: the plate stays where it was, also when the controller is back elsewhere."""
     s.face(); p, q = (0.25, 1.0, -0.3), (0.3, 1.05, -0.3); s.hold("R", p); s.carry("R", p, q); s.send("track", "R", 0); s.frames(30); a = s.settled()
@@ -195,7 +274,7 @@ def running(s):
     a = s.status()["frames"]; time.sleep(0.4); return s.status()["frames"] > a + 3
 
 
-ORDER = [placed, beds, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, leave]
+ORDER = [placed, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, leave]
 
 
 def main():

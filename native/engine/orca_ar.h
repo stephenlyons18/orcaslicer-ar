@@ -31,8 +31,14 @@ void orca_ar_set_ray(const double origin[3], const double dir[3], double distanc
 /* What the ray hits, as Viewport::pick's JSON. Returns its length; at most cap - 1 characters are written, and a
  * result of cap or more means it was cut short. */
 int  orca_ar_pick(char *json, int cap);
-/* 1 when the ray started dragging something: the selection, a gizmo handle, a brush stroke, ... */
+/* The object at this place (a hand on it), as orca_ar_pick; reach: mm around it that still count. */
+int  orca_ar_touch(const double at[3], double reach, char *json, int cap);
+/* 1 when the ray started dragging something of the engine's: a gizmo handle, a brush stroke, the prime tower, ...
+ * 2 when it is on the selection and the open tool lets objects be moved: nothing was started, move it with
+ * orca_ar_preview_selection. 0: nothing there to drag. */
 int  orca_ar_drag_start(void);
+/* 1 when this object is selected and the open tool lets objects be moved (as 2 above, without a ray). */
+int  orca_ar_movable(int obj, int inst);
 void orca_ar_drag_move(void);
 /* The change to commit, as Viewport::drag_end's JSON ("null": nothing). Length as in orca_ar_pick. */
 int  orca_ar_drag_end(char *json, int cap);
@@ -40,6 +46,8 @@ int  orca_ar_drag_end(char *json, int cap);
 /* The box around the selection and around the current plate; 0 when there is none. */
 int  orca_ar_selection_box(double min[3], double max[3]);
 int  orca_ar_plate_box(double min[3], double max[3]);
+/* The selection's own size (mm) and scale (1 = as made); 0 when there is none or the engine is busy: ask again. */
+int  orca_ar_selection_size(double size[3], double *scale);
 /* Shows the selection moved by this world transform until the model changes (the commit arrives) or it is cleared with
  * NULL. Nothing in the model changes: commit with the command selection.transform_world. */
 void orca_ar_preview_selection(const double matrix[16]);
