@@ -22,12 +22,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import org.json.JSONArray
 import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
+import kotlinx.coroutines.launch
 import org.orcaport.mobile.AppState
 import org.orcaport.mobile.OrcaApp
 import org.orcaport.mobile.engine.jobj
@@ -65,6 +67,7 @@ class ArActivity : ComponentActivity() {
         app = (application as OrcaApp).state; files = PanelFiles(this)
         if (!app.ready && app.startupError == null && !app.starting) { app.starting = true; app.start(this) }
         if (savedInstanceState == null) open(intent)
+        lifecycleScope.launch { app.engine.host.events.collect { if (it.kind == "backed_up") Log.i(TAG, "project set aside") } }
         GLView.arHost = object : GLView.ArHost {
             override fun surface(s: Surface?, w: Int, h: Int) = nativeView(s, w, h)
             override fun redraw() = nativeRedraw()
@@ -89,7 +92,7 @@ class ArActivity : ComponentActivity() {
     }
 
     /** The unsaved project, set aside for the next start: the system may end the app at any time once it is not in front. */
-    private fun save() { if (app.settled) app.call("project.backup_now") { Log.i(TAG, "project set aside") } }
+    private fun save() { if (app.settled) app.call("project.backup_now") }
 
     override fun onDestroy() {
         nativeStop()

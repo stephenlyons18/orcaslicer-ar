@@ -1,0 +1,51 @@
+diff --git a/mobile/core/src/Backup.cpp b/mobile/core/src/Backup.cpp
+index cabe10a..06b2fee 100644
+--- a/mobile/core/src/Backup.cpp
++++ b/mobile/core/src/Backup.cpp
+@@ -2,11 +2,13 @@
+ // unsaved project is written to the model's backup folder every backup_interval seconds; at start the previous
+ // session's backup is offered for restoring. Android may end the app in the background, so the app also asks for a
+ // backup when it goes to the background.
++#include <atomic>
+ #include <thread>
+ 
+ #include <boost/filesystem.hpp>
+ 
+ #include "Core.hpp"
++#include "Host.hpp"
+ #include "Plater.hpp"
+ #include "libslic3r/AppConfig.hpp"
+ #include "libslic3r/Format/bbs_3mf.hpp"
+@@ -23,17 +25,20 @@ namespace {
+ 
+ std::string g_last_backup;   // the previous session's backup folder (app config last_backup_path at start)
+ unsigned g_backup_revision = ~0u;
++std::atomic<bool> g_asked{false};   // project.backup_now: the app is told ("backed_up") once nothing would be lost
+ 
+ // the callback's action 1: Plater::export_3mf(backup_path + "/.3mf", SaveStrategy::Backup) when not up to date
+ void backup_now()
+ {
+     std::lock_guard<std::recursive_mutex> l(Core::get().mutex);
+     Plater &p = Plater::get();
+-    if (!p.dirty || p.revision == g_backup_revision) return;
++    auto done = [] { if (g_asked.exchange(false)) Host::event("backed_up", json::object()); };
++    if (!p.dirty || p.revision == g_backup_revision) return done();
+     try {
+         export_3mf_file(p.model().get_backup_path() + "/.3mf", SaveStrategy::Backup, -1);
+         g_backup_revision = p.revision;
+         BOOST_LOG_TRIVIAL(info) << "project backed up to " << p.model().get_backup_path();
++        done();
+     } catch (const std::exception &e) {
+         BOOST_LOG_TRIVIAL(error) << "backup failed: " << e.what();
+     }
+@@ -92,7 +97,9 @@ static Commands reg({
+         backup_soon();
+         return st;
+     }},
+-    {"project.backup_now", [](const json &) -> json { backup_now(); return nullptr; }},
++    // the backup thread writes the objects still waiting there (it delays them by 3 s) before it asks for the project
++    // file: written first, that file names objects that are not there, and the whole backup cannot be read
++    {"project.backup_now", [](const json &) -> json { g_asked = true; backup_soon(); return nullptr; }},
+ });
+ 
+ } // namespace orca
