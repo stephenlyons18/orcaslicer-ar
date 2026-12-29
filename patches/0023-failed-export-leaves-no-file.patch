@@ -1,0 +1,19 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+index 42b4436..0d6f789 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+@@ -434,7 +434,13 @@ class AppState(ctx: Context) {
+             }
+             if (done.isNotEmpty()) toast = tr("Exported successfully") + "\n" + name
+             then()
+-        } catch (e: Exception) { toast = e.message }
++        } catch (e: Exception) {
++            toast = e.message
++            // the file window has made the file already: nothing went into it (one that was there before is never empty)
++            kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching {
++                if (ctx.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } == 0L) android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, uri)
++            } }
++        }
+         progress = null
+     }
+ 

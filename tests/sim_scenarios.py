@@ -30,7 +30,7 @@ def near(a, b, tol, what):
 
 class App(Sim):
     def __init__(self, adb, headset, out):
-        super().__init__(adb); self.headset, self.out = headset, out
+        super().__init__(adb); self.headset, self.out, self.other = headset, out, {}
 
     def start(self):
         self.adb("root"); self.adb("wait-for-device"); self.adb("shell", "am", "force-stop", self.PACKAGE); self.settings(); self.adb("shell", "setprop", "debug.orcasim.device", self.headset)
@@ -38,9 +38,9 @@ class App(Sim):
         self.ready()
 
     def settings(self):
-        """What the wizard leaves behind: three printers, the A1 chosen."""
+        """What the wizard leaves behind: three printers, the A1 chosen; or what `other` holds instead."""
         c = {"header": "OrcaSlicer 2.5.0-dev", "firstguide": {"finish": True}, "app": {"region": "North America", "show_hints": False},
-             "models": [{"vendor": v, "model": m, "nozzle_diameter": "0.4"} for v, m, _ in PRINTERS], "presets": {"machine": "Bambu Lab A1 0.4 nozzle", "filaments": None}}
+             "models": [{"vendor": v, "model": m, "nozzle_diameter": "0.4"} for v, m, _ in PRINTERS], "presets": {"machine": "Bambu Lab A1 0.4 nozzle", "filaments": None}, **self.other}
         d = f"/data/data/{self.PACKAGE}/files/OrcaSlicer"; who = self.adb("shell", f"stat -c %u /data/data/{self.PACKAGE}").strip()
         subprocess.run([self.adb_exe, "-s", self.SERIAL, "shell", "-T", f"rm -f /data/data/{self.PACKAGE}/shared_prefs/ar.xml; mkdir -p {d}; cat > {d}/OrcaSlicer.conf; chown -R {who}:{who} /data/data/{self.PACKAGE}/files; restorecon -R /data/data/{self.PACKAGE}/files"],
                        input=json.dumps(c).encode(), check=True)
@@ -577,11 +577,62 @@ def cancel(s):
     """Slicing shows its progress over the plate and can be cancelled; nothing is shown then. The plate can be sliced again."""
     a = s.selected(); prints = lambda: re.findall(r"a print of (\d+) layers", s.log()); start = lambda n: s.wait(lambda: s.log().count("labels: Slicing") > n, 10, "the progress over the plate")
     bring(s, "ball.stl", ball()); s.wait(lambda: size(s.selected())[0] > 60, 10, "the ball"); k = len(prints()); n = s.log().count("labels: Slicing"); s.tap(0.805, 0.081); start(n); s.tap(0.965, 0.875); time.sleep(12)
-    check(not [p for p in prints()[k:] if p != "128"], f"a cancelled slice is shown: {prints()}"); s.panel_shot(f"{s.out}/{s.headset}-cancelled.png", step=2)
+    check(len(prints()) == k, f"a cancelled slice is shown: {prints()}"); s.panel_shot(f"{s.out}/{s.headset}-cancelled.png", step=2)
     k = len(prints()); n = s.log().count("labels: Slicing"); s.tap(0.805, 0.081); start(n); s.wait(lambda: len(prints()) > k and prints()[-1] != "128", 90, "the print"); look(s); s.shot(f"{s.out}/{s.headset}-ball.png", step=1)
     s.controllers(); s.face(); s.tap(0.13, 0.081); time.sleep(0.8); s.undo(); look(s)
     if not any(s.selected()): tap_at(s, (128, 128, 25.6))
     s.becomes(a, 0.01, "the object")
+
+
+def exported(s):
+    """The G-code of the plate, exported to a file: its box, or None when the app does not give one."""
+    folder = f"/sdcard/Android/media/{s.PACKAGE}/Models"; s.adb("shell", f"rm -f {folder}/*"); s.controllers(); s.face(); n = s.log().count("file window: Save"); s.tap(0.93, 0.081); time.sleep(1.5)
+    if s.log().count("file window: Save") == n: return None
+    s.tap(0.81, 0.83); s.wait(lambda: ".gcode" in s.adb("shell", f"find {folder} -size +0"), 10, "the exported file"); time.sleep(1)
+    at, relative, lo, hi = {"X": 0.0, "Y": 0.0, "Z": 0.0}, False, [1e9] * 3, [-1e9] * 3
+    printing = False
+    for l in s.adb("shell", f"cat {folder}/*.gcode").replace("\r", "").split("\n"):
+        if l.startswith("; FEATURE:"): printing = "wall" in l
+        v = {w[0]: float(w[1:]) for w in l.split(";")[0].split()[1:] if re.fullmatch(r"[XYZE]-?\d*\.?\d+", w)} if re.match(r"G[0123] ", l) else {}
+        at.update({k: v[k] for k in "XYZ" if k in v})
+        if printing and v.get("E", 0) > 0 and ("X" in v or "Y" in v): lo = [min(i, at[k]) for i, k in zip(lo, "XYZ")]; hi = [max(i, at[k]) for i, k in zip(hi, "XYZ")]
+    return lo + hi
+
+
+def outdated(s):
+    """A print is only shown and exported as long as it is of the plate as it is: not after a change of an object or a setting, and not half."""
+    prints = lambda: re.findall(r"a print of (\d+) layers", s.log()); prepare = lambda: (s.controllers(), s.face(), s.tap(0.13, 0.081), time.sleep(0.8)); preview = lambda: (s.controllers(), s.face(), s.tap(0.225, 0.081))
+    def sliced(): k = len(prints()); preview(); s.wait(lambda: len(prints()) > k, 60, "a new print"); time.sleep(0.5); return int(prints()[-1])
+    def drag(dx, dy): b = s.selected(); c = middle(b); ray_drag(s, *[(c[0] + dx * i, c[1] + dy * i, b[5]) for i in (0, 0.5, 0.9, 1)]); check(s.selected() != b, "the object did not move"); return s.selected()
+    def is_print_of(b): e = exported(s); check(e and all(abs(i - j) < 0.5 for i, j in zip(e, b)), f"the exported print is at {e}, the object at {b}")
+    def layer(digits):                                             # the layer height's field: where it is with one filament
+        n = s.log().count("keyboard for numbers"); s.tap(0.24, 0.777); s.wait(lambda: s.log().count("keyboard for numbers") > n, 5, "the keyboard"); s.at("R", (0.2, 1.5, -0.4)); s.head(0, 1.6, -0.2); s.frames(4); type_keys(s, NUMBERS, ["CLEAR", "0", ".", *digits, "OK"]); time.sleep(0.8)
+    s.start(); cube(s); prepare(); look(s); a = s.selected(); b = drag(40, 0); check(sliced() == 128, "layers"); is_print_of(b)                    # the object moved: Preview slices again
+    prepare(); layer("16")
+    check(sliced() == 160, f"{prints()[-1]} layers of 0.16 mm"); is_print_of(b); prepare(); layer("2")
+    prepare(); look(s); s.undo(); s.becomes(a, 0.01, "the object after undo"); c = drag(0, -145); check(-25 < c[1] < 0, f"it is not over the edge: {c}"); k = len(prints()); preview(); s.wait(lambda: "labels: Not sliced" in s.log(), 10, "the reason in the room")
+    look(s); s.shot(f"{s.out}/{s.headset}-over-the-edge.png", step=1); check(len(prints()) == k and exported(s) is None, "a print without the object over the edge"); prepare(); look(s); s.undo(); s.becomes(a, 0.01, "the object")
+    bring(s, "ball.stl", ball()); s.wait(lambda: size(s.selected())[0] > 60, 10, "the ball"); start = lambda n: s.wait(lambda: s.log().count("labels: Slicing") > n, 10, "the progress over the plate")
+    n = s.log().count("labels: Slicing"); preview(); start(n); s.tap(0.965, 0.875); time.sleep(12); check(len(prints()) == k, "a cancelled slice is shown"); check(exported(s) is None, "a cancelled slice was exported")
+    n = s.log().count("labels: Slicing"); s.tap(0.805, 0.081); start(n); s.undo(); time.sleep(12); check(len(prints()) == k, "a print of the plate as it was is shown"); check(exported(s) is None, "a print of the plate as it was is exported")
+    s.panel_shot(f"{s.out}/{s.headset}-outdated.png", step=2); prepare(); look(s)
+    if not any(s.selected()): tap_at(s, (128, 128, 25.6))
+    s.becomes(a, 0.01, "the object")
+
+
+def two_nozzles(s):
+    """Two colours on a printer with two nozzles: slicing works out which nozzle prints which, and that is no change of the plate. The prime tower stands where both reach."""
+    f = "Bambu PLA Basic @BBL H2D"; machine = "Bambu Lab H2D 0.4 nozzle"
+    s.other = {"models": [{"vendor": "BBL", "model": "Bambu Lab H2D", "nozzle_diameter": "0.4"}], "filaments": [f], "presets": {"machine": machine, "filaments": [f, f]},
+               "orca_presets": [{"machine": machine, "filament": f, "filament_01": f, "process": "0.20mm Standard @BBL H2D", "filament_colors": "#FF0000,#0000FF"}]}
+    try:
+        s.start(); bring(s, "block.stl", solid(30, 20, 10)[0]); s.wait(lambda: s.selected()[5] > 0, 20, "the block"); b = s.selected(); prints = lambda: s.log().count("a print of")
+        tool(s, "Color painting"); time.sleep(1); s.controllers(); s.face(); s.tap(0.366, 0.3); time.sleep(0.5); look(s); ray_drag(s, (120, 128, 10), (136, 128, 10)); s.wait(lambda: painted(s), 8, "a stroke in the second colour"); time.sleep(0.8); tool(s, "Color painting")
+        s.controllers(); s.face(); s.tap(0.805, 0.081); s.wait(lambda: prints() == 1, 120, "the print"); look(s); s.shot(f"{s.out}/{s.headset}-two-nozzles.png", step=1)
+        e = exported(s); check(e and all(abs(i - j) < 0.5 for i, j in zip(e, b)), f"the exported print is at {e}, the block at {b}"); n = s.log().count("slicing ended")
+        g = s.adb("shell", f"cat /sdcard/Android/media/{s.PACKAGE}/Models/*.gcode"); check({"T0", "T1"} <= set(re.findall(r"^T\d+", g, re.M)) and "FEATURE: Prime tower" in g, "both filaments and the tower are in it")
+        s.tap(0.13, 0.081); time.sleep(1); s.tap(0.225, 0.081); time.sleep(4); check(s.log().count("slicing ended") == n, "it was sliced again without a change")
+    finally: s.other = {}; s.start(); cube(s)
 
 
 def window(s):
@@ -669,7 +720,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, objects, plates, svg, slicing, cancel, window, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
+ORDER = [placed, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, objects, plates, svg, slicing, cancel, outdated, two_nozzles, window, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
 
 
 def main():

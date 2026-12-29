@@ -1,0 +1,452 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+index 32c7eb8..42b4436 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+@@ -80,7 +80,8 @@ class AppState(ctx: Context) {
+     var sliceAll by mutableStateOf(false)
+     var exportAction by mutableStateOf("Export G-code file")
+     val hasObjects get() = (project.optJSONArray("objects")?.length() ?: 0) > 0
+-    val canExport get() = sliceResults[project.optInt("current_plate")]?.optString("state") == "done"
++    /** The current plate's slice is of the plate as it is now (MainFrame::get_enable_print_status) */
++    val canExport get() = project.optInt("current_plate").let { p -> sliceResults[p]?.optString("state") == "done" && project.optJSONArray("plates")?.optJSONObject(p)?.optBoolean("sliced") == true }
+     /** the 3D view's overlay anchors (plate labels), refreshed after each frame */
+     var overlay by mutableStateOf(JSONObject())
+ 
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
+index 56eb941..abe8ce7 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
+@@ -77,7 +77,7 @@ fun MainScreen(app: AppState, activity: Activity) {
+         if (uris.isNotEmpty() && then != null) then(uris)
+     }
+     // Plater::priv::is_preview_shown, for the automatic re-slice
+-    LaunchedEffect(app.tab, app.ready) { if (app.ready) app.call("slice.preview_shown", jobj("shown" to (app.tab == MainTab.Preview))) }
++    LaunchedEffect(app.tab, app.ready, app.project.optInt("current_plate")) { if (app.ready) app.call("slice.preview_shown", jobj("shown" to (app.tab == MainTab.Preview))) }
+     // another tab leaves the Assembly view (its canvas is a panel of its own on the desktop)
+     LaunchedEffect(app.tab) { if (app.tab != MainTab.Prepare && app.assembleView) app.setAssembleView(false) }
+     // the Device tab's page and the print actions follow the printer preset (MainFrame::load_printer_url / update_side_button_style)
+diff --git a/mobile/core/src/BrimEars.cpp b/mobile/core/src/BrimEars.cpp
+index 5a83323..b832be5 100644
+--- a/mobile/core/src/BrimEars.cpp
++++ b/mobile/core/src/BrimEars.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "Core.hpp"
+ #include "Plater.hpp"
++#include "Slicer.hpp"
+ #include "Viewport.hpp"
+ #include "libslic3r/ClipperUtils.hpp"
+ #include "libslic3r/Model.hpp"
+@@ -59,7 +60,7 @@ void BrimEarsGizmo::update_model_object()
+         for (const CacheEntry &ce : m_editing_cache) mo->brim_points.emplace_back(ce.brim_point);
+         Plater::get().dirty = true;
+         // the slice uses the ears (EVT_GLCANVAS_SCHEDULE_BACKGROUND_PROCESS)
+-        for (auto &pl : Plater::get().plates) pl.slice_valid = false;
++        Slicer::get().invalidate();
+     }
+     Viewport::get().request_redraw();
+ }
+diff --git a/mobile/core/src/Device.cpp b/mobile/core/src/Device.cpp
+index 4c08624..5aa69d6 100644
+--- a/mobile/core/src/Device.cpp
++++ b/mobile/core/src/Device.cpp
+@@ -222,8 +222,7 @@ static json send_prepare(const json &a)
+     const int  plate   = a.value("plate", p.current_plate);
+     const auto *use_3mf_opt = physical_printer_config->option<ConfigOptionBool>("use_3mf");
+     const bool use_3mf = use_3mf_opt != nullptr && use_3mf_opt->value;
+-    PlateSlice *ps = Slicer::get().slice(plate);
+-    if (!ps || !ps->valid || !ps->print) throw CommandError(_u8L("The plate is not sliced"));
++    PlateSlice *ps = &Slicer::get().sliced(plate);
+ 
+     // output_filepath_for_project: the project name through the filename format
+     fs::path default_output_file;
+@@ -310,8 +309,7 @@ static json send(const json &a)
+     const auto *use_3mf_opt = physical_printer_config->option<ConfigOptionBool>("use_3mf");
+     const bool  use_3mf = use_3mf_opt != nullptr && use_3mf_opt->value;
+     const int   plate = a.value("plate", p.current_plate);
+-    PlateSlice *ps = Slicer::get().slice(plate);
+-    if (!ps || !ps->valid || !ps->print) throw CommandError(_u8L("The plate is not sliced"));
++    PlateSlice *ps = &Slicer::get().sliced(plate);
+ 
+     const std::string filename = str_arg(a, "filename");
+     // PrintHostSendDialog::EndModal: the recent folder, group and storage
+diff --git a/mobile/core/src/Plater.cpp b/mobile/core/src/Plater.cpp
+index 04b97ab..71ec51b 100644
+--- a/mobile/core/src/Plater.cpp
++++ b/mobile/core/src/Plater.cpp
+@@ -1,4 +1,5 @@
+ #include "Plater.hpp"
++#include "Slicer.hpp"
+ #include "Published.hpp"
+ 
+ #include <boost/filesystem.hpp>
+@@ -203,7 +204,7 @@ void Plater::changed(bool)
+     if (current_plate >= int(plates.size())) current_plate = int(plates.size()) - 1;
+     update_plates();
+     ensure_belt_purge_tower();   // a belt printer's purge prism follows the plates' contents
+-    for (auto &p : plates) p.slice_valid = false;
++    Slicer::get().invalidate();
+     dirty = true;
+     ++revision;
+     Host::event("project", state());
+diff --git a/mobile/core/src/Presets.cpp b/mobile/core/src/Presets.cpp
+index 976f324..5d31566 100644
+--- a/mobile/core/src/Presets.cpp
++++ b/mobile/core/src/Presets.cpp
+@@ -189,7 +189,7 @@ static json bed_type_select(const json &a)
+         Plater &p = Plater::get();
+         p.dirty = true;
+         for (auto &pl : p.plates)
+-            if (!pl.config.has("curr_bed_type") || pl.config.opt_enum<BedType>("curr_bed_type") == btDefault) pl.slice_valid = false;
++            if (!pl.config.has("curr_bed_type") || pl.config.opt_enum<BedType>("curr_bed_type") == btDefault) Slicer::get().invalidate(int(&pl - p.plates.data()));
+     }
+     presets_changed();
+     return presets_state();
+@@ -255,6 +255,7 @@ void presets_changed()
+     core.app_config->save();
+     ensure_belt_purge_tower();   // a belt printer's purge prism follows the printer / filaments
+     ++Plater::get().revision;   // the 3D view reloads (filament colours, prime tower)
++    Slicer::get().settings_changed();
+     Viewport::get().update_view_presets();   // the overhang angle and plate tilt of the view
+     Host::event("presets", presets_state());
+     schedule_auto_reslice_if_needed();
+diff --git a/mobile/core/src/Preview.cpp b/mobile/core/src/Preview.cpp
+index 14819c8..c8f60b4 100644
+--- a/mobile/core/src/Preview.cpp
++++ b/mobile/core/src/Preview.cpp
+@@ -65,8 +65,9 @@ void Preview::load()
+ {
+     int plate = m_plate;
+     PlateSlice *ps = Slicer::get().slice(plate);
+-    std::lock_guard<std::mutex> rl(Slicer::get().result_mutex);
+-    if (!ps || !ps->valid) {
++    std::unique_lock<std::mutex> rl(Slicer::get().result_mutex, std::try_to_lock);
++    if (!rl) m_pending = true;   // the slicer is writing a result: looked at again before the next frame, which does not wait
++    if (!rl || !ps || !ps->valid) {
+         const bool had = m_has_data;
+         if (m_has_data) m_viewer->reset();
+         m_has_data = false;
+@@ -896,11 +897,11 @@ void Preview::notify()
+     if (m_viewer && m_has_data) Host::event("preview", info());
+ }
+ 
+-bool Preview::print_box(BoundingBoxf3 &bb) const { bb = m_print_box; return m_viewer && m_has_data && bb.defined; }
++bool Preview::print_box(BoundingBoxf3 &bb) const { bb = m_print_box; return m_viewer && m_has_data && !m_pending && bb.defined; }
+ 
+ Preview::Top Preview::top() const
+ {
+-    if (!m_viewer || !m_has_data) return {};
++    if (!m_viewer || !m_has_data || m_pending) return {};
+     const std::vector<float> zs = m_viewer->get_layers_zs();
+     if (zs.empty()) return {};
+     const size_t i = std::min<size_t>(m_viewer->get_layers_view_range()[1], zs.size() - 1);
+diff --git a/mobile/core/src/Preview.hpp b/mobile/core/src/Preview.hpp
+index dc3e92b..82cffab 100644
+--- a/mobile/core/src/Preview.hpp
++++ b/mobile/core/src/Preview.hpp
+@@ -34,6 +34,7 @@ public:
+     void set_clipping_plane(const std::array<float, 4> &plane);
+     void render_shadow_casters(const Eigen::Matrix4f &light_view, const Eigen::Matrix4f &light_proj, const Slic3r::Vec3d &eye);
+     void result_changed(int plate) { m_pending = true; m_plate = plate; }
++    void outdated() { m_pending = true; }   // the shown plate may have changed: looked at before the next frame
+     // GCodeViewer::get_layers_z_range: the shown layer ids (GL thread)
+     std::array<size_t, 2> layers_view_range() const;
+     void show_plate(int plate) { if (plate != m_plate) { m_plate = plate; m_pending = true; } }
+diff --git a/mobile/core/src/ProjectIO.cpp b/mobile/core/src/ProjectIO.cpp
+index f98456c..e40d39c 100644
+--- a/mobile/core/src/ProjectIO.cpp
++++ b/mobile/core/src/ProjectIO.cpp
+@@ -79,7 +79,7 @@ PlateDataPtrs plate_structure(bool with_slice_info, int plate_idx, bool with_sta
+         for (auto &oi : pl.instances) d->objects_and_instances.emplace_back(oi.first, oi.second);
+         if (with_slice_info && (plate_idx == i || plate_idx == PLATE_ALL_IDX)) {
+             PlateSlice *ps = Slicer::get().slice(i);
+-            if (ps && ps->valid && pl.slice_valid && ps->print) {
++            if (Slicer::get().up_to_date(i)) {
+                 std::lock_guard<std::mutex> l(Slicer::get().result_mutex);
+                 GCodeProcessorResult &r = ps->result;
+                 d->gcode_file = r.filename;
+@@ -198,6 +198,8 @@ json export_sliced(const json &a)
+     std::string path = str_arg(a, "path");
+     int plate = a.value("plate", p.current_plate);
+     if (a.value("all", false)) plate = PLATE_ALL_IDX;
++    for (int i = 0; i < int(p.plates.size()); ++i)
++        if (i == plate || (plate == PLATE_ALL_IDX && !p.plates[i].instances.empty())) Slicer::get().sliced(i);
+     SaveStrategy strategy = SaveStrategy::Silence | SaveStrategy::SplitModel | SaveStrategy::WithGcode | SaveStrategy::SkipModel;
+     if (core.app_config->get_bool("export_statistics")) strategy = strategy | SaveStrategy::WithStatistics;
+     export_3mf(path, strategy, plate);
+diff --git a/mobile/core/src/Settings.cpp b/mobile/core/src/Settings.cpp
+index 21afaf0..c8013d5 100644
+--- a/mobile/core/src/Settings.cpp
++++ b/mobile/core/src/Settings.cpp
+@@ -613,6 +613,7 @@ static json config_set(const json &a)
+     core.invalidate_full_config();
+     if (type == Preset::TYPE_PRINTER && (key == "nozzle_diameter" || key == "extruders_count"))
+         Host::event("presets", presets_state());
++    Slicer::get().settings_changed();
+     schedule_auto_reslice_if_needed();   // Plater::on_config_change
+     return config_state(type);
+ }
+diff --git a/mobile/core/src/Slicer.cpp b/mobile/core/src/Slicer.cpp
+index 9eaa923..2524fad 100644
+--- a/mobile/core/src/Slicer.cpp
++++ b/mobile/core/src/Slicer.cpp
+@@ -36,15 +36,95 @@ Slicer &Slicer::get()
+ PlateSlice *Slicer::slice(int plate)
+ {
+     if (plate < 0) return nullptr;
++    std::lock_guard<std::mutex> l(m_slices_mutex);
+     if (size_t(plate) >= m_slices.size()) m_slices.resize(plate + 1);
+     if (!m_slices[plate]) m_slices[plate] = std::make_unique<PlateSlice>();
+     return m_slices[plate].get();
+ }
+ 
+-void Slicer::invalidate_all()
++void Slicer::invalidate(int plate)
+ {
+-    for (auto &s : m_slices)
+-        if (s) s->valid = false;
++    Plater &p = Plater::get();
++    for (int i = 0; i < int(p.plates.size()); ++i)
++        if (plate < 0 || i == plate) p.plates[i].slice_valid = false;
++    {
++        std::lock_guard<std::mutex> l(m_slices_mutex);
++        for (int i = 0; i < int(m_slices.size()); ++i)
++            if (m_slices[i] && (plate < 0 || i == plate)) {
++                ++m_slices[i]->changes;
++                m_slices[i]->valid = false;
++            }
++    }
++    Preview::get().outdated();
++}
++
++void Slicer::settings_changed()
++{
++    Plater &p = Plater::get();
++    if (p.only_gcode) return;
++    const DynamicPrintConfig now = Core::get().preset_bundle->full_config(false);
++    const std::vector<std::string> &host = PhysicalPrinter::printer_options();   // where to send it: not in the G-code
++    bool any = false;
++    for (int i = 0; i < int(p.plates.size()); ++i) {
++        PlateSlice *ps = slice(i);
++        if (!ps->valid && !m_running) continue;
++        for (const std::string &key : now.diff(ps->config))
++            if (std::find(host.begin(), host.end(), key) == host.end()) { invalidate(i); any = true; break; }
++    }
++    if (any) Host::event("project", p.state());
++}
++
++// Plater::priv::update_background_process: the plate as it is now, given to its Print
++static DynamicPrintConfig apply_plate(Print &print, int plate)
++{
++    Core &core = Core::get();
++    Plater &p = Plater::get();
++    Model &model = p.model();
++    // Plater::priv::update_print_volume_state with the plate's shape
++    Vec3d origin = p.plate_origin(plate);
++    Pointfs shape = p.bed_shape();
++    for (Vec2d &v : shape) v += Vec2d(origin.x(), origin.y());
++    BuildVolume build_volume(shape, p.printable_height(), {}, {});
++    model.update_print_volume_state(build_volume);
++    // instances of the other plates are not printed on this one
++    for (int oi = 0; oi < int(model.objects.size()); ++oi)
++        for (int ii = 0; ii < int(model.objects[oi]->instances.size()); ++ii)
++            if (!p.plates[plate].instances.count({oi, ii})) model.objects[oi]->instances[ii]->print_volume_state = ModelInstancePVS_Fully_Outside;
++    model.curr_plate_index = plate;
++    print.set_plate_origin(origin);
++    print.set_check_multi_filaments_compatibility(core.app_config->get("enable_high_low_temp_mixed_printing") == "false");
++    DynamicPrintConfig config = core.preset_bundle->full_config(false);
++    config.apply(p.plates[plate].config);
++    {   // Plater::reslice: the PA pattern's G-code for this plate
++        const int keep = p.current_plate;
++        p.current_plate = plate;
++        calib_before_slice();
++        p.current_plate = keep;
++    }
++    print.set_calib_params(calib_params());   // the calibration test of the project (Plater::calib_*)
++    print.apply(model, config);
++    return config;
++}
++
++bool Slicer::up_to_date(int plate)
++{
++    std::lock_guard<std::recursive_mutex> lock(Core::get().mutex);
++    PlateSlice *ps = slice(plate);
++    if (!ps || !ps->valid || !ps->print) return false;
++    if (m_running || Plater::get().only_gcode) return true;
++    // the desktop applies every change to the print at once; here the plate is applied once more, in case one was missed
++    apply_plate(*ps->print, plate);
++    if (ps->print->finished()) return true;
++    BOOST_LOG_TRIVIAL(error) << "the slice of plate " << plate + 1 << " was outdated and not marked so";
++    invalidate(plate);
++    Host::event("project", Plater::get().state());
++    return false;
++}
++
++PlateSlice &Slicer::sliced(int plate)
++{
++    if (!up_to_date(plate)) throw CommandError(_u8L("The plate is not sliced"));
++    return *slice(plate);
+ }
+ 
+ bool Slicer::start(int plate)
+@@ -81,35 +161,20 @@ void Slicer::run(std::vector<int> plates)
+         if (m_cancel) break;
+         PlateSlice *ps = slice(plate);
+         json ev = {{"plate", plate}, {"index", n++}, {"count", plates.size()}};
++        unsigned changes = 0;
+         try {
+             {
+                 std::lock_guard<std::recursive_mutex> lock(core.mutex);
+                 if (!ps->print) ps->print = std::make_unique<Print>();
+                 Print &print = *ps->print;
+-                Model &model = p.model();
+-                // Plater::priv::update_print_volume_state with the plate's shape
+-                Vec3d origin = p.plate_origin(plate);
+-                Pointfs shape = p.bed_shape();
+-                for (Vec2d &v : shape) v += Vec2d(origin.x(), origin.y());
+-                BuildVolume build_volume(shape, p.printable_height(), {}, {});
+-                model.update_print_volume_state(build_volume);
+-                // instances of the other plates are not printed on this one
+-                for (int oi = 0; oi < int(model.objects.size()); ++oi)
+-                    for (int ii = 0; ii < int(model.objects[oi]->instances.size()); ++ii)
+-                        if (!p.plates[plate].instances.count({oi, ii})) model.objects[oi]->instances[ii]->print_volume_state = ModelInstancePVS_Fully_Outside;
+-                model.curr_plate_index = plate;
+-                print.set_plate_origin(origin);
+-                print.set_check_multi_filaments_compatibility(core.app_config->get("enable_high_low_temp_mixed_printing") == "false");
+-                DynamicPrintConfig config = core.preset_bundle->full_config(false);
+-                config.apply(p.plates[plate].config);
+-                {   // Plater::reslice: the PA pattern's G-code for this plate
+-                    const int keep = p.current_plate;
+-                    p.current_plate = plate;
+-                    calib_before_slice();
+-                    p.current_plate = keep;
+-                }
+-                print.set_calib_params(calib_params());   // the calibration test of the project (Plater::calib_*)
+-                print.apply(model, config);
++                // GLCanvas3D: the desktop does not slice a plate with such an object; it would be left out of the print
++                for (auto [oi, ii] : p.plates[plate].outside)
++                    if (p.model().objects[oi]->instances[ii]->printable)
++                        throw std::runtime_error(_u8L("An object is laid over the boundary of plate or exceeds the height limit.\n"
++                            "Please solve the problem by moving it totally on or off the plate, and confirming that the height is within the build volume."));
++                const DynamicPrintConfig config = apply_plate(print, plate);
++                ps->config = core.preset_bundle->full_config(false);
++                changes = ps->changes;
+                 print.is_BBL_printer() = core.preset_bundle->is_bbl_vendor();
+                 if (print.empty()) {
+                     ev["state"] = "empty";
+@@ -173,7 +238,6 @@ void Slicer::run(std::vector<int> plates)
+                     ps->result.reset();
+                     ps->gcode_path = ps->print->export_gcode(out.string(), &ps->result, thumbnail_cb);
+                 }
+-                ps->valid = true;
+                 ps->result_id++;
+             }
+             const PrintStatistics &st = ps->print->print_statistics();
+@@ -186,8 +250,11 @@ void Slicer::run(std::vector<int> plates)
+             ev["cost"] = st.total_cost;
+             {
+                 std::lock_guard<std::recursive_mutex> lock(core.mutex);
++                if (changes != ps->changes) throw std::runtime_error("The plate was changed while it was sliced. Slice it again.");
++                ps->valid = true;
+                 if (plate < int(p.plates.size())) p.plates[plate].slice_valid = true;
+                 ++p.revision;   // the 3D view shows the real prime tower (load_real_wipe_tower_preview)
++                Host::event("project", p.state());
+             }
+             Preview::get().result_changed(plate);
+             Host::event("slice", ev);
+@@ -269,6 +336,19 @@ static json slice(const json &a)
+     return Slicer::get().start(plate);
+ }
+ 
++// Plater::priv::set_current_panel's do_reslice, and Plater::select_plate in the preview: a plate that is not sliced, or was
++// changed since, is sliced when the preview shows it
++static void slice_for_preview()
++{
++    Plater &p = Plater::get();
++    const int plate = p.current_plate;
++    if (!g_preview_shown || p.only_gcode || Slicer::get().running() || plate >= int(p.plates.size()) || p.plates[plate].instances.empty()) return;
++    if (Slicer::get().slice(plate)->valid) return;
++    const json r = slice({{"plate", plate}});
++    if (r == true) Host::event("slice_started", {{"plate", plate}});
++    else if (r.is_object()) Host::event("select_tab", {{"tab", "prepare"}});
++}
++
+ static json slice_cancel(const json &)
+ {
+     Slicer::get().cancel();
+@@ -279,8 +359,7 @@ static json slice_cancel(const json &)
+ static json export_gcode(const json &a)
+ {
+     int plate = a.value("plate", Plater::get().current_plate);
+-    PlateSlice *ps = Slicer::get().slice(plate);
+-    if (!ps || !ps->valid) throw CommandError(_u8L("The plate is not sliced"));
++    PlateSlice *ps = &Slicer::get().sliced(plate);
+     std::string dest = str_arg(a, "path");
+     std::string err;
+     if (copy_file(ps->gcode_path, dest, err, false) != SUCCESS) throw CommandError(err);
+@@ -302,7 +381,7 @@ static json gcode_name(const json &a)
+ 
+ static Commands reg({
+     {"slice.start", slice},
+-    {"slice.preview_shown", [](const json &a) -> json { g_preview_shown = a.value("shown", false); return nullptr; }},
++    {"slice.preview_shown", [](const json &a) -> json { g_preview_shown = a.value("shown", false); slice_for_preview(); return nullptr; }},
+     {"slice.cancel", slice_cancel},
+     {"slice.export_gcode", export_gcode},
+     {"slice.gcode_name", gcode_name},
+diff --git a/mobile/core/src/Slicer.hpp b/mobile/core/src/Slicer.hpp
+index 5ea0589..22ad2bc 100644
+--- a/mobile/core/src/Slicer.hpp
++++ b/mobile/core/src/Slicer.hpp
+@@ -18,7 +18,9 @@ struct PlateSlice
+     std::unique_ptr<Slic3r::Print>  print;
+     Slic3r::GCodeProcessorResult    result;
+     std::string                     gcode_path;   // temporary file of the last export
+-    bool                            valid{false};
++    std::atomic<bool>               valid{false};   // the plate, its objects and the settings are still those it was made from
++    std::atomic<unsigned>           changes{0};     // counts them, for one that comes while it is being sliced
++    Slic3r::DynamicPrintConfig      config;         // the settings it was made with (without the plate's own)
+     unsigned                        result_id{0};
+ };
+ 
+@@ -31,12 +33,19 @@ public:
+     void cancel();
+     bool running() const { return m_running; }
+     PlateSlice *slice(int plate);
+-    void invalidate_all();
++    // PartPlate::update_slice_result_valid_state(false): a plate (-1: every plate) or its objects changed; what was sliced
++    // from it is not shown, exported or sent any more
++    void invalidate(int plate = -1);
++    void settings_changed();   // the same for the plates that were sliced with other settings
++    // Before G-code is given to a file or a printer: is the slice of the plate as it is now?
++    bool up_to_date(int plate);
++    PlateSlice &sliced(int plate);   // the same; throws if not
+     std::mutex result_mutex;   // guards PlateSlice::result against the preview
+ 
+ private:
+     void run(std::vector<int> plates);
+     std::vector<std::unique_ptr<PlateSlice>> m_slices;
++    std::mutex        m_slices_mutex;
+     std::thread       m_thread;
+     std::atomic<bool> m_running{false};
+     std::atomic<bool> m_cancel{false};
+diff --git a/mobile/core/src/Ticks.cpp b/mobile/core/src/Ticks.cpp
+index bec0732..167eca0 100644
+--- a/mobile/core/src/Ticks.cpp
++++ b/mobile/core/src/Ticks.cpp
+@@ -5,6 +5,7 @@
+ #include "Host.hpp"
+ #include "Plater.hpp"
+ #include "Preview.hpp"
++#include "Slicer.hpp"
+ #include "slic3r/GUI/I18N.hpp"
+ #include "slic3r/GUI/TickCode.hpp"
+ 
+@@ -64,7 +65,7 @@ json store(Ctx &c, Type changed)
+         if (t.tick < int(c.zs.size())) info.gcodes.push_back(Item{c.zs[t.tick], t.type, t.extruder, t.color, t.extra});
+     p.take_snapshot("Custom G-code");
+     p.model().plates_custom_gcodes[c.plate] = info;
+-    if (c.plate < int(p.plates.size())) p.plates[c.plate].slice_valid = false;
++    Slicer::get().invalidate(c.plate);
+     p.dirty = true;
+     json st = p.state();
+     Host::event("project", st);

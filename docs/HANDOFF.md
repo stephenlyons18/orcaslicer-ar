@@ -12,7 +12,7 @@ first-run wizard, screens, menus, bare hands, controllers, grabbing the plate, l
 
 1. When the user says adb works: `adb install -r dist/OrcaSlicer-AR.apk` with Windows' adb, then `adb logcat -s orca-ar orcacore`.
    Check passthrough, true size against a ruler, both inputs, reading the panel, and the frame rate it logs each second.
-2. Outdated slices (B19, waits for the user's sign-off), then the Bambu client (B8). `docs/PARITY.md` has the state of every feature.
+2. The Bambu client (B8). `docs/PARITY.md` has the state of every feature.
 
 ## Only a headset can tell
 
@@ -25,8 +25,6 @@ first-run wizard, screens, menus, bare hands, controllers, grabbing the plate, l
 
 ## Known gaps
 
-- **After a change, the preview still shows the old print, and export and send give it away, until the plate is sliced again.** The
-  engine app has always done so. Fixed in B19.
 - The grab thresholds (8 mm, 5 %, 5 degrees, 12 mm reach; the cut plane 4 mm, 4 degrees; the brush 15 mm; the layers 15 mm, 3 mm) are guesses until someone wears it.
 - The app's own keyboard (`native/ar/keyboard.h`) has Latin letters only, and no paste.
 - Controllers without a grip button (the plain Khronos profile) cannot move the plate (B15).
