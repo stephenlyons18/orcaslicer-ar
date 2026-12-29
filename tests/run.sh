@@ -7,6 +7,7 @@ CXX=(g++ -std=c++17 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined)
 { "${CXX[@]}" -o "$out/grab" tests/grab_test.cpp native/ar/grab.cpp && "$out/grab"; } > "$out/grab.log" 2>&1 & grab=$!
 { "${CXX[@]}" -Ithird_party/openxr/include -o "$out/device" tests/device_test.cpp && "$out/device" tests/data/controller_paths.txt; } > "$out/device.log" 2>&1 & device=$!
 { "${CXX[@]}" -o "$out/keyboard" tests/keyboard_test.cpp && "$out/keyboard"; } > "$out/keyboard.log" 2>&1 & keyboard=$!
+tests/bambu.sh "$out" > "$out/bambu.log" 2>&1 & bambu=$!
 fail=0
-for t in grab device keyboard; do wait "${!t}" || fail=1; sed "s/^/$t: /" "$out/$t.log"; done
+for t in grab device keyboard bambu; do wait "${!t}" || fail=1; sed "s/^/$t: /" "$out/$t.log"; done
 exit $fail

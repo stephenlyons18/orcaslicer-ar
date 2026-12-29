@@ -1,0 +1,76 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+index 42b4436..29042ed 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+@@ -80,6 +80,9 @@ class AppState(ctx: Context) {
+     var sliceAll by mutableStateOf(false)
+     var exportAction by mutableStateOf("Export G-code file")
+     val hasObjects get() = (project.optJSONArray("objects")?.length() ?: 0) > 0
++    /** The headset app's client of a Bambu printer: the Device tab, and sending the sliced plate to it */
++    var printerPanel: (@androidx.compose.runtime.Composable () -> Unit)? = null
++    var sendToPrinter: (() -> Unit)? = null
+     /** The current plate's slice is of the plate as it is now (MainFrame::get_enable_print_status) */
+     val canExport get() = project.optInt("current_plate").let { p -> sliceResults[p]?.optString("state") == "done" && project.optJSONArray("plates")?.optJSONObject(p)?.optBoolean("sliced") == true }
+     /** the 3D view's overlay anchors (plate labels), refreshed after each frame */
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/DeviceScreen.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/DeviceScreen.kt
+index e6f1611..29cd301 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/DeviceScreen.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/DeviceScreen.kt
+@@ -25,6 +25,7 @@ import org.orcaport.mobile.prepare.PanelButton
+  */
+ @Composable
+ fun DeviceScreen(app: AppState) {
++    if (app.device.optBoolean("bambu")) app.printerPanel?.let { it(); return }
+     val url = app.device.optString("url")
+     val c = desk()
+     if (url.isEmpty()) {
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
+index 6fd6f12..755d425 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
+@@ -84,7 +84,7 @@ fun TabBar(app: AppState, compact: Boolean, onSlice: (all: Boolean) -> Unit, onE
+         val actions = app.device.optJSONArray("actions")
+         val menu = if (actions != null && actions.length() > 0) List(actions.length()) { i ->
+             val a = actions.getJSONObject(i)
+-            a.optString("label") to when (a.optString("key")) { "send_gcode" -> "send"; "export_sliced_file" -> "plate_3mf"; else -> "gcode" }
++            a.optString("label") to when (a.optString("key")) { "bambu_send" -> "bambu"; "send_gcode" -> "send"; "export_sliced_file" -> "plate_3mf"; else -> "gcode" }
+         } else listOf(tr("Export G-code file") to "gcode")
+         val current = menu.firstOrNull { it.first == app.exportAction } ?: menu.first()
+         SplitButton(current.first, enabled = app.canExport, modifier = bm, fill = narrow,
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
+index abe8ce7..04b8e0a 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
+@@ -101,6 +101,7 @@ fun MainScreen(app: AppState, activity: Activity) {
+                 onExport = { what ->
+                     when (what) {
+                         "gcode" -> app.exportGcode()
++                        "bambu" -> app.sendToPrinter?.invoke()
+                         "plate_3mf", "all_3mf" -> {
+                             val base = app.project.optString("project").ifEmpty { "Untitled" }
+                             app.export("project.export_sliced", if (what == "all_3mf") jobj("all" to true) else jobj("plate" to app.project.optInt("current_plate")),
+diff --git a/mobile/core/src/Device.cpp b/mobile/core/src/Device.cpp
+index 5aa69d6..e268fd2 100644
+--- a/mobile/core/src/Device.cpp
++++ b/mobile/core/src/Device.cpp
+@@ -198,13 +198,17 @@ static json device_state(const json &)
+ 
+     // MainFrame::available_print_actions for third-party printers (the Bambu network actions are not part of the app)
+     json actions = json::array();
+-    actions.push_back({{"key", "send_gcode"}, {"label", _u8L_CONTEXT("Print", "Verb")}});
++    // a Bambu printer that is not driven through a print host: the headset app's own LAN client (PanelPrinter.kt)
++    const auto *use_host = cfg.option<ConfigOptionBool>("bbl_use_printhost");
++    const bool bambu = preset_bundle.is_bbl_vendor() && !(use_host != nullptr && use_host->value);
++    if (bambu) actions.push_back({{"key", "bambu_send"}, {"label", _u8L("Send")}});
++    else actions.push_back({{"key", "send_gcode"}, {"label", _u8L_CONTEXT("Print", "Verb")}});
+     const auto *use_3mf_opt = cfg.option<ConfigOptionBool>("use_3mf");
+-    if (use_3mf_opt != nullptr && use_3mf_opt->value)
++    if (bambu || (use_3mf_opt != nullptr && use_3mf_opt->value))
+         actions.push_back({{"key", "export_sliced_file"}, {"label", _u8L("Export plate sliced file")}});
+     actions.push_back({{"key", "export_gcode"}, {"label", _u8L("Export G-code file")}});
+     std::lock_guard<std::mutex> l(g_jobs_mutex);
+-    return {{"url", url}, {"apikey", apikey}, {"actions", actions}, {"jobs", jobs_json()},
++    return {{"url", url}, {"apikey", apikey}, {"bambu", bambu}, {"model", cfg.opt_string("printer_model")}, {"actions", actions}, {"jobs", jobs_json()},
+             {"no_url", _u8L("Please set the printer's host in the connection settings (the button next to the printer) to see its web interface here.")}};
+ }
+ 

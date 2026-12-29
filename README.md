@@ -31,7 +31,7 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | Files: import STL, OBJ, STEP, SVG and 3MF, save projects, open a model from another app; several plates | works on the simulated headset |
 | Slicing and the preview: the print on the plate, its layers shown by holding it, G-code export ([compared with the desktop](docs/PARITY.md#the-g-code-against-the-desktop)) | works on the simulated headset |
 | Typing: a keyboard and a number pad in front of the window, by ray or fingertip | works on the simulated headset |
-| Bambu LAN printing and monitoring | planned |
+| Bambu printers in the local network (LAN Only + Developer Mode): connect, watch, send the sliced plate, start, pause and stop it, each start after a confirmation naming printer, plate and filament | works on the simulated headset with a simulated printer; **never tried with a real printer** |
 
 ## Get it
 

@@ -37,7 +37,8 @@ new_patch() {   # <name>: the engine tree minus its commit and our patches
   mv "$t.patch" "$AR_REPO/patches/$n-$1.patch"; rm -rf "$t"; engine_diff > "$AR_ENGINE/.git/orca-ar-patched"; echo "patches/$n-$1.patch"; exit 0
 }
 engine_key() {   # what the compiled engine depends on (the patches to the app's Kotlin are not part of it)
-  { echo "$AR_ENGINE_COMMIT"; grep -l ' b/mobile/core/' "$AR_REPO"/patches/*.patch | xargs cat; cat "$AR_REPO"/native/engine/*; } | sha256sum | cut -c1-12
+  local LC_ALL=C                                  # the files in the same order on every machine
+  { echo "$AR_ENGINE_COMMIT"; grep -l ' b/mobile/core/' "$AR_REPO"/patches/*.patch | xargs cat; cat "$AR_REPO"/native/engine/* "$AR_REPO"/native/printer/*; } | sha256sum | cut -c1-12
 }
 case $STEP in
   fetch) get_engine; (cd "$AR_ENGINE" && ./fetch-sources.sh); exit 0 ;;
@@ -57,7 +58,7 @@ keystore() {
 }
 stage_app() {   # the headset activity and manifest, into the engine app's arm64 flavour
   local f=mobile/app/app/src/arm64; mkdir -p "$f/java/org/orcaport/mobile/ar"
-  cp "$AR_REPO/app/AndroidManifest.xml" "$f/"; cp "$AR_REPO/app/ArActivity.kt" "$AR_REPO/app/PanelKeyboard.kt" "$AR_REPO/app/PanelFiles.kt" "$f/java/org/orcaport/mobile/ar/"
+  cp "$AR_REPO/app/AndroidManifest.xml" "$f/"; cp "$AR_REPO/app/ArActivity.kt" "$AR_REPO/app/PanelKeyboard.kt" "$AR_REPO/app/PanelFiles.kt" "$AR_REPO/app/PanelPrinter.kt" "$AR_REPO/app/PanelPrint.kt" "$f/java/org/orcaport/mobile/ar/"
   local m=mobile/app/app/src/main/java/org/orcaport/mobile/ar; mkdir -p "$m"; cp "$AR_REPO/app/PanelWindows.kt" "$m/"   # used by all of the app's screens
 }
 headset_lib() {   # <liborcacore.so>: the OpenXR part, next to the engine's libraries in the APK
@@ -89,7 +90,7 @@ NDK_BIN=$ANDROID_SDK_ROOT/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_6
 cd "$AR_ENGINE"
 case $STEP in
   deps) stage_python; ./configure-deps.sh "$ABI"; ./run-deps.sh "$SHORT" ;;
-  core) stage_python; keystore; cp -u "$AR_REPO"/native/engine/{Ar.cpp,orca_ar.h} mobile/core/src/
+  core) stage_python; keystore; cp -u "$AR_REPO"/native/engine/{Ar.cpp,orca_ar.h} "$AR_REPO"/native/printer/* mobile/core/src/
         [ -f "build/engine-$ABI/CMakeCache.txt" ] || ./configure-engine.sh "$ABI" -DORCA_MOBILE_CORE=ON
         nice -n 10 ninja -C "build/engine-$ABI" -j"$JOBS" orcacore ;;
   apk)  "$AR_SELF" core arm64-v8a

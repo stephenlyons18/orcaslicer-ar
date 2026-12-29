@@ -6,7 +6,7 @@
 
 Each headset starts the app once. A scenario fails on a wrong result, a crash, or anything the OpenXR specification forbids.
 It says nothing about speed or feel on a real headset. The app gets its settings from here (PRINTERS), as after its wizard."""
-import base64, argparse, json, math, os, re, struct, subprocess, sys, time
+import argparse, base64, hashlib, json, math, os, re, shutil, socket, struct, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 from sim import Sim, rotate
 
@@ -42,7 +42,7 @@ class App(Sim):
         c = {"header": "OrcaSlicer 2.5.0-dev", "firstguide": {"finish": True}, "app": {"region": "North America", "show_hints": False},
              "models": [{"vendor": v, "model": m, "nozzle_diameter": "0.4"} for v, m, _ in PRINTERS], "presets": {"machine": "Bambu Lab A1 0.4 nozzle", "filaments": None}, **self.other}
         d = f"/data/data/{self.PACKAGE}/files/OrcaSlicer"; who = self.adb("shell", f"stat -c %u /data/data/{self.PACKAGE}").strip()
-        subprocess.run([self.adb_exe, "-s", self.SERIAL, "shell", "-T", f"rm -f /data/data/{self.PACKAGE}/shared_prefs/ar.xml; mkdir -p {d}; cat > {d}/OrcaSlicer.conf; chown -R {who}:{who} /data/data/{self.PACKAGE}/files; restorecon -R /data/data/{self.PACKAGE}/files"],
+        subprocess.run([self.adb_exe, "-s", self.SERIAL, "shell", "-T", f"rm -f /data/data/{self.PACKAGE}/shared_prefs/ar.xml /data/data/{self.PACKAGE}/shared_prefs/bambu.xml; mkdir -p {d}; cat > {d}/OrcaSlicer.conf; chown -R {who}:{who} /data/data/{self.PACKAGE}/files; restorecon -R /data/data/{self.PACKAGE}/files"],
                        input=json.dumps(c).encode(), check=True)
 
     def ready(self):
@@ -439,7 +439,7 @@ def section(s):
 
 
 NUMBERS = (0.33, 5.5, 4, {**{c: (i + 0.5, 0) for i, c in enumerate("789")}, **{c: (i + 0.5, 1) for i, c in enumerate("456-")}, **{c: (i + 0.5, 2) for i, c in enumerate("123%")}, "0": (0.5, 3), ".": (1.5, 3), "CLEAR": (4.9, 0), "BACK": (3.6, 0), "OK": (4.5, 3), "HIDE": (4.7, 2)})
-LETTERS = (0.62, 11.5, 5, {**{c: (i + 0.5, 1) for i, c in enumerate("qwertyuiop")}, **{c: (i + 1, 2) for i, c in enumerate("asdfghjkl")}, **{c: (i + 2, 3) for i, c in enumerate("zxcvbnm,.-")}, "SHIFT": (0.7, 3), "CLEAR": (10.7, 1), "BACK": (10.7, 0), "HIDE": (10.5, 4)})
+LETTERS = (0.62, 11.5, 5, {**{c: (i + 0.5, 0) for i, c in enumerate("1234567890")}, **{c: (i + 0.5, 1) for i, c in enumerate("qwertyuiop")}, **{c: (i + 1, 2) for i, c in enumerate("asdfghjkl")}, **{c: (i + 2, 3) for i, c in enumerate("zxcvbnm,.-")}, "SHIFT": (0.7, 3), "OK": (10.5, 2), "CLEAR": (10.7, 1), "BACK": (10.7, 0), "HIDE": (10.5, 4)})
 
 
 def key_place(s, keys, name):
@@ -652,6 +652,44 @@ def two_nozzles(s):
     finally: s.other = {}; s.start(); cube(s)
 
 
+class FakePrinter:
+    """tests/fake_printer.py on this computer; the simulated headset reaches it as 127.0.0.1. Never a real printer."""
+    FILES = 18990
+    def __init__(self, s):
+        self.s, self.dir = s, tempfile.mkdtemp(); self.p = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_printer.py"), self.dir, str(self.FILES)], stdout=subprocess.PIPE, text=True)
+        mqtt, ftps, self.control = map(int, self.p.stdout.readline().split()); self.ports = {8883: mqtt, 990: ftps, self.FILES: self.FILES}
+        for there, here in self.ports.items(): s.adb("reverse", f"tcp:{there}", f"tcp:{here}")
+    def __call__(self, line):
+        with socket.create_connection(("127.0.0.1", self.control), 5) as c: f = c.makefile("rw"); f.write(line + "\n"); f.flush(); return f.readline().strip()
+    def __enter__(self): return self
+    def __exit__(self, *_):
+        for there in self.ports: self.s.adb("reverse", "--remove", f"tcp:{there}")
+        self.p.kill(); self.p.wait(); shutil.rmtree(self.dir)
+
+
+def printer(s):
+    """A Bambu printer in the local network, played by tests/fake_printer.py: a wrong code is told, the right one connects; nothing is sent or started before the confirmation, and then
+    once, with the file that was sent; a cancel after the upload still counts; pausing, going on, stopping, and what the printer refuses."""
+    with FakePrinter(s) as p:
+        s.start(); cube(s); device = lambda: (s.controllers(), s.face(), s.tap(0.31, 0.081), time.sleep(0.8)); commands = lambda: [j["print"]["command"] for j in json.loads(p("got")) if "print" in j]; files = lambda: json.loads(p("files")); PRINT, NOW, PLATE = (0.965, 0.081), (0.665, 0.688), (0.313, 0.475)
+        def typed(at, keys, text): n = s.log().count("keyboard for"); s.tap(*at); s.wait(lambda: s.log().count("keyboard for") > n, 5, "the keyboard"); s.at("R", (0.2, 1.5, -0.4)); s.head(0, 1.6, -0.2); s.frames(4); type_keys(s, keys, [*text, "OK"]); time.sleep(0.6); s.controllers(); s.face()
+        def connect(code): s.tap(0.27, 0.35); time.sleep(1.5); s.tap(0.247, 0.432); typed((0.46, 0.495), LETTERS, code); s.tap(0.30, 0.555)
+        def says(state, **more): p("report " + json.dumps({"print": {"command": "push_status", "msg": 1, "gcode_state": state, "subtask_name": "Cube", "mc_percent": 12, "mc_remaining_time": 21, "layer_num": 15, "total_layer_num": 128, **more}})); time.sleep(0.8)
+        def yes(): at = s.green((0.35, 0.4, 0.7, 0.75)); check(at, "no question"); s.tap(*at); time.sleep(0.8)
+        device(); typed((0.46, 0.29), NUMBERS, "127.0.0.1"); connect("1111"); s.wait(lambda: "printer Failed" in s.log(), 10, "the refused code"); s.panel_shot(f"{s.out}/{s.headset}-printer-code.png", step=2)
+        s.tap(0.38, 0.281); time.sleep(0.8); connect("12345678"); s.wait(lambda: "printer reports" in s.log(), 10, "the printer's status"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-printer.png", step=2)
+        k = s.log().count("a print of"); s.tap(0.805, 0.081); s.wait(lambda: s.log().count("a print of") > k, 60, "the print"); s.controllers(); s.face(); s.tap(0.857, 0.081); time.sleep(0.8); s.tap(0.865, 0.14); time.sleep(1); s.panel_shot(f"{s.out}/{s.headset}-print-question.png", step=2)
+        s.tap(*NOW); time.sleep(1); check(not files() and not commands(), "sent without the confirmation of the plate")
+        s.tap(*PLATE); s.tap(*NOW); s.wait(files, 20, "the file"); check(not commands(), "started at once"); time.sleep(0.8); s.tap(0.262, 0.438); time.sleep(6); check(not commands(), "started after a cancel")
+        s.tap(*PRINT); time.sleep(1); s.tap(*PLATE); s.tap(*NOW); s.wait(commands, 30, "the start"); j = json.loads(p("got"))[-1]["print"]; name = j["file"]; check(j["command"] == "project_file" and j["ams_mapping"] == [0] and j["use_ams"] and j["param"] in json.loads(p("inside"))[name], f"the start: {j}")
+        says("RUNNING"); s.panel_shot(f"{s.out}/{s.headset}-printing.png", step=2); s.tap(0.26, 0.498); time.sleep(0.8); check(commands() == ["project_file", "pause"], f"pause: {commands()}")
+        says("PAUSE"); s.tap(0.26, 0.498); time.sleep(0.8); check(len(commands()) == 2, "it goes on without a question"); yes(); check(commands()[2:] == ["resume"], f"going on: {commands()}")
+        says("RUNNING"); s.tap(0.34, 0.498); time.sleep(0.8); check(len(commands()) == 3, "stopped without a question"); yes(); check(commands()[3:] == ["stop"], f"the stop: {commands()}")
+        before = s.picture_of((0.2, 0.45, 0.8, 0.65)); p('report {"print":{"command":"stop","sequence_id":"9","result":"FAIL","reason":"not now"}}'); time.sleep(0.8); check(s.changed(before, (0.2, 0.45, 0.8, 0.65)) > 0.002, "a refusal is not shown")
+        says("FAILED"); check(len(commands()) == 4, f"more than was asked for: {commands()}"); log = s.adb("logcat", "-d"); check("12345678" not in log and "FAKE00A" not in log, "the code or the serial number is in the log")
+    s.start(); cube(s)
+
+
 def window(s):
     """Editing moves into the window and back: one model, one selection, one undo history. There the view turns, zooms with two hands
     like with two fingers, and the object is dragged."""
@@ -737,7 +775,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, objects, plates, svg, slicing, cancel, outdated, two_nozzles, window, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, objects, plates, svg, slicing, cancel, outdated, two_nozzles, printer, window, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
 
 
 def main():

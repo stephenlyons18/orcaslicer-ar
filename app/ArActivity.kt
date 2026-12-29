@@ -68,6 +68,7 @@ class ArActivity : ComponentActivity() {
         setContentView(TextView(this).apply { text = "OrcaSlicer AR"; gravity = android.view.Gravity.CENTER })
         GLView.ar = true                       // before the first screen: the 3D view leaves the engine's renderer to us
         app = (application as OrcaApp).state; files = PanelFiles(this)
+        app.printerPanel = { PrinterPanel(app, app.device.optString("model")) }; app.sendToPrinter = { Sending.ask(app) }; app.printOnPrinter = { Printing.ask(app) }
         if (!app.ready && app.startupError == null && !app.starting) { app.starting = true; app.start(this) }
         if (savedInstanceState == null) open(intent)
         lifecycleScope.launch {
