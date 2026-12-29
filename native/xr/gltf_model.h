@@ -16,8 +16,13 @@ public:
     bool load(const std::vector<uint8_t>& glb, std::string* error = nullptr);
     bool loaded() const { return !nodes.empty(); }
 
+    /** The node of that name, -1 without one; and what a headset says about it: where it is below its parent, and whether it
+     *  (with all below it) is seen. */
+    int node(const std::string& name) const;
+    void place(int node, const Pose& p, bool seen);
+
     /** A controller model at `pose` (its grip). Each "<name>_value" node is set between "<name>_min" and "<name>_max" by
-     *  `value(name)` (0..1; the WebXR input profiles' visual responses: trigger, squeeze, thumbstick axes, buttons). */
+     *  `value(name)` (0..1; the WebXR input profiles' visual responses: trigger, squeeze, thumbstick axes, buttons), if given. */
     void draw(Renderer& r, const Pose& pose, const M4& vp, V3 eye, const std::function<float(const std::string&)>& value);
 
     /** A skinned hand: each joint (by its WebXR name) placed at a pose (world; -Z along the bone, +Y the back of the hand);
@@ -25,12 +30,12 @@ public:
     void drawSkinned(Renderer& r, const M4& vp, V3 eye, const std::function<bool(const std::string&, Pose*)>& jointPose, V3 color, float alpha);
 
 private:
-    struct Node { std::string name; int parent = -1; V3 t; Q r; V3 s{1, 1, 1}; int mesh = -1; };
-    struct Prim { std::vector<float> v; GpuMesh gpu; };       // x y z nx ny nz u v
+    struct Node { std::string name; int parent = -1; V3 t; Q r; V3 s{1, 1, 1}; int mesh = -1; bool seen = true; };
+    struct Prim { std::vector<float> v; GpuMesh gpu; int material = -1; };       // x y z nx ny nz u v
+    struct Material { V3 color{1, 1, 1}; std::vector<uint8_t> image; int w = 0, h = 0; GLuint tex = 0; };
     std::vector<Node> nodes;
     std::vector<std::vector<Prim>> meshes;
-    std::vector<uint8_t> image; int imageW = 0, imageH = 0; GLuint tex = 0;
-    V3 baseColor{1, 1, 1};
+    std::vector<Material> materials;
     // skin: joints (node indices), their inverse bind matrices, and per vertex of mesh 0 / prim 0: 4 joints + weights
     std::vector<int> skinJoints; std::vector<M4> inverseBind;
     std::vector<uint16_t> vJoints; std::vector<float> vWeights; std::vector<float> skinned; unsigned skinVersion = 0;

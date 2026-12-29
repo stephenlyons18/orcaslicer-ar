@@ -54,7 +54,8 @@ const std::vector<Device> kDevices{
            XR_EXT_HAND_INTERACTION_EXTENSION_NAME, XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME, XR_FB_TOUCH_CONTROLLER_PRO_EXTENSION_NAME}),
      {XR_ENVIRONMENT_BLEND_MODE_OPAQUE}, {"/interaction_profiles/meta/touch_controller_plus", "/interaction_profiles/oculus/touch_controller"}, true, 1680, 1760, 16, 72},
     {"blend", "Simulated generic runtime", "Headset with standard blending and hands",
-     with({XR_EXT_HAND_TRACKING_EXTENSION_NAME, XR_EXT_HAND_INTERACTION_EXTENSION_NAME, "XR_KHR_generic_controller"}),
+     with({XR_EXT_HAND_TRACKING_EXTENSION_NAME, XR_EXT_HAND_INTERACTION_EXTENSION_NAME, "XR_KHR_generic_controller", XR_EXT_UUID_EXTENSION_NAME,
+           XR_EXT_RENDER_MODEL_EXTENSION_NAME, XR_EXT_INTERACTION_RENDER_MODEL_EXTENSION_NAME}),
      {XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND, XR_ENVIRONMENT_BLEND_MODE_OPAQUE}, {"/interaction_profiles/khr/generic_controller"}, true, 1728, 1728, 16, 90},
     {"vr", "Simulated minimal runtime", "VR-only headset, simplest controllers, no floor", with({}),
      {XR_ENVIRONMENT_BLEND_MODE_OPAQUE}, {"/interaction_profiles/khr/simple_controller"}, false, 1440, 1600, 16, 72},
@@ -63,7 +64,7 @@ const char* const kHandProfile = "/interaction_profiles/ext/hand_interaction_ext
 
 struct ActionSet { std::string name; bool attached = false; };
 struct Action { ActionSet* set; std::string name; XrActionType type; std::vector<XrPath> sub; std::map<XrPath, float> was; };
-struct Space { Action* action = nullptr; int hand = -1; bool grip = false; XrReferenceSpaceType ref = XR_REFERENCE_SPACE_TYPE_MAX_ENUM; Pose offset; };
+struct Space { Action* action = nullptr; int hand = -1; bool grip = false; XrReferenceSpaceType ref = XR_REFERENCE_SPACE_TYPE_MAX_ENUM; Pose offset; bool model = false; };
 struct Swapchain { int w, h; int64_t format; std::vector<GLuint> images; int next = 0; int acquired = -1; bool waited = false, everReleased = false; int last = 0; };
 struct Tracker { int hand; };
 struct Hand {
@@ -80,7 +81,7 @@ struct Sim {
     std::vector<std::string> paths{""}; std::map<std::string, XrPath> pathIds;
     std::map<std::string, std::string> known;                   // "profile left|right component" -> type
     std::map<std::string, std::vector<XrActionSuggestedBinding>> bindings;
-    std::deque<XrSessionState> states; bool profileEvent = false; XrSessionState state = XR_SESSION_STATE_UNKNOWN;
+    std::deque<XrSessionState> states; bool profileEvent = false, modelEvent = false, modelsKnown = false; int assets = 0; XrSessionState state = XR_SESSION_STATE_UNKNOWN;
     bool instance = false, session = false, begun = false, attached = false, requirements = false, passthroughOn = false, exitAsked = false;
     int waits = 0, begins = 0; long frames = 0, haptics = 0, skipped = 0; double workMs = 0; int64_t nextFrame = 0, workStart = 0; XrTime lastPredicted = 0;
     Pose head{V3{0, 1.6f, 0}, Q{}, 1}; bool headTracked = true, unworn = false; Hand hand[2];
@@ -151,7 +152,8 @@ HandInput joints(int h) {
 /** Where a space is in the stage (its floor is y = 0). */
 bool locate(const Space* s, Pose* p) {
     Pose base; bool ok = true;
-    if (s->action) {
+    if (s->model) { const Hand& h = S.hand[s->hand]; ok = h.mode == Hand::Controller && h.tracked && S.state == XR_SESSION_STATE_FOCUSED; base = h.aim; }
+    else if (s->action) {
         const Hand& h = S.hand[s->hand]; ok = h.tracked && !profileOf(s->hand).empty() && S.state == XR_SESSION_STATE_FOCUSED;
         base = h.aim;
         if (h.mode == Hand::Bare) base = s->grip ? h.aim : Pose{h.aim.pos + h.rayDir * 0.05f, lookRot(h.rayDir), 1};
@@ -338,6 +340,7 @@ API xrPollEvent_(XrInstance, XrEventDataBuffer* e) {
         return XR_SUCCESS;
     }
     if (S.profileEvent && S.attached && S.session) { S.profileEvent = false; auto* s = (XrEventDataInteractionProfileChanged*)e; *s = {XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED}; s->session = (XrSession)&S.session; return XR_SUCCESS; }
+    if (S.modelEvent && S.session) { S.modelEvent = false; auto* s = (XrEventDataInteractionRenderModelsChangedEXT*)e; *s = {XR_TYPE_EVENT_DATA_INTERACTION_RENDER_MODELS_CHANGED_EXT}; return XR_SUCCESS; }
     return XR_EVENT_UNAVAILABLE;
 }
 API xrGetSystem_(XrInstance, const XrSystemGetInfo* gi, XrSystemId* id) { if (gi->formFactor != XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY) return XR_ERROR_FORM_FACTOR_UNSUPPORTED; *id = 1; return XR_SUCCESS; }
@@ -369,7 +372,7 @@ API xrCreateSession_(XrInstance, const XrSessionCreateInfo* ci, XrSession* out) 
     for (int i = 0; i < 2; ++i) { S.hand[i].mode = Hand::Controller; S.hand[i].aim = {V3{i ? 0.2f : -0.2f, 1.25f, -0.3f}, Q{}, 1}; }
     *out = (XrSession)&S.session; return XR_SUCCESS;
 }
-API xrDestroySession_(XrSession h) { Lock l(S.m); SESSION; if (S.begun) bad("the session was destroyed while running"); S.session = S.attached = S.begun = false;
+API xrDestroySession_(XrSession h) { Lock l(S.m); SESSION; if (S.begun) bad("the session was destroyed while running"); if (S.assets) bad("a model's data was never given back"); S.modelsKnown = S.modelEvent = false; S.session = S.attached = S.begun = false;
     { Current c; if (c.ok) { if (S.progQuad) glDeleteProgram(S.progQuad); if (S.progRoom) glDeleteProgram(S.progRoom); if (S.out) glDeleteTextures(1, &S.out); } S.progQuad = S.progRoom = S.out = 0; S.outW = 0; }
     eglDestroySurface(S.dpy, S.pb); eglDestroyContext(S.dpy, S.ctx); return XR_SUCCESS; }
 API xrBeginSession_(XrSession h, const XrSessionBeginInfo*) { Lock l(S.m); SESSION; if (S.state != XR_SESSION_STATE_READY) return no(XR_ERROR_SESSION_NOT_READY, "xrBeginSession before READY"); S.begun = true; S.waits = S.begins = 0; S.states.push_back(XR_SESSION_STATE_SYNCHRONIZED); S.states.push_back(XR_SESSION_STATE_VISIBLE); S.states.push_back(XR_SESSION_STATE_FOCUSED); return XR_SUCCESS; }
@@ -475,7 +478,7 @@ API xrSuggestInteractionProfileBindings_(XrInstance, const XrInteractionProfileS
 }
 API xrAttachSessionActionSets_(XrSession h, const XrSessionActionSetsAttachInfo* ai) { Lock l(S.m); SESSION; if (S.attached) return no(XR_ERROR_ACTIONSETS_ALREADY_ATTACHED, "attached twice"); for (uint32_t i = 0; i < ai->countActionSets; ++i) ((ActionSet*)ai->actionSets[i])->attached = true; S.attached = S.profileEvent = true; return XR_SUCCESS; }
 API xrGetCurrentInteractionProfile_(XrSession h, XrPath top, XrInteractionProfileState* st) { std::string p; { Lock l(S.m); SESSION; if (!S.attached) return no(XR_ERROR_ACTIONSET_NOT_ATTACHED, "the profile asked before attaching"); p = profileOf(handOf(top)); } st->interactionProfile = XR_NULL_PATH; return p.empty() ? XR_SUCCESS : xrStringToPath_(XR_NULL_HANDLE, p.c_str(), &st->interactionProfile); }
-API xrSyncActions_(XrSession h, const XrActionsSyncInfo*) { Lock l(S.m); SESSION; if (!S.attached) return no(XR_ERROR_ACTIONSET_NOT_ATTACHED, "actions read before attaching"); return S.state == XR_SESSION_STATE_FOCUSED ? XR_SUCCESS : XR_SESSION_NOT_FOCUSED; }
+API xrSyncActions_(XrSession h, const XrActionsSyncInfo*) { Lock l(S.m); SESSION; if (!S.attached) return no(XR_ERROR_ACTIONSET_NOT_ATTACHED, "actions read before attaching"); if (!S.modelsKnown && enabled(XR_EXT_INTERACTION_RENDER_MODEL_EXTENSION_NAME)) S.modelsKnown = S.modelEvent = true; return S.state == XR_SESSION_STATE_FOCUSED ? XR_SUCCESS : XR_SESSION_NOT_FOCUSED; }
 template <class T> XrResult actionState(XrSession h, const XrActionStateGetInfo* gi, T* st, XrActionType want, float v[2]) {
     SESSION; auto* a = (Action*)gi->action; if (a->type != want) return no(XR_ERROR_ACTION_TYPE_MISMATCH, "the wrong kind of state asked of " + a->name);
     st->isActive = actionValue(a, gi->subactionPath, v) ? XR_TRUE : XR_FALSE; st->changedSinceLastSync = a->was[gi->subactionPath] != v[0]; a->was[gi->subactionPath] = v[0]; st->lastChangeTime = now(); return XR_SUCCESS;
@@ -513,6 +516,35 @@ API xrLocateHandJointsEXT_(XrHandTrackerEXT t, const XrHandJointsLocateInfoEXT* 
 API xrPerfSettingsSetPerformanceLevelEXT_(XrSession h, XrPerfSettingsDomainEXT d, XrPerfSettingsLevelEXT v) { Lock l(S.m); SESSION; S.calls += "performance " + std::to_string(d) + "=" + std::to_string(v) + "; "; return XR_SUCCESS; }
 API xrSetAndroidApplicationThreadKHR_(XrSession h, XrAndroidThreadTypeKHR t, uint32_t) { Lock l(S.m); SESSION; S.calls += "thread role " + std::to_string(t) + "; "; return XR_SUCCESS; }
 
+// ---- controller models: a red body, a green trigger that goes in, and a magenta part that is never to be seen
+struct RenderModel { int hand; };
+std::vector<uint8_t> glb() {
+    static const float side[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}; std::vector<float> v;
+    for (auto& n : side) { const V3 a{n[0], n[1], n[2]}, u{n[1], n[2], n[0]}, w = cross(a, u); for (int k : {0, 1, 2, 0, 2, 3}) { const V3 p = a + u * (k == 1 || k == 2 ? 1.f : -1.f) + w * (k > 1 ? 1.f : -1.f); for (float f : {p.x, p.y, p.z, a.x, a.y, a.z}) v.push_back(f * 1.f); } }
+    std::string j = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]},{"nodes":[4]}],"nodes":[{"name":"root","children":[1,2,3]},{"name":"body","mesh":0,"scale":[0.02,0.02,0.05]},{"name":"trigger","children":[5]},{"name":"not in use","mesh":2,"scale":[0.06,0.06,0.06]},{"name":"other scene","mesh":2,"scale":[0.06,0.06,0.06]},{"name":"trigger shape","mesh":1,"scale":[0.012,0.012,0.012]}],)"
+        R"("materials":[{"pbrMetallicRoughness":{"baseColorFactor":[0.9,0,0,1]}},{"pbrMetallicRoughness":{"baseColorFactor":[0,0.9,0,1]}},{"pbrMetallicRoughness":{"baseColorFactor":[0.9,0,0.9,1]}}],"meshes":[)";
+    for (int i = 0; i < 3; ++i) j += std::string(i ? "," : "") + R"({"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},"material":)" + std::to_string(i) + "}]}";
+    j += R"(],"accessors":[{"bufferView":0,"componentType":5126,"count":36,"type":"VEC3","min":[-1,-1,-1],"max":[1,1,1]},{"bufferView":0,"byteOffset":12,"componentType":5126,"count":36,"type":"VEC3"}],"bufferViews":[{"buffer":0,"byteLength":864,"byteStride":24}],"buffers":[{"byteLength":864}]})";
+    while (j.size() % 4) j += ' ';
+    std::vector<uint8_t> o; auto put = [&](uint32_t x) { for (int i = 0; i < 4; ++i) o.push_back(uint8_t(x >> 8 * i)); };
+    put(0x46546C67); put(2); put(uint32_t(12 + 8 + j.size() + 8 + v.size() * 4)); put(uint32_t(j.size())); put(0x4E4F534A); o.insert(o.end(), j.begin(), j.end()); put(uint32_t(v.size() * 4)); put(0x004E4942);
+    const auto* b = (const uint8_t*)v.data(); o.insert(o.end(), b, b + v.size() * 4); return o;
+}
+API xrEnumerateInteractionRenderModelIdsEXT_(XrSession h, const XrInteractionRenderModelIdsEnumerateInfoEXT*, uint32_t cap, uint32_t* n, XrRenderModelIdEXT* out) { Lock l(S.m); SESSION; return list(cap, n, out, S.modelsKnown ? 2 : 0, [](XrRenderModelIdEXT& id, size_t i) { id = 70 + i; }); }
+API xrCreateRenderModelEXT_(XrSession h, const XrRenderModelCreateInfoEXT* ci, XrRenderModelEXT* m) { Lock l(S.m); SESSION; if (ci->renderModelId != 70 && ci->renderModelId != 71) return no(XR_ERROR_RENDER_MODEL_ID_INVALID_EXT, "a model nobody named"); *m = (XrRenderModelEXT) new RenderModel{int(ci->renderModelId - 70)}; return XR_SUCCESS; }
+API xrDestroyRenderModelEXT_(XrRenderModelEXT m) { Lock l(S.m); if (!S.session) bad("a model outlived its session"); delete (RenderModel*)m; return XR_SUCCESS; }
+API xrGetRenderModelPropertiesEXT_(XrRenderModelEXT, const XrRenderModelPropertiesGetInfoEXT*, XrRenderModelPropertiesEXT* p) { p->cacheId = {{7}}; p->animatableNodeCount = 2; return XR_SUCCESS; }
+API xrCreateRenderModelSpaceEXT_(XrSession h, const XrRenderModelSpaceCreateInfoEXT* ci, XrSpace* s) { Lock l(S.m); SESSION; auto* k = new Space; k->hand = ((RenderModel*)ci->renderModel)->hand; k->model = true; *s = (XrSpace)k; return XR_SUCCESS; }
+API xrCreateRenderModelAssetEXT_(XrSession h, const XrRenderModelAssetCreateInfoEXT* ci, XrRenderModelAssetEXT* a) { { Lock l(S.m); SESSION; if (ci->cacheId.data[0] != 7) return no(XR_ERROR_RENDER_MODEL_ASSET_UNAVAILABLE_EXT, "a model's data nobody named"); ++S.assets; *a = (XrRenderModelAssetEXT)&S.assets; } usleep(300000); return XR_SUCCESS; }      // it may be slow
+API xrDestroyRenderModelAssetEXT_(XrRenderModelAssetEXT) { Lock l(S.m); --S.assets; return XR_SUCCESS; }
+API xrGetRenderModelAssetDataEXT_(XrRenderModelAssetEXT, const XrRenderModelAssetDataGetInfoEXT*, XrRenderModelAssetDataEXT* d) { const auto b = glb(); return list(d->bufferCapacityInput, &d->bufferCountOutput, d->buffer, b.size(), [&](uint8_t& o, size_t i) { o = b[i]; }); }
+API xrGetRenderModelAssetPropertiesEXT_(XrRenderModelAssetEXT, const XrRenderModelAssetPropertiesGetInfoEXT*, XrRenderModelAssetPropertiesEXT* p) { Lock l(S.m); if (p->nodePropertyCount != 2) return no(XR_ERROR_VALIDATION_FAILURE, "the names of not all moving parts"); std::strcpy(p->nodeProperties[0].uniqueName, "trigger"); std::strcpy(p->nodeProperties[1].uniqueName, "not in use"); return XR_SUCCESS; }
+API xrGetRenderModelStateEXT_(XrRenderModelEXT m, const XrRenderModelStateGetInfoEXT*, XrRenderModelStateEXT* st) {
+    Lock l(S.m); if (st->nodeStateCount != 2) return no(XR_ERROR_VALIDATION_FAILURE, "the state of not all moving parts"); const float t = component(S.hand[((RenderModel*)m)->hand], "trigger/value", 0);
+    st->nodeStates[0] = {toXr(Pose{V3{0, 0.03f, -0.06f + 0.04f * t}, Q{}, 1}), XR_TRUE}; st->nodeStates[1] = {toXr(Pose{}), XR_FALSE}; return XR_SUCCESS;
+}
+API xrGetRenderModelPoseTopLevelUserPathEXT_(XrRenderModelEXT m, const XrInteractionRenderModelTopLevelUserPathGetInfoEXT* i, XrPath* p) { Lock l(S.m); *p = XR_NULL_PATH; for (uint32_t k = 0; k < i->topLevelUserPathCount; ++k) if (handOf(i->topLevelUserPaths[k]) == ((RenderModel*)m)->hand) *p = i->topLevelUserPaths[k]; return XR_SUCCESS; }
+
 API xrGetInstanceProcAddr_(XrInstance, const char* name, PFN_xrVoidFunction* f) {
     struct Fn { PFN_xrVoidFunction f; const char* ext; };
 #define F(n) {#n, {(PFN_xrVoidFunction)n##_, nullptr}}
@@ -526,7 +558,10 @@ API xrGetInstanceProcAddr_(XrInstance, const char* name, PFN_xrVoidFunction* f) 
         X(xrGetOpenGLESGraphicsRequirementsKHR, XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME), X(xrSetAndroidApplicationThreadKHR, XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME), X(xrPerfSettingsSetPerformanceLevelEXT, XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME),
         X(xrCreatePassthroughFB, XR_FB_PASSTHROUGH_EXTENSION_NAME), X(xrDestroyPassthroughFB, XR_FB_PASSTHROUGH_EXTENSION_NAME), X(xrPassthroughStartFB, XR_FB_PASSTHROUGH_EXTENSION_NAME), X(xrPassthroughPauseFB, XR_FB_PASSTHROUGH_EXTENSION_NAME),
         X(xrCreatePassthroughLayerFB, XR_FB_PASSTHROUGH_EXTENSION_NAME), X(xrDestroyPassthroughLayerFB, XR_FB_PASSTHROUGH_EXTENSION_NAME),
-        X(xrCreateHandTrackerEXT, XR_EXT_HAND_TRACKING_EXTENSION_NAME), X(xrDestroyHandTrackerEXT, XR_EXT_HAND_TRACKING_EXTENSION_NAME), X(xrLocateHandJointsEXT, XR_EXT_HAND_TRACKING_EXTENSION_NAME)};
+        X(xrCreateHandTrackerEXT, XR_EXT_HAND_TRACKING_EXTENSION_NAME), X(xrDestroyHandTrackerEXT, XR_EXT_HAND_TRACKING_EXTENSION_NAME), X(xrLocateHandJointsEXT, XR_EXT_HAND_TRACKING_EXTENSION_NAME),
+        X(xrEnumerateInteractionRenderModelIdsEXT, XR_EXT_INTERACTION_RENDER_MODEL_EXTENSION_NAME), X(xrGetRenderModelPoseTopLevelUserPathEXT, XR_EXT_INTERACTION_RENDER_MODEL_EXTENSION_NAME), X(xrCreateRenderModelEXT, XR_EXT_RENDER_MODEL_EXTENSION_NAME),
+        X(xrDestroyRenderModelEXT, XR_EXT_RENDER_MODEL_EXTENSION_NAME), X(xrGetRenderModelPropertiesEXT, XR_EXT_RENDER_MODEL_EXTENSION_NAME), X(xrCreateRenderModelSpaceEXT, XR_EXT_RENDER_MODEL_EXTENSION_NAME), X(xrCreateRenderModelAssetEXT, XR_EXT_RENDER_MODEL_EXTENSION_NAME),
+        X(xrDestroyRenderModelAssetEXT, XR_EXT_RENDER_MODEL_EXTENSION_NAME), X(xrGetRenderModelAssetDataEXT, XR_EXT_RENDER_MODEL_EXTENSION_NAME), X(xrGetRenderModelAssetPropertiesEXT, XR_EXT_RENDER_MODEL_EXTENSION_NAME), X(xrGetRenderModelStateEXT, XR_EXT_RENDER_MODEL_EXTENSION_NAME)};
     auto it = all.find(name); *f = nullptr;
     if (it == all.end() || (it->second.ext && !enabled(it->second.ext))) return XR_ERROR_FUNCTION_UNSUPPORTED;
     *f = it->second.f; return XR_SUCCESS;

@@ -8,6 +8,7 @@
 #include "gl.h"
 #include "interaction.h"
 #include "renderer.h"
+#include "render_models.h"
 
 #ifdef __ANDROID__
 #include <EGL/egl.h>
@@ -100,6 +101,8 @@ private:
     XrHandTrackerEXT trackers[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE}; bool handAim = false;
     /** XR_EXT_hand_interaction: the system's pinch / grasp as actions, while a hand (not a controller) is the input. */
     bool handInteraction = false, handProfile[2] = {false, false}, touchModel[2] = {false, false};
+    /** The headset's own controller models, where it has them (XR_EXT_interaction_render_model). */
+    RenderModels renderModels; bool renderModelsOn = false;
     void readProfiles();
     PFN_xrLocateHandJointsEXT locateJoints = nullptr; PFN_xrDestroyHandTrackerEXT destroyTracker = nullptr;
     void makeHandTrackers(bool enabled);
