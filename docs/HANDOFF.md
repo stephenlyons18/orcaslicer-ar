@@ -4,15 +4,17 @@ Where the work stands, for a session on another machine. Delete this file once B
 
 ## State
 
-B1 to B3 are done as far as they can be without a headset. The optimized APK runs on three kinds of simulated headset:
-first-run wizard, screens, menus, bare hands, controllers, grabbing the plate, lost tracking, taking the headset off, exit.
-**Nothing has run on a real headset.**
+B1 to B12, B14, B17 to B19 are in `dev`; B9 waits for its first real print. Tried on three kinds of simulated headset and with a
+simulated Bambu printer. **Nothing has run on a real headset or with a real printer.** Every merge to `dev` publishes the APK as `dev-build`.
 
 ## Next steps
 
 1. When the user says adb works: `adb install -r dist/OrcaSlicer-AR.apk` with Windows' adb, then `adb logcat -s orca-ar orcacore`.
    Check passthrough, true size against a ruler, both inputs, reading the panel, and the frame rate it logs each second.
-2. The Bambu client (B8). `docs/PARITY.md` has the state of every feature.
+2. The first real print, **only with the user at the printer**: LAN Only and Developer Mode on; connect, compare the serial number,
+   "Send" first, then "Print" with a small object. The open questions are on card B9 (`ams_mapping`, the 5 s after the upload).
+3. Three controls that do nothing (B21), then profiles and settings (B13), other headsets (B15), the PC build (B16).
+   `docs/PARITY.md` has the state of every feature.
 
 ## Only a headset can tell
 
@@ -28,9 +30,9 @@ first-run wizard, screens, menus, bare hands, controllers, grabbing the plate, l
 - The grab thresholds (8 mm, 5 %, 5 degrees, 12 mm reach; the cut plane 4 mm, 4 degrees; the brush 15 mm; the layers 15 mm, 3 mm) are guesses until someone wears it.
 - The app's own keyboard (`native/ar/keyboard.h`) has Latin letters only, and no paste.
 - Controllers without a grip button (the plain Khronos profile) cannot move the plate (B15).
-- After some hours the emulator's graphics can hang; the app then starts without a picture: `tools/sim.sh stop`, then `start`.
+- After about 2.5 hours the emulator's graphics or Android's own services can stop: `tools/sim.sh stop`, then `start`.
 - `ninja -k 0` carries on after a failed dependency: check the log for `FAILED:`.
 
 ## Waiting on the user
 
-- Which Bambu printer first: A1, A1 mini or P1S (B8). It needs LAN Only + Developer Mode, not before B8.
+- Which Bambu printer first: A1, A1 mini or P1S (B9). It needs LAN Only + Developer Mode.
