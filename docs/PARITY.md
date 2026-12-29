@@ -20,20 +20,28 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Printer's bed, plate icons, build volume | native: solid, true size | sim |
 | Turn, move and zoom the view | native: fist or grip holds the plate, two of them turn and (FIT VIEW) size it | sim |
 | Select an object | native: tap it with the ray, or pinch at it | sim |
-| Context menu | native: rest the ray on the empty plate, B / Y, or thumb and middle finger; the menu opens on the panel | sim (empty plate) |
+| Context menu | native: B / Y at an object or the plate, or thumb and middle finger; a press that rests on the empty plate, and on an object with controllers that have no such button; the menu opens on the panel | sim |
 | Move | native: pinch or trigger at the object or with the ray; one undo step | sim |
 | Scale, turn about the vertical | native: a second hand joins; size, percentage and angle are shown | sim |
-| Move, Rotate, Scale tools: handles, exact numbers | ray, panel | no |
+| Move, Rotate, Scale tools: handles, exact numbers | ray at the handles; numbers typed on the panel | sim |
 | Cut | native: hold the plane where it is, move and tilt it (it straightens near an axis), its height is shown; then panel: options, "Perform cut" | sim |
-| Cut: connectors, dovetail, choosing sides, cut by line | ray, panel | no |
+| Cut: connectors | ray: tap the cut face to add one, tap one to select it | sim |
+| Cut: dovetail, choosing sides, cut by line | ray, panel | no |
 | Support painting | native: the fingertips or the controller's tip are the brush, or its ray from afar; the outline shows exactly what is painted | sim |
-| Seam, fuzzy skin and colour painting | the same brush | no |
-| Lay on face, Mesh boolean, Measure, Assemble, Brim ears | ray, panel | no |
-| Text, SVG, texture displacement, variable layer height, simplify | ray, panel | no |
-| Assembly view | panel, ray | no |
-| Plate and object labels, measured values | window only | no |
+| Seam, fuzzy skin, colour painting, texture displacement | the same brush | sim (ray) |
+| Lay on face | ray: tap the face | sim |
+| Mesh boolean | ray: tap the two parts; then panel | sim |
+| Measure | ray: tap the features; the value stands in the room, and can be typed on the panel | sim |
+| Assemble (by measuring) | ray, panel | no |
+| Brim ears | ray: tap to add, drag to move | seen |
+| Text | ray: slide it over the surface; the words on the panel | sim |
+| SVG | ray, panel; needs a file (B6) | no |
+| Variable layer height | native: hold the object at a height, or with the ray, and it gets finer there; the height is shown | sim |
+| Simplify | panel, from the object's menu | seen (the panel) |
+| Assembly view | native: stands in the room without the bed, objects are moved as on the plate; its explosion slider is in the window only | sim |
+| Section view | panel; the cut is seen in the room, along your line of sight | sim |
+| Plate names, object labels, measured values | native: they stand in the room and face you | sim |
 | Navigator cube, zoom buttons | window only; in the room you walk around it | no |
-| Section view | panel | no |
 
 ## Everything else
 
@@ -44,7 +52,9 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Add primitives | panel | sim |
 | Import and save files (STL, 3MF, STEP, OBJ, SVG) | panel; opens the headset's own file window | no |
 | Undo, redo | panel | sim (undo) |
-| Process, filament and printer settings; typing text and numbers | panel | no |
+| Typing text and numbers | native: a keyboard in front of the window, by ray or with the fingertips; numbers get a number pad | sim |
+| Typing in web pages (setup wizard, a printer's own page) | the same keyboard | no |
+| Process, filament and printer settings | panel | no |
 | Arrange, orient, split, instances, plates | panel | no |
 | Slice, G-code preview, layer slider, export | panel; the preview is drawn on the plate | no |
 | Calibration prints | panel | no |

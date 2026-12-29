@@ -57,7 +57,7 @@ keystore() {
 }
 stage_app() {   # the headset activity and manifest, into the engine app's arm64 flavour
   local f=mobile/app/app/src/arm64; mkdir -p "$f/java/org/orcaport/mobile/ar"
-  cp "$AR_REPO/app/AndroidManifest.xml" "$f/"; cp "$AR_REPO/app/ArActivity.kt" "$f/java/org/orcaport/mobile/ar/"
+  cp "$AR_REPO/app/AndroidManifest.xml" "$f/"; cp "$AR_REPO/app/ArActivity.kt" "$AR_REPO/app/PanelKeyboard.kt" "$f/java/org/orcaport/mobile/ar/"
   local m=mobile/app/app/src/main/java/org/orcaport/mobile/ar; mkdir -p "$m"; cp "$AR_REPO/app/PanelWindows.kt" "$m/"   # used by all of the app's screens
 }
 headset_lib() {   # <liborcacore.so>: the OpenXR part, next to the engine's libraries in the APK

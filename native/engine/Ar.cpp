@@ -16,6 +16,7 @@
 
 #include "Core.hpp"
 #include "Gizmos.hpp"
+#include "LayersEditing.hpp"
 #include "Painter.hpp"
 #include "Plater.hpp"
 #include "Viewport.hpp"
@@ -24,6 +25,8 @@ using namespace orca;
 using namespace Slic3r;
 
 #define AR_API extern "C" __attribute__((visibility("default")))
+
+namespace orca { int texture_disp_mouse(int action, double px, double py); }   // TextureDisp.cpp; -2: does it take the press
 
 namespace {
 
@@ -82,7 +85,7 @@ bool may_move()
 // strokes are computed here, not between two frames of the headset: on a large model one takes longer than a frame
 struct Strokes
 {
-    struct Job { int action; Painter::Ray ray; };
+    struct Job { int action; Painter::Ray ray; bool layers{false}; float z{0}; };   // a brush stroke, or a layer height edit
     std::mutex              m;
     std::condition_variable more;
     std::deque<Job>         jobs;
@@ -91,7 +94,7 @@ struct Strokes
     void add(const Job &j)
     {
         std::lock_guard<std::mutex> l(m);
-        if (j.action == 1 && !jobs.empty() && jobs.back().action == 1) jobs.back() = j;   // it is behind: the newest place, the way there is painted too
+        if (j.action == 1 && !jobs.empty() && jobs.back().action == 1 && jobs.back().layers == j.layers) jobs.back() = j;   // it is behind: the newest place, the way there is painted too
         else jobs.push_back(j);
         if (!running) { running = true; std::thread([this] { run(); }).detach(); }
         more.notify_one();
@@ -105,8 +108,9 @@ struct Strokes
             jobs.pop_front();
             l.unlock();
             try {
-                Painter::get().ray_stroke(j.action, j.ray);
-                if (j.action == 2) __android_log_print(ANDROID_LOG_INFO, "orca-ar", "painted %.1f mm2 in all", Painter::get().painted_area());
+                if (j.layers) LayersEditing::get().point(j.action, j.z);
+                else Painter::get().ray_stroke(j.action, j.ray);
+                if (!j.layers && j.action == 2) __android_log_print(ANDROID_LOG_INFO, "orca-ar", "painted %.1f mm2 in all", Painter::get().painted_area());
             } catch (const std::exception &e) { __android_log_print(ANDROID_LOG_ERROR, "orca-ar", "painting: %s", e.what()); }
             l.lock();
         }
@@ -211,7 +215,12 @@ AR_API int orca_ar_tool(void)
     const std::string t = Gizmos::get().tool();
     if (t.empty()) return ORCA_AR_NO_TOOL;
     if (t == "Move" || t == "Rotate" || t == "Scale") return ORCA_AR_PLACING;
-    return t == "Cut" ? ORCA_AR_CUT : ORCA_AR_OTHER_TOOL;
+    return t == "Cut" ? ORCA_AR_CUT : t == "Variable layer height" ? ORCA_AR_LAYERS : ORCA_AR_OTHER_TOOL;
+}
+
+AR_API int orca_ar_brush_paints(void)
+{
+    return started() && !(Painter::get().kind() == "texture" && texture_disp_mouse(-2, ORCA_AR_RAY_PX, ORCA_AR_RAY_PX) >= 0);
 }
 
 AR_API void orca_ar_brush_stroke(int action, const double origin[3], const double dir[3], double from, double to)
@@ -232,6 +241,43 @@ AR_API int orca_ar_brush_at(const double origin[3], const double dir[3], double 
     return found;
 }
 
+AR_API void orca_ar_layers(int action, double z)
+{
+    if (!started() || !std::isfinite(z)) return;
+    if (action == 3) LayersEditing::get().point(3, float(z));   // only a number and a redraw
+    else strokes().add({action, {}, true, float(z)});
+}
+AR_API double orca_ar_layer_height(double z) { return started() ? LayersEditing::get().height_at(float(z)) : 0; }
+
+struct Label { int kind; double at[3]; std::string text; };
+std::vector<Label> &labels() { static std::vector<Label> l; return l; }   // the render thread's
+
+AR_API int orca_ar_labels(void)
+{
+    if (!started()) return -1;
+    const nlohmann::json o = Viewport::get().overlay();
+    if (!o.is_object()) return -1;
+    std::vector<Label> &all = labels();
+    all.clear();
+    auto add = [&](int kind, const nlohmann::json &j, const char *text) {
+        const auto p = j.find("pos");
+        if (p == j.end() || p->size() != 3 || j.value(text, std::string()).empty()) return;
+        all.push_back({kind, {(*p)[0].get<double>(), (*p)[1].get<double>(), (*p)[2].get<double>()}, j.value(text, std::string())});
+    };
+    for (const auto &j : o["plates"]) add(ORCA_AR_PLATE_NAME, j, "name_text");
+    if (!Viewport::get().preview()) for (const auto &j : o["labels"]) add(ORCA_AR_OBJECT_NAME, j, "text");
+    for (const auto &j : o["measure"]) add(ORCA_AR_MEASURE, j, "text");
+    return int(all.size());
+}
+AR_API int orca_ar_label(int i, double at[3], char *text, int cap)
+{
+    if (i < 0 || i >= int(labels().size()) || cap <= 0) return -1;
+    const Label &l = labels()[i];
+    for (int k = 0; k < 3; ++k) at[k] = l.at[k];
+    std::snprintf(text, size_t(cap), "%s", l.text.c_str());
+    return l.kind;
+}
+
 AR_API int orca_ar_cut_near(const double at[3], double reach) { return started() && !Viewport::get().preview() && Gizmos::get().cut_near(Vec3d(at[0], at[1], at[2]), reach); }
 
 AR_API int orca_ar_cut_plane(double at[3], double normal[3])
@@ -242,6 +288,13 @@ AR_API int orca_ar_cut_plane(double at[3], double normal[3])
     const Vec3d n = c.rotation.linear().col(2);
     for (int i = 0; i < 3; ++i) { at[i] = c.center[i]; normal[i] = n[i]; }
     return 1;
+}
+
+AR_API int orca_ar_cut_connectors(void)
+{
+    if (!started()) return 0;
+    const Gizmos::CutEdit e = Gizmos::get().cut_edit();
+    return e.editing ? int(e.connectors.size()) : 0;
 }
 
 AR_API void orca_ar_cut_hold(int action, const double hand[16])

@@ -40,6 +40,7 @@ struct HandInput {
     float stickX = 0, stickY = 0;
     bool menu = false;          // menu / A / X button
     bool context = false;       // B / Y button: the view's context menu
+    bool noContext = false;     // this controller has no such button
     // a tracked hand (no controller in it): its joints (world; radius in m), the rest read from them (handGestures)
     bool hand = false;
     Pose joints[kHandJoints]; float radii[kHandJoints] = {};
@@ -97,7 +98,7 @@ struct EyeView {
 };
 
 /** An extra surface floating in front of the user, its image drawn by the app (an on-screen keyboard): local pose
- *  relative to the panel, size (m); a ray pressing it reports where (0..1). */
+ *  relative to the panel, size (m); a ray or a fingertip on it reports where (0..1 from the top left). */
 struct Floater { bool visible = false; GLuint tex = 0; Pose local; float w = 0.5f, h = 0.2f; };
 
 class Interaction {
@@ -106,7 +107,7 @@ public:
     HostScene host;
     EyeView eye;
     Floater keyboard;
-    std::function<void(float u, float v)> onKeyboard;
+    std::function<void(int hand, int action, float u, float v)> onKeyboard;   // 0 pressed 1 held 2 let go 3 over it 4 away
     Pose model{};               // scene (mm) -> world (m)
     Panel panel;
     ElemRef hover[2];
@@ -148,7 +149,7 @@ public:
     ElemRef hostHover;                       // the app's preselection
     /** Hands on the app's objects (host scenes). `near`: the hand is at one (onNear said so), which then goes before
      *  whatever its ray points at behind it. `pinch`: trigger or pinch, pressed off the windows. */
-    struct FreeHand { bool tracked = false, bare = false, pinch = false, near = false; Pose aim, grip; V3 at; } freeHands[2];
+    struct FreeHand { bool tracked = false, bare = false, pinch = false, near = false, noContext = false; Pose aim, grip; V3 at; } freeHands[2];
     std::function<bool(V3 at)> onNear;                        // world: is something of the app's there to take hold of?
     std::function<void(float dt)> onHands;                    // every frame, after onViewport
     int viewportHand() const { return viewHand; }             // the hand whose press onViewport reports
@@ -156,7 +157,7 @@ public:
     float fade = 1;                          // < 1: the model drawn see-through (the app dims it while a sketch is edited)
     /** What the app's view draws over the model, in model coordinates (mm): lines (x y z x y z r g b), dots (x y z r g b
      *  sizeDp), text labels. */
-    struct Overlay { std::vector<float> lines, dots; std::vector<std::pair<V3, std::string>> labels; } overlay;
+    struct Overlay { std::vector<float> lines, dots; std::vector<std::pair<V3, std::string>> labels, names; } overlay;   // labels: what a hand does; names: what stands there
     /** The sketch being edited, drawn by the app into a texture lying on the sketch plane: corners TL TR BR BL (model mm). */
     GLuint sketchTex = 0; bool sketchVisible = false; V3 sketchCorners[4];
     /** Its text labels (constraint glyphs, dimensions, sizes while drawing, snap hints), facing the viewer at a constant
@@ -245,6 +246,7 @@ private:
     HandInput last[2];
     Target aimAt(const Pose& aim) const;
     bool panelRay(const Pose& aim, float* t, float* px, float* py, bool clamp, int* sheet = nullptr) const;
+    bool keysDown[2] = {}, keysOver[2] = {}; float keysU[2] = {}, keysV[2] = {};
     int pointerSheet = -1;                    // the sheet a touch started on (drags stay on its plane)
     bool badgeRay(const Pose& aim, float* t, float* u) const;
 };
