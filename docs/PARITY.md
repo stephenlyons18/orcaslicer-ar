@@ -24,8 +24,11 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Move | native: pinch or trigger at the object or with the ray; one undo step | sim |
 | Scale, turn about the vertical | native: a second hand joins; size, percentage and angle are shown | sim |
 | Move, Rotate, Scale tools: handles, exact numbers | ray, panel | no |
-| Lay on face, Cut, Mesh boolean, Measure, Assemble, Brim ears | ray, panel | no |
-| Support, seam, fuzzy skin and colour painting | ray, panel | no |
+| Cut | native: hold the plane where it is, move and tilt it (it straightens near an axis), its height is shown; then panel: options, "Perform cut" | sim |
+| Cut: connectors, dovetail, choosing sides, cut by line | ray, panel | no |
+| Support painting | native: the fingertips or the controller's tip are the brush, or its ray from afar; the outline shows exactly what is painted | sim |
+| Seam, fuzzy skin and colour painting | the same brush | no |
+| Lay on face, Mesh boolean, Measure, Assemble, Brim ears | ray, panel | no |
 | Text, SVG, texture displacement, variable layer height, simplify | ray, panel | no |
 | Assembly view | panel, ray | no |
 | Plate and object labels, measured values | window only | no |

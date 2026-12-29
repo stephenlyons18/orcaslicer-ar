@@ -34,6 +34,7 @@ namespace {
 constexpr float  kDragStart = 0.012f;      // radians the ray turns (or metres the hand moves) before a press is a drag
 constexpr float  kLongPress = 0.7f;       // s a press on the empty plate rests before it opens the menu, as on a touch screen
 constexpr float  kReach = 12.f;            // mm in the room: a hand this close to an object is at it
+constexpr float  kBrushReach = 15.f, kToolReach = 40.f;   // mm in the room: a hand painting a surface; working a tool's handles
 constexpr double kPixelAngle = 0.0012;     // size of a gizmo "pixel" as seen from the eye, radians
 
 JavaVM* gVm = nullptr; jobject gActivity = nullptr;
@@ -56,6 +57,9 @@ struct App {
     // an object in the hands: grab.h says how far it went, turned and grew, the engine shows that, and does it once at the end
     ar::ObjectGrab hold; int holder = -1, holdObj = -1, holdInst = 0; bool holdable = false, holding = false, felt = false, sized = false;
     V3 holdPoint, holdPivot; float holdHeight = 0, takeWait = 0, pressed_s = 0; double holdSize[3] = {}, holdScale = 1;
+    // a tool in the hand: what the press started
+    enum Work { Nothing, Painting, Cutting } work = Nothing; int workHand = 0; Pose cutHand;
+    double brushAt[3] = {}, brushNormal[3] = {}, brushRadius = 0; bool brushShown = false;
     // the ray's press on the scene
     bool pressed = false, dragging = false, selectSent = false; V3 pressO, pressD; std::string pressHit;
     float engineMs = 0, engineLongest = 0; int frames = 0;
@@ -77,11 +81,15 @@ struct App {
     /** The ray in the room, plate frame (mm): 0 press 1 drag 2 release 3 hover 4 leave 5 cancel. */
     void pointer(int action, V3 o, V3 d) {
         if (ia.inWindow) return;
+        const int by = std::max(0, ia.viewportHand());
+        if (action <= 2) eyeRay(by, &o, &d);
+        if (work != Nothing) { if (action == 2 || action == 5) endWork(); return; }     // (hands() moves it)
+        if (action == 0 && startWork(by)) return;
         if (action == 0) {
             ray(o, d); pressed = true; dragging = selectSent = false; pressed_s = 0; pressO = o; pressD = norm(d);
-            const int i = std::max(0, ia.viewportHand());
-            pressHit = ia.freeHands[i].near ? touched(ia.freeHands[i].at) : text([](char* b, int n) { return orca_ar_pick(b, n); });
-            takeUp(i);
+            const bool holds = orca_ar_tool() <= ORCA_AR_PLACING;
+            pressHit = ia.freeHands[by].near && holds ? touched(ia.freeHands[by].at) : text([](char* b, int n) { return orca_ar_pick(b, n); });
+            takeUp(by, holds);
         } else if (holdable && !dragging) {               // hold() decides: a tap, a move, or a tool's handle
             if (action == 2 || action == 5) pressed = false;
         } else if (action == 1 && pressed) {
@@ -118,9 +126,100 @@ struct App {
         return std::strtod(json.c_str() + p, nullptr);
     }
 
+    /** A hand at what it works on points at it from the viewer's eye: a tool's handle is then taken where the fingers are seen. */
+    void eyeRay(int i, V3* o, V3* d) const {
+        if (!ia.freeHands[i].near) return;
+        const Pose inv = inverse(ia.model); *o = apply(inv, ia.headPose.pos); *d = norm(apply(inv, ia.freeHands[i].at) - *o);
+    }
+    struct BrushRay { double o[3], d[3], from = 0, to = 1e30; };
+    BrushRay brushRay(int i) const {
+        const Pose inv = inverse(ia.model); const auto& f = ia.freeHands[i];
+        V3 o = apply(inv, f.aim.pos), d = norm(rotate(inv.rot, rotate(f.aim.rot, V3{0, 0, -1}))); BrushRay r;
+        if (f.near) { eyeRay(i, &o, &d); const double t = len(apply(inv, f.at) - o), reach = kBrushReach * 0.001 / ia.model.scale; r.from = std::max(0., t - reach); r.to = t + reach; }
+        const V3 v[2] = {o, d}; for (int k = 0; k < 2; ++k) { double* p = k ? r.d : r.o; p[0] = v[k].x; p[1] = v[k].y; p[2] = v[k].z; }
+        return r;
+    }
+    void handPose(int i, double m[16]) const {                 // rigid, plate frame (mm), column by column
+        const Pose inv = inverse(ia.model), &g = ia.freeHands[i].grip; const V3 p = apply(inv, ia.freeHands[i].at);
+        const V3 c[3] = {rotate(inv.rot, rotate(g.rot, {1, 0, 0})), rotate(inv.rot, rotate(g.rot, {0, 1, 0})), rotate(inv.rot, rotate(g.rot, {0, 0, 1}))};
+        for (int k = 0; k < 3; ++k) { m[4 * k] = c[k].x; m[4 * k + 1] = c[k].y; m[4 * k + 2] = c[k].z; m[4 * k + 3] = 0; }
+        m[12] = p.x; m[13] = p.y; m[14] = p.z; m[15] = 1;
+    }
+    /** Is the hand at something it can work on? Then that goes before what its ray points at. */
+    bool nearWork(V3 at) {
+        if (ia.inWindow) return false;
+        const V3 p = apply(inverse(ia.model), at); const double a[3] = {p.x, p.y, p.z}, mm = 0.001 / ia.model.scale; const int tool = orca_ar_tool();
+        double lo[3], hi[3];
+        auto around = [&](double reach) {
+            if (!orca_ar_selection_box(lo, hi)) return false;
+            for (int k = 0; k < 3; ++k) if (a[k] < lo[k] - reach || a[k] > hi[k] + reach) return false;
+            return true;
+        };
+        switch (tool) {
+            case ORCA_AR_NO_TOOL: return hit(touched(at));
+            case ORCA_AR_PLACING: return hit(touched(at)) || around(kToolReach * mm);
+            case ORCA_AR_CUT:     return orca_ar_cut_near(a, kReach * mm) || around(kToolReach * mm);
+            case ORCA_AR_BRUSH: case ORCA_AR_OTHER_TOOL: return around(kBrushReach * mm);
+            default: return false;
+        }
+    }
+    /** A press that a tool in the hand takes: the brush on the object, the cut plane. */
+    bool startWork(int i) {
+        const int tool = orca_ar_tool(); const auto& f = ia.freeHands[i]; workHand = i;
+        if (tool == ORCA_AR_BRUSH) {
+            const BrushRay r = brushRay(i);
+            if (!orca_ar_brush_at(r.o, r.d, r.from, r.to, brushAt, brushNormal, &brushRadius)) return false;   // beside it: an ordinary press
+            work = Painting; orca_ar_brush_stroke(0, r.o, r.d, r.from, r.to);
+        } else if (tool == ORCA_AR_CUT) {
+            const V3 p = apply(inverse(ia.model), f.at); const double a[3] = {p.x, p.y, p.z};
+            if (!f.near || !orca_ar_cut_near(a, kReach * 0.001 / ia.model.scale)) return false;                // from afar: its handles, by ray
+            double m[16]; handPose(i, m); work = Cutting; orca_ar_cut_hold(0, m);
+        } else return false;
+        ia.objectHeld = true; return true;
+    }
+    void moveWork() {
+        if (work == Nothing || !ia.freeHands[workHand].tracked) return;                 // out of sight: it stays where it was
+        if (work == Painting) { const BrushRay r = brushRay(workHand); orca_ar_brush_stroke(1, r.o, r.d, r.from, r.to); }
+        else { double m[16]; handPose(workHand, m); orca_ar_cut_hold(1, m); cutLabel(); }
+    }
+    /** Where the plane is, beside it, while it is held. */
+    void cutLabel() {
+        double c[3], n[3]; char b[96]; if (!orca_ar_cut_plane(c, n)) return;
+        const double tilt = std::acos(std::min(1., std::fabs(n[2]))) * 57.29578;
+        if (tilt < 0.05) std::snprintf(b, sizeof b, "%.1f mm high", c[2]); else std::snprintf(b, sizeof b, "tilted %.0f\xC2\xB0", tilt);
+        double lo[3], hi[3]; if (!orca_ar_selection_box(lo, hi)) return;
+        ia.overlay.labels = {{v3((float)c[0], (float)c[1], (float)hi[2] + 8), b}};
+    }
+    void endWork() {
+        if (work == Painting) { orca_ar_brush_stroke(2, nullptr, nullptr, 0, 0); }
+        else if (work == Cutting) { 
+            orca_ar_cut_hold(2, nullptr); room(Moved, "{\"gizmo\":\"cut\"}"); ia.overlay.labels.clear();
+            double c[3], n[3]; if (orca_ar_cut_plane(c, n)) LOG("cut plane at %.2f %.2f %.2f, facing %.3f %.3f %.3f", c[0], c[1], c[2], n[0], n[1], n[2]);
+        }
+        work = Nothing; ia.objectHeld = false;
+    }
+    /** The brush's outline where it would paint, at its real size. */
+    void showBrush() {
+        brushShown = false; ia.overlay.lines.clear();
+        if (ia.inWindow || orca_ar_tool() != ORCA_AR_BRUSH) return;
+        for (int i : {work == Painting ? workHand : 1, work == Painting ? workHand : 0}) {
+            const auto& f = ia.freeHands[i]; if (!f.tracked || brushShown) continue;
+            const BrushRay r = brushRay(i); if (!orca_ar_brush_at(r.o, r.d, r.from, r.to, brushAt, brushNormal, &brushRadius)) continue;
+            brushShown = true;
+            const V3 c = v3((float)brushAt[0], (float)brushAt[1], (float)brushAt[2]), n = v3((float)brushNormal[0], (float)brushNormal[1], (float)brushNormal[2]);
+            const V3 u = norm(cross(n, std::fabs(n.z) < 0.9f ? V3{0, 0, 1} : V3{1, 0, 0})), v = cross(n, u); const float rad = brushRadius > 0 ? (float)brushRadius : 1.f;
+            V3 last;
+            for (int k = 0; k <= 32; ++k) {
+                const float a = k * 6.2831853f / 32; const V3 p = c + n * 0.15f + u * (rad * std::cos(a)) + v * (rad * std::sin(a));
+                if (k) { auto& l = ia.overlay.lines; l.insert(l.end(), {last.x, last.y, last.z, p.x, p.y, p.z, 0.1f, 0.1f, 0.1f}); }
+                last = p;
+            }
+        }
+    }
+
     /** A press on an object: it may become a hold. */
-    void takeUp(int hand) {
-        holdable = hit(pressHit); holding = felt = sized = false; holder = hand; takeWait = 0; ia.objectHeld = holdable;
+    void takeUp(int hand, bool holds) {
+        holdable = holds && hit(pressHit); holding = felt = sized = false; holder = hand; takeWait = 0; ia.objectHeld = holdable;
         holdObj = (int)number(pressHit, "obj"); holdInst = (int)number(pressHit, "inst"); holdHeight = (float)number(pressHit, "point", 2);
         holdPoint = v3((float)number(pressHit, "point", 0), (float)number(pressHit, "point", 1), holdHeight);
     }
@@ -131,7 +230,9 @@ struct App {
         if ((takeWait -= dt) > 0) return;
         takeWait = 0.1f;
         int kind = orca_ar_movable(holdObj, holdInst) ? 2 : 0;
-        if (!ia.freeHands[holder].near) { ray(pressO, pressD); kind = orca_ar_drag_start(); }
+        const int touching = kind;
+        if (!ia.freeHands[holder].near || orca_ar_tool() == ORCA_AR_PLACING) { ray(pressO, pressD); kind = orca_ar_drag_start(); }   // a handle goes first
+        if (ia.freeHands[holder].near && kind != 1) kind = touching;
         if (kind == 1 && pressed) { dragging = true; hold.cancel(); letGo(); return; }
         if (kind == 0) { if (!selectSent) { selectSent = true; room(Grab, pressHit); } return; }
         double mn[3], mx[3];
@@ -154,6 +255,7 @@ struct App {
 
     /** Every frame, after pointer(). */
     void hands(float dt) {
+        moveWork(); showBrush();
         const float view = ia.model.scale * 1000; const Pose inv = inverse(ia.model); ar::GrabHand g[2];
         for (int i = 0; i < 2; ++i) {
             const Interaction::FreeHand& f = ia.freeHands[i];
@@ -231,7 +333,7 @@ struct App {
         };
         ia.host.draw = [this](const M4& v, const M4&, const EyeView& e, float, float) { drawScene(v, e); };
         ia.onViewport = [this](int action, V3 o, V3 d, float) { pointer(action, o, d); };
-        ia.onNear = [this](V3 at) { return hit(touched(at)); };
+        ia.onNear = [this](V3 at) { return nearWork(at); };
         ia.onHands = [this](float dt) { hands(dt); };
         ia.onContextMenu = [this](V3 o, V3 d) { contextMenu(o, d); };
         ia.onPanelPointer = [this](int action, float x, float y) {
@@ -297,7 +399,7 @@ struct App {
     void editIn(bool window) {
         if (window == ia.inWindow) return;
         if (holding) orca_ar_preview_selection(nullptr);
-        hold.cancel(); if (dragging) pointer(5, V3{}, V3{});
+        endWork(); hold.cancel(); if (dragging) pointer(5, V3{}, V3{});
         letGo(); pressed = dragging = false; ia.inWindow = window; viewStale = true;
         orca_ar_window(window, viewW, viewH);
         env->CallVoidMethod(gActivity, mEditing, (jboolean)window);

@@ -1,0 +1,517 @@
+diff --git a/mobile/core/src/GizmoCommands.cpp b/mobile/core/src/GizmoCommands.cpp
+index 12d62d1..1924ea5 100644
+--- a/mobile/core/src/GizmoCommands.cpp
++++ b/mobile/core/src/GizmoCommands.cpp
+@@ -943,6 +943,7 @@ json set_gizmo(const json &a)
+     std::string n = a.value("name", std::string());
+     auto it = names.find(n);
+     Gizmos::get().set_active(it != names.end() ? it->second : std::string());
++    Gizmos::get().set_tool(n);
+     auto pit = paints.find(n);
+     if ((pit != paints.end() ? pit->second : std::string()) != Painter::get().kind()) Painter::get().set_kind(pit != paints.end() ? pit->second : std::string());
+     texture_disp_open(n == "Texture displacement");   // GLGizmoTextureDisplacement: its layer stack and preview (TextureDisp.cpp)
+diff --git a/mobile/core/src/Gizmos.cpp b/mobile/core/src/Gizmos.cpp
+index ef5c853..1f75709 100644
+--- a/mobile/core/src/Gizmos.cpp
++++ b/mobile/core/src/Gizmos.cpp
+@@ -866,6 +866,47 @@ void Gizmos::set_cut_plane(const Vec3d &center, const Transform3d &rotation)
+     m_cut.rotation = rotation;
+ }
+ 
++bool Gizmos::cut_near(const Vec3d &at, double reach)
++{
++    std::lock_guard<std::mutex> l(m_mutex);
++    if (m_active != "cut" || !m_cut.valid || m_cut_edit.editing) return false;
++    const Vec3d p = m_cut.rotation.linear().transpose() * (at - m_cut.center);   // the drawn plate is a square, 1.5 radius to its corners
++    const double half = 1.5 * m_cut.radius / std::sqrt(2.) + reach;
++    return std::abs(p.z()) < reach && std::abs(p.x()) < half && std::abs(p.y()) < half;
++}
++
++void Gizmos::cut_hold(int action, const Transform3d &hand)
++{
++    std::lock_guard<std::mutex> l(m_mutex);
++    if (m_active != "cut" || !m_cut.valid || m_cut_edit.editing) return;
++    auto take = [&] { m_cut_held.hand = hand; m_cut_held.rotation = m_cut.rotation; m_cut_held.center = m_cut.center; };
++    if (action == 0) { m_cut_held.moving = false; take(); return; }
++    if (action != 1) return;
++    const Transform3d by = hand * m_cut_held.hand.inverse();
++    if (!m_cut_held.moving) {
++        // a hand that only holds it does not move it: 4 mm of the plane where the hand is, or 4 degrees
++        if ((hand.translation() - m_cut_held.hand.translation()).norm() < 4. && Eigen::AngleAxisd(by.rotation()).angle() < 4. * PI / 180.) return;
++        m_cut_held.moving = true;
++        take();
++        return;
++    }
++    Eigen::Matrix3d r = by.rotation() * m_cut_held.rotation.linear();
++    Vec3d n = r.col(2).normalized();
++    for (int k = 0; k < 3; ++k)                                       // nearly straight: straight
++        if (std::abs(n[k]) > std::cos(4. * PI / 180.)) {
++            const Vec3d axis = n[k] > 0 ? Vec3d(Vec3d::Unit(k)) : Vec3d(-Vec3d::Unit(k));
++            r = Eigen::Quaterniond::FromTwoVectors(n, axis).toRotationMatrix() * r;
++            n = axis;
++        }
++    // the plate stays centred on the object, and cuts it
++    const Vec3d  half = 0.5 * m_cut.box.size();
++    const double most = std::max(0., half.dot(n.cwiseAbs()) - 0.05);
++    const double at   = std::clamp(n.dot(by * m_cut_held.center - m_cut.bb_center), -most, most);
++    m_cut.center   = m_cut.bb_center + n * at;
++    m_cut.rotation = Transform3d::Identity();
++    m_cut.rotation.linear() = r;
++}
++
+ void Gizmos::reset_cut_plane()
+ {
+     std::lock_guard<std::mutex> l(m_mutex);
+diff --git a/mobile/core/src/Gizmos.hpp b/mobile/core/src/Gizmos.hpp
+index a2373e7..9da1ddc 100644
+--- a/mobile/core/src/Gizmos.hpp
++++ b/mobile/core/src/Gizmos.hpp
+@@ -31,6 +31,13 @@ public:
+ 
+     void               set_active(const std::string &name);   // "", "move", "rotate", "scale", "flatten"
+     std::string        active();
++    // the open tool by its toolbar name, also the ones that are not this class's ("Color painting", "Measure"; "": none)
++    void               set_tool(const std::string &name) { std::lock_guard<std::mutex> l(m_mutex); m_tool_name = name; }
++    std::string        tool() { std::lock_guard<std::mutex> l(m_mutex); return m_tool_name; }
++    // AR: a hand on the cut plane. near: within `reach` of it, over the object; hold: 0 take, 1 move, 2 let go, with the
++    // hand's rigid pose (world, mm). The plane follows the hand, straightens when it is nearly straight, and stays in the object.
++    bool               cut_near(const Slic3r::Vec3d &at, double reach);
++    void               cut_hold(int action, const Slic3r::Transform3d &hand);
+     void               set_ui_scale(float s) { m_ui_scale = s; }
+     float              ui_scale() const { return m_ui_scale; }
+     double inv_zoom(const Camera &cam) const;   // GLGizmoBase::INV_ZOOM: world units per pixel at the target
+@@ -136,7 +143,8 @@ private:
+     EmbossRing   m_ring;
+ 
+     std::mutex   m_mutex;
+-    std::string  m_active;
++    std::string  m_active, m_tool_name;
++    struct { bool moving{false}; Slic3r::Transform3d hand, rotation; Slic3r::Vec3d center; } m_cut_held;
+     float        m_ui_scale{1};
+     Drag         m_drag;
+     SelBox       m_box;          // cached for m_box_revision
+diff --git a/mobile/core/src/Painter.cpp b/mobile/core/src/Painter.cpp
+index 7ae327d..7141c05 100644
+--- a/mobile/core/src/Painter.cpp
++++ b/mobile/core/src/Painter.cpp
+@@ -49,17 +49,9 @@ std::string Painter::kind()
+     return m_kind;
+ }
+ 
+-bool Painter::active()
+-{
+-    std::lock_guard<std::mutex> l(m_mutex);
+-    return !m_kind.empty() && m_obj >= 0;
+-}
++bool Painter::active() { return m_painted >= 0; }
+ 
+-int Painter::object()
+-{
+-    std::lock_guard<std::mutex> l(m_mutex);
+-    return m_kind.empty() ? -1 : m_obj;
+-}
++int Painter::object() { return m_painted; }   // no lock: the drawing thread asks while a stroke is computed
+ 
+ void Painter::set_kind(const std::string &kind)
+ {
+@@ -88,6 +80,8 @@ void Painter::set_kind(const std::string &kind)
+     m_stroking = false;
+     // GLGizmoMmuSegmentation / FuzzySkin / Seam: the tools they offer, the brush as the default
+     m_tool = "circle";
++    m_painted = -1;
++    m_ray_held = m_has_ray = false;
+     if (!kind.empty()) load();
+     m_up = kind.empty() ? Vec3f::UnitZ() : tilt_up_direction();
+     // GLGizmoFdmSupports::on_render_input_window: the highlight starts at get_selection_support_threshold_angle
+@@ -119,10 +113,12 @@ void Painter::load()
+     Plater &p = Plater::get();
+     const Model &m = p.model();
+     m_obj = -1;
++    m_painted = -1;
+     if (p.selection.empty()) return;
+     const SelItem &s = *p.selection.begin();
+     if (s.obj < 0 || s.obj >= int(m.objects.size())) return;
+     m_obj = s.obj;
++    if (!m_kind.empty()) m_painted = m_obj;
+     m_inst = std::max(0, s.inst);
+     const ModelObject *mo = m.objects[m_obj];
+     const std::vector<ColorRGBA> colors = state_colors();
+@@ -133,6 +129,8 @@ void Painter::load()
+         part.vol = vi;
+         part.mesh = mv->mesh_ptr();
+         part.selector = std::make_unique<SelectorPatch>(*part.mesh);
++        part.tree = std::make_shared<const AABBTreeIndirect::Tree3f>(
++            AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(part.mesh->its.vertices, part.mesh->its.indices));
+         part.matrix = mo->instances[m_inst]->get_matrix() * mv->get_matrix();
+         const FacetsAnnotation &fa = facets(*const_cast<ModelVolume *>(mv));
+         // MMU: up to the filament count; the rest stays as they are. A texture layer's mask has the one state
+@@ -243,39 +241,39 @@ json Painter::state()
+ // update_raycast_cache: the closest hit over the model parts, in the part's mesh coordinates
+ bool Painter::raycast(const Camera &cam, double px, double py, int &part, Vec3f &hit, int &facet)
+ {
+-    Vec3d o, d;
+-    cam.ray(px, py, o, d);
+-    double best = 1e30;
+-    part = -1;
++    Ray r;
++    cam.ray(px, py, r.o, r.d);
++    r.d.normalize();
++    Hit h;
++    if (!raycast(r, h)) { part = -1; return false; }
++    part = h.part; hit = h.hit; facet = h.facet;
++    return true;
++}
++
++bool Painter::raycast(const Ray &r, Hit &h)
++{
++    double best = r.to;
++    h.part = -1;
+     Vec3d cut_n;
+     double cut_d;
+     const bool cut_on = Viewport::get().clipping_plane(cut_n, cut_d);   // the clipped part is not painted
++    std::vector<igl::Hit<float>> hits;
+     for (int i = 0; i < int(m_parts.size()); ++i) {
+         const Part &p = m_parts[i];
+         const Transform3d inv = p.matrix.inverse();
+-        const Vec3d lo = inv * o, ld = inv.linear() * d;
+-        const auto &its = p.mesh->its;
+-        for (int f = 0; f < int(its.indices.size()); ++f) {
+-            const Vec3d a = its.vertices[its.indices[f][0]].cast<double>(), b = its.vertices[its.indices[f][1]].cast<double>(),
+-                        c = its.vertices[its.indices[f][2]].cast<double>();
+-            Vec3d e1 = b - a, e2 = c - a, pv = ld.cross(e2);
+-            double det = e1.dot(pv);
+-            if (std::abs(det) < 1e-12) continue;
+-            Vec3d tv = lo - a;
+-            double u = tv.dot(pv) / det;
+-            if (u < 0 || u > 1) continue;
+-            Vec3d q = tv.cross(e1);
+-            double v = ld.dot(q) / det;
+-            if (v < 0 || u + v > 1) continue;
+-            double t = e2.dot(q) / det;
+-            if (t <= 0) continue;
+-            const Vec3d world = p.matrix * Vec3d(lo + t * ld);
+-            if (cut_on && cut_n.dot(world) > cut_d) continue;
+-            double tw = (world - o).norm();
+-            if (tw < best) { best = tw; part = i; hit = Vec3d(lo + t * ld).cast<float>(); facet = f; }
++        const Vec3d lo = inv * r.o, ld = inv.linear() * r.d;           // not normalized: t stays a distance in the world
++        hits.clear();
++        AABBTreeIndirect::intersect_ray_all_hits(p.mesh->its.vertices, p.mesh->its.indices, *p.tree, lo, ld, hits);
++        for (const igl::Hit<float> &x : hits) {                       // sorted by t
++            if (x.t <= r.from) continue;
++            if (x.t >= best) break;
++            if (cut_on && cut_n.dot(r.o + double(x.t) * r.d) > cut_d) continue;
++            best = x.t;
++            h = {i, Vec3d(lo + double(x.t) * ld).cast<float>(), x.id};
++            break;
+         }
+     }
+-    return part >= 0;
++    return h.part >= 0;
+ }
+ 
+ EnforcerBlockerType Painter::new_state() const
+@@ -306,7 +304,6 @@ void Painter::apply(const Camera &cam, double px, double py, bool first)
+             positions.emplace_back(m_last);
+         }
+     }
+-    struct Hit { int part; Vec3f hit; int facet; };
+     std::vector<Hit> hits;
+     for (const Vec2d &mp : positions) {
+         Hit h;
+@@ -315,6 +312,101 @@ void Painter::apply(const Camera &cam, double px, double py, bool first)
+     }
+     m_has_last = false;
+     if (hits.empty()) return;
++    const Vec3d eye = cam.eye();
++    paint(hits, &eye);
++    m_last = mouse;
++    m_has_last = true;
++}
++
++void Painter::ray_stroke(int action, const Ray &ray)
++{
++    if (action == 2) {
++        bool on;
++        {
++            std::lock_guard<std::mutex> l(m_mutex);
++            on = m_stroking;
++            m_ray_held = m_has_ray = false;
++        }
++        if (on) stroke_end();
++        return;
++    }
++    std::lock_guard<std::mutex> l(m_mutex);
++    if (m_kind.empty() || m_parts.empty() || m_tool == "gap_fill") return;
++    if (action == 0) { m_ray_held = true; m_has_ray = false; }
++    if (!m_ray_held || (m_stroking && (m_tool == "fill" || m_tool == "smart_fill" || m_tool == "pointer"))) return;   // fills act once
++    Ray r = ray;
++    if (m_stroking && brush() && (m_vertical_only || m_horizontal_only)) {
++        const double flat = r.d.head<2>().norm(), first = m_ray_first.d.head<2>().norm();
++        if (m_vertical_only) { r.o.head<2>() = m_ray_first.o.head<2>(); if (first > 1e-6) r.d.head<2>() = m_ray_first.d.head<2>() * (flat / first); }
++        else { r.o.z() = m_ray_first.o.z(); if (first > 1e-6) r.d.z() = m_ray_first.d.z() * flat / first; }
++        r.d.normalize();
++    }
++    Hit h;
++    if (!raycast(r, h)) { m_has_ray = false; return; }               // it may come (back) onto the object
++    const Vec3d at = m_parts[h.part].matrix * h.hit.cast<double>();
++    // the brush's path must have a length: the shape between two equal points takes in whole faces
++    if (m_has_ray && brush() && (at - m_ray_hit).norm() < 0.02) return;
++    std::vector<Hit> hits{h};
++    if (m_has_ray && brush()) {
++        // the way from the last place, so a fast hand leaves no gaps
++        const int n = std::clamp(int(std::ceil((at - m_ray_hit).norm() / std::max(0.4, double(m_cursor_radius)))), 1, 64);
++        for (int k = 1; k <= n; ++k) {
++            const double t = double(k) / n;
++            const Ray b{r.o + t * (m_ray.o - r.o), Vec3d(r.d + t * (m_ray.d - r.d)).normalized(), r.from + t * (m_ray.from - r.from), r.to + t * (m_ray.to - r.to)};
++            Hit x;
++            if (!raycast(b, x)) break;
++            if (x.part == hits.back().part && (m_parts[x.part].matrix.linear() * (x.hit - hits.back().hit).cast<double>()).norm() < 0.02) continue;
++            hits.push_back(x);
++        }
++    }
++    if (!m_stroking) { m_stroking = true; m_ray_first = r; }
++    paint(hits, nullptr);
++    m_ray = r;
++    m_ray_hit = at;
++    m_has_ray = true;
++}
++
++double Painter::painted_area()
++{
++    std::lock_guard<std::mutex> l(m_mutex);
++    double area = 0;
++    for (const Part &p : m_parts)
++        for (int st = 1; st <= int(EnforcerBlockerType::ExtruderMax); ++st) {
++            if (!p.selector->has_facets(EnforcerBlockerType(st))) continue;
++            const indexed_triangle_set its = p.selector->get_facets(EnforcerBlockerType(st));
++            for (const Vec3i32 &f : its.indices) {
++                const Vec3d a = p.matrix * its.vertices[f[0]].cast<double>(), b = p.matrix * its.vertices[f[1]].cast<double>(), c = p.matrix * its.vertices[f[2]].cast<double>();
++                area += 0.5 * (b - a).cross(c - a).norm();
++            }
++        }
++    return area;
++}
++
++int Painter::ray_brush(const Ray &r, Vec3d &at, Vec3d &normal, double &radius)
++{
++    std::unique_lock<std::mutex> l(m_mutex, std::try_to_lock);
++    if (!l.owns_lock()) return 2;
++    Hit h;
++    if (m_kind.empty() || m_parts.empty() || !raycast(r, h)) return 0;
++    at     = m_parts[h.part].matrix * h.hit.cast<double>();
++    normal = this->normal(h);
++    radius = brush() ? m_cursor_radius : 0.;
++    return normal.allFinite() ? 1 : 0;
++}
++
++Vec3d Painter::normal(const Hit &h) const
++{
++    const Part &p = m_parts[h.part];
++    const auto &its = p.mesh->its;
++    Vec3d v[3];
++    for (int k = 0; k < 3; ++k) v[k] = p.matrix * its.vertices[its.indices[h.facet][k]].cast<double>();
++    Vec3d n = (v[1] - v[0]).cross(v[2] - v[0]);
++    if (p.matrix.linear().determinant() < 0) n = -n;   // mirrored
++    return n.norm() > 0 ? Vec3d(n.normalized()) : Vec3d(Vec3d::UnitZ());
++}
++
++void Painter::paint(const std::vector<Hit> &hits, const Vec3d *eye)
++{
+     const EnforcerBlockerType state = new_state();
+     Vec3d cut_n;
+     double cut_d;
+@@ -331,7 +423,17 @@ void Painter::apply(const Camera &cam, double px, double py, bool first)
+             const float offset = float((p.matrix.inverse() * Vec3d(cut_n * cut_d)).dot(n));
+             clp = TriangleSelector::ClippingPlane({float(n.x()), float(n.y()), float(n.z()), offset});
+         }
+-        const Vec3f camera_pos = (p.matrix.inverse() * cam.eye()).cast<float>();
++        Vec3d from;
++        if (eye) from = *eye;
++        else {   // over the surface; around an edge, between its two faces
++            Vec3d n = normal(hits[i]);
++            if (i + 1 < hits.size()) {
++                const Vec3d both = n + normal(hits[i + 1]);
++                if (both.norm() > 0.1) n = both.normalized();
++            }
++            from = p.matrix * hits[i].hit.cast<double>() + 1000. * n;
++        }
++        const Vec3f camera_pos = (p.matrix.inverse() * from).cast<float>();
+         if (m_tool == "fill" || m_tool == "smart_fill" || m_tool == "pointer") {
+             // seed_fill_select_triangles / bucket_fill_select_triangles, applied at once on a tap
+             if (m_tool == "smart_fill")
+@@ -359,8 +461,6 @@ void Painter::apply(const Camera &cam, double px, double py, bool first)
+         if (m_tool == "fill" || m_tool == "smart_fill" || m_tool == "pointer") break;
+     }
+     for (int t : touched) rebuild_drawn(m_parts[t]);
+-    m_last = mouse;
+-    m_has_last = true;
+ }
+ 
+ bool Painter::stroke_begin(const Camera &cam, double px, double py)
+@@ -390,11 +490,11 @@ void Painter::stroke_move(const Camera &cam, double px, double py)
+ // GLGizmoFdmSupports / Seam / MmuSegmentation / FuzzySkin::update_model_object
+ void Painter::stroke_end()
+ {
+-    std::lock_guard<std::mutex> l(m_mutex);
++    std::unique_lock<std::recursive_mutex> core(Core::get().mutex);   // before the painter's own: commands hold it and ask the painter
++    std::unique_lock<std::mutex> l(m_mutex);
+     if (!m_stroking) return;
+     m_stroking = false;
+     m_has_last = false;
+-    std::unique_lock<std::recursive_mutex> core(Core::get().mutex);
+     Plater &p = Plater::get();
+     Model &m = p.model();
+     if (m_obj < 0 || m_obj >= int(m.objects.size())) return;
+@@ -415,11 +515,13 @@ void Painter::stroke_end()
+             std::lock_guard<std::recursive_mutex> lk(Core::get().mutex);
+             texture_disp_changed();
+         });
++        l.unlock();
+         if (updated) p.changed();
+         return;
+     }
+     if (updated) {
+         mo->invalidate_bounding_box();
++        l.unlock();
+         core.unlock();
+         p.changed();
+     }
+@@ -655,8 +757,16 @@ void Painter::gap_fill()
+ 
+ void Painter::render(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj)
+ {
+-    std::lock_guard<std::mutex> l(m_mutex);
+-    if (m_kind.empty()) return;
++    // a stroke may be computing in its own thread: then what was drawn last is drawn again, without waiting
++    std::unique_lock<std::mutex> l(m_mutex, std::try_to_lock);
++    const bool own = l.owns_lock();
++    if (own) {
++        m_shown.clear();
++        if (m_kind.empty()) return;
++        for (const Part &p : m_parts) m_shown.push_back({p.vol, p.matrix, p.drawn, p.others});
++        m_shown_slope = m_kind == "support"; m_shown_wireframe = m_wireframe; m_shown_angle = m_highlight_angle; m_shown_up = m_up;
++    } else if (m_shown.empty() || !active())
++        return;
+     GLuint prog = gl::orca_program("mm_gouraud");
+     if (!prog) return;
+     glUseProgram(prog);
+@@ -668,11 +778,11 @@ void Painter::render(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj)
+     double cut_d;
+     if (Viewport::get().clipping_plane(cut_n, cut_d)) glUniform4f(U("clipping_plane"), float(-cut_n.x()), float(-cut_n.y()), float(-cut_n.z()), float(cut_d));
+     else glUniform4f(U("clipping_plane"), 0.f, 0.f, 1.f, FLT_MAX);
+-    glUniform1i(U("show_wireframe"), m_wireframe ? 1 : 0);
++    glUniform1i(U("show_wireframe"), m_shown_wireframe ? 1 : 0);
+     // GLGizmoFdmSupports uses the canvas slope while open; the other painters do not
+-    glUniform1i(U("slope.actived"), m_kind == "support" ? 1 : 0);
+-    glUniform1f(U("slope.normal_z"), -std::cos(float(Geometry::deg2rad(double(m_highlight_angle)))));
+-    glUniform3f(U("slope.up_direction"), m_up.x(), m_up.y(), m_up.z());
++    glUniform1i(U("slope.actived"), m_shown_slope ? 1 : 0);
++    glUniform1f(U("slope.normal_z"), -std::cos(float(Geometry::deg2rad(double(m_shown_angle)))));
++    glUniform3f(U("slope.up_direction"), m_shown_up.x(), m_shown_up.y(), m_shown_up.z());
+     glEnable(GL_DEPTH_TEST);
+     glEnable(GL_CULL_FACE);
+     glCullFace(GL_BACK);
+@@ -710,15 +820,15 @@ void Painter::render(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj)
+         }
+         return it->second;
+     };
+-    if (!m_dead_textures.empty()) { glDeleteTextures(GLsizei(m_dead_textures.size()), m_dead_textures.data()); m_dead_textures.clear(); }
++    if (own && !m_dead_textures.empty()) { glDeleteTextures(GLsizei(m_dead_textures.size()), m_dead_textures.data()); m_dead_textures.clear(); }
+     // render_shaded_preview_mesh: the Fast view's shaded relief in place of the textured part (the first model part)
+-    const bool shaded = !m_parts.empty() && m_shader_meshes.count("shaded") && !m_stroking;
++    const bool shaded = own && !m_parts.empty() && m_shader_meshes.count("shaded") && !m_stroking;
+     if (shaded) {
+         draw_shader_mesh("shaded", view, proj, m_parts.front().matrix);
+         glUseProgram(prog);
+     }
+-    for (const Part &part : m_parts) {
+-        if (shaded && &part == &m_parts.front()) continue;
++    for (const Shown &part : m_shown) {
++        if (shaded && &part == &m_shown.front()) continue;
+         const Eigen::Matrix4f model = part.matrix.matrix().cast<float>();
+         const Eigen::Matrix4f vm = view * model;
+         const Eigen::Matrix3f nm = view.block<3, 3>(0, 0) * model.block<3, 3>(0, 0).inverse().transpose();
+@@ -733,7 +843,7 @@ void Painter::render(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj)
+         // GLGizmoTextureDisplacement::render_painter_gizmo: the displaced preview in place of the part; the selector's
+         // highlight over it (depth biased) only while a stroke is on
+         // under the checker / distortion overlay the undisplaced part is drawn (render_painter_gizmo: use_true_preview)
+-        const bool preview = m_preview && part.vol == m_preview_vol && !m_shader_meshes.count("uvcheck");
++        const bool preview = own && m_preview && part.vol == m_preview_vol && !m_shader_meshes.count("uvcheck");
+         if (preview) {
+             Gpu &g = upload(m_preview);
+             glBindVertexArray(g.vao);
+@@ -770,6 +880,7 @@ void Painter::render(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj)
+         if (left_handed) glFrontFace(GL_CCW);
+     }
+     glBindVertexArray(0);
++    if (!own) return;
+     // render_uvcheck_mesh: the checker / distortion over the painted patch, pulled toward the camera
+     if (!m_parts.empty() && m_shader_meshes.count("uvcheck")) {
+         glEnable(GL_POLYGON_OFFSET_FILL);
+diff --git a/mobile/core/src/Painter.hpp b/mobile/core/src/Painter.hpp
+index 9d5f09a..8a67d3e 100644
+--- a/mobile/core/src/Painter.hpp
++++ b/mobile/core/src/Painter.hpp
+@@ -17,7 +17,9 @@
+ #include "libslic3r/Model.hpp"
+ #include "libslic3r/TriangleMesh.hpp"
+ #include "libslic3r/TriangleSelector.hpp"
++#include <atomic>
+ #include "SelectorPatch.hpp"
++#include "libslic3r/AABBTreeIndirect.hpp"
+ 
+ namespace orca {
+ 
+@@ -43,6 +45,14 @@ public:
+     bool           stroke_begin(const Camera &cam, double px, double py);
+     void           stroke_move(const Camera &cam, double px, double py);
+     void           stroke_end();   // writes the facets back to the model (with an undo snapshot)
++    // AR: a brush in the room. It paints where its ray (world, mm; d of length 1) meets the object between two distances:
++    // near a fingertip, or anywhere along a controller's ray. The surface between two moves is painted too. Slow on a large
++    // model, so call ray_stroke (0 begin, 1 move, 2 end) from a thread of its own, not the one that draws.
++    struct Ray { Slic3r::Vec3d o, d; double from{0}, to{1e30}; };
++    void           ray_stroke(int action, const Ray &r);
++    // where that ray would paint, for the brush's outline (radius 0: a tool without a size). 0 nowhere, 1 there, 2 busy
++    int            ray_brush(const Ray &r, Slic3r::Vec3d &at, Slic3r::Vec3d &normal, double &radius);
++    double         painted_area();   // of every state, mm2 on the plate
+     void           erase_all();
+     void           gap_fill();   // GLGizmoMmuSegmentation's "Apply" of the gap fill tool
+ 
+@@ -95,6 +105,7 @@ private:
+     {
+         int                                     vol;
+         std::shared_ptr<const Slic3r::TriangleMesh> mesh;      // the volume mesh (TriangleSelector keeps a pointer)
++        std::shared_ptr<const Slic3r::AABBTreeIndirect::Tree3f> tree;   // over it, for the rays
+         std::unique_ptr<SelectorPatch>              selector;
+         Slic3r::Transform3d                     matrix;         // world = instance * volume
+         std::vector<std::pair<Slic3r::ColorRGBA, std::shared_ptr<const Slic3r::TriangleMesh>>> drawn;   // per state
+@@ -104,13 +115,29 @@ private:
+     void   load();                       // selectors from the model (core lock held)
+     void   rebuild_drawn(Part &p);
+     bool   raycast(const Camera &cam, double px, double py, int &part, Slic3r::Vec3f &hit, int &facet);
++    struct Hit { int part; Slic3r::Vec3f hit; int facet; };
++    Slic3r::Vec3d normal(const Hit &h) const;   // of the surface there, in the world, length 1
++    bool   raycast(const Ray &r, Hit &h);
+     void   apply(const Camera &cam, double px, double py, bool first);
++    // hits: newest first, a path back to the last one. eye: the brush is round as seen from there; null: round on the surface
++    void   paint(const std::vector<Hit> &hits, const Slic3r::Vec3d *eye);
++    bool   brush() const { return m_tool == "circle" || m_tool == "sphere"; }
+     Slic3r::EnforcerBlockerType new_state() const;
+     std::vector<Slic3r::ColorRGBA> state_colors() const;
+ 
+     std::mutex          m_mutex;
+     std::string         m_kind;
+     int                 m_obj{-1}, m_inst{0};
++    std::atomic<int>    m_painted{-1};       // object(), readable while a stroke is computed
++    Ray                 m_ray, m_ray_first;  // of a ray_stroke: the last one that hit, and the first
++    Slic3r::Vec3d       m_ray_hit{0, 0, 0};
++    bool                m_ray_held{false}, m_has_ray{false};
++    // GL thread: what render() draws, kept while a stroke holds the lock
++    struct Shown { int vol; Slic3r::Transform3d matrix; std::vector<std::pair<Slic3r::ColorRGBA, std::shared_ptr<const Slic3r::TriangleMesh>>> drawn; std::shared_ptr<const Slic3r::TriangleMesh> others; };
++    std::vector<Shown>  m_shown;
++    bool                m_shown_slope{false}, m_shown_wireframe{false};
++    float               m_shown_angle{0};
++    Slic3r::Vec3f       m_shown_up{0, 0, 1};
+     std::vector<Part>   m_parts;
+     // the panel (GLGizmoPainterBase members)
+     std::string         m_tool{"circle"};
