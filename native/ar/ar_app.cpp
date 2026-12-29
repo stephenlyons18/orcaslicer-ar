@@ -99,6 +99,7 @@ struct App {
         c.distance = eyeDistance; c.mm_per_px = eyeDistance * kPixelAngle;
         const auto t0 = std::chrono::steady_clock::now();
         if (srgbControl) glDisable(GL_FRAMEBUFFER_SRGB_EXT);          // the engine's colours are already encoded
+        orca_ar_show_volume(ia.volume);
         orca_ar_draw_eye(&c, e.index == 0);
         if (srgbControl) glEnable(GL_FRAMEBUFFER_SRGB_EXT);
         const float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -184,6 +185,14 @@ struct App {
         return true;
     }
 
+    // another printer's bed, or another plate, takes the place of the last one: their origins differ (a corner, or the middle)
+    void keepPlace() {
+        static V3 last; static bool had = false; const V3 c = v3((plateMin.x + plateMax.x) / 2, (plateMin.y + plateMax.y) / 2, 0);
+        if (!havePlate || ia.grabbing()) return;
+        if (had && !headset.needsPlacement && len(c - last) > 1e-3f) ia.recentre(last, c);
+        last = c; had = true;
+    }
+
     // where the plate came to rest, for the log (tests/sim_scenarios.py reads it)
     void where() {
         static Pose said; const V3 c = apply(ia.model, (plateMin + plateMax) * 0.5f), x = rotate(ia.model.rot, {1, 0, 0}); const Pose now{c, ia.model.rot, ia.model.scale};
@@ -207,7 +216,7 @@ struct App {
         while (ok && gRun && !quit) {
             headset.pollEvents(&quit);
             if (env->CallBooleanMethod(gActivity, mUpdate)) ia.panelChanged(renderer);
-            if (headset.running()) { headset.frame(ia, renderer); where(); stats(); }
+            if (headset.running()) { headset.frame(ia, renderer); keepPlace(); where(); stats(); }
             else std::this_thread::sleep_for(std::chrono::milliseconds(10));
             if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); }
         }

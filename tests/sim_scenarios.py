@@ -5,9 +5,8 @@
     tools/sim.sh test grab vr            only the scenarios / headsets named
 
 Each headset starts the app once. A scenario fails on a wrong result, a crash, or anything the OpenXR specification forbids.
-It says nothing about speed or feel on a real headset. The app must have a printer: scenario "wizard" sets one up (it clears
-the app's data, so it only runs when named)."""
-import argparse, math, os, re, sys, time
+It says nothing about speed or feel on a real headset. The app gets its settings from here (PRINTERS), as after its wizard."""
+import argparse, json, math, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 from sim import Sim
 
@@ -16,6 +15,8 @@ NEEDS = {"hands": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "g
 LACKS = {"vr": {"hands", "grip"}}         # its controllers have a trigger and a menu button, nothing else
 MENU = {"blend": "primary/click"}         # the button that is "menu" there
 FLOOR = {"vr": 1.6}                       # without a floor level the app counts heights from the head at the start
+# in the order of the app's list; the bed's model from front to back in mm (its STL file)
+PRINTERS = (("Anycubic", "Anycubic Predator", 384), ("BBL", "Bambu Lab A1", 276), ("BBL", "Bambu Lab A1 mini", 197))
 ACTIVITY = Sim.PACKAGE + "/org.orcaport.mobile.ar.ArActivity"
 
 
@@ -32,9 +33,17 @@ class App(Sim):
         super().__init__(adb); self.headset, self.out = headset, out
 
     def start(self):
-        self.adb("shell", "am", "force-stop", self.PACKAGE); self.adb("shell", "setprop", "debug.orcasim.device", self.headset)
+        self.adb("root"); self.adb("wait-for-device"); self.adb("shell", "am", "force-stop", self.PACKAGE); self.settings(); self.adb("shell", "setprop", "debug.orcasim.device", self.headset)
         self.adb("logcat", "-c"); self.adb("shell", "am", "start", "-n", ACTIVITY); self.connect(30); self.wait(self.plate, 60, "the plate")
         self.ready()
+
+    def settings(self):
+        """What the wizard leaves behind: three printers, the A1 chosen."""
+        c = {"header": "OrcaSlicer 2.5.0-dev", "firstguide": {"finish": True}, "app": {"region": "North America", "show_hints": False},
+             "models": [{"vendor": v, "model": m, "nozzle_diameter": "0.4"} for v, m, _ in PRINTERS], "presets": {"machine": "Bambu Lab A1 0.4 nozzle", "filaments": None}}
+        d = f"/data/data/{self.PACKAGE}/files/OrcaSlicer"; who = self.adb("shell", f"stat -c %u /data/data/{self.PACKAGE}").strip()
+        subprocess.run([self.adb_exe, "-s", self.SERIAL, "shell", "-T", f"mkdir -p {d}; cat > {d}/OrcaSlicer.conf; chown -R {who}:{who} /data/data/{self.PACKAGE}/files; restorecon -R /data/data/{self.PACKAGE}/files"],
+                       input=json.dumps(c).encode(), check=True)
 
     def ready(self):
         """Loaded, no dialog in the way."""
@@ -90,13 +99,22 @@ def placed(s):
     check(w[2] < z - 0.2 and w[1] > y + 0.3, f"the panel {w} is not behind and above the plate")
 
 
-def bed_size(s):
-    """The bed is as large as the printer's: 256 mm for the A1, measured in a picture from straight above."""
+def bed_depth(s, name):
+    """From front to back in mm, measured in a picture from straight above."""
     x, y, z = s.plate()[:3]; s.at("L", (-1, 1, 0.5)); s.at("R", (1, 1, 0.5)); s.aim("L", (-1, 0, 1)); s.aim("R", (1, 0, 1)); up = 0.45
-    s.head(x + 0.0315, y + up, z, 0, -math.pi / 2); s.frames(5); s.shot(f"{s.out}/{s.headset}-bed.png", step=2); w, h, d = s.picture; l, r, u, b = map(math.tan, s.FOV)
+    s.head(x + 0.0315, y + up, z, 0, -math.pi / 2); s.frames(5); s.shot(f"{s.out}/{s.headset}-{name}.png", step=2); w, h, d = s.picture; l, r, u, b = map(math.tan, s.FOV)
     def across(line): return sum(abs(d[k] - d[k + 2]) < 22 and d[k] > 60 for k in line)                       # the bed is grey, the floor is wood
-    mid = int(b / (u + b) * h) + int(h * 0.02); mm = across([(mid * w + i) * 4 for i in range(w)]) / w * (l + r) * up * 1000
-    check(abs(mm - 258) < 8, f"the bed is {mm:.0f} mm wide in the room, the A1's sheet is 258"); s.controllers(); s.head()
+    mid = int((l / (l + r) + 0.02) * w); mm = across([(i * w + mid) * 4 for i in range(h)]) / h * (u + b) * up * 1000
+    s.controllers(); s.head(); return mm
+
+
+def beds(s):
+    """Each printer's own bed, at its real size, in the place of the one before."""
+    a = s.plate()
+    for row, (_, name, deep) in list(enumerate(PRINTERS))[::2] + [(1, PRINTERS[1])]:
+        s.face(); s.tap(0.15, 0.23); time.sleep(1.2); s.tap(0.42, 0.204 + 0.048 * row); time.sleep(2.5); s.ready()
+        near(s.settled(), a, 0.002, f"the place of the {name}'s bed"); mm = bed_depth(s, name.replace(" ", "-"))
+        check(abs(mm - deep) < 0.03 * deep, f"the {name}'s bed is {mm:.0f} mm deep in the room, not {deep}")
 
 
 def tabs(s, click="trigger"):
@@ -177,7 +195,7 @@ def running(s):
     a = s.status()["frames"]; time.sleep(0.4); return s.status()["frames"] > a + 3
 
 
-ORDER = [placed, bed_size, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, leave]
+ORDER = [placed, beds, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, leave]
 
 
 def main():

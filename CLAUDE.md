@@ -95,6 +95,7 @@ tools/sim.sh test [scenario] [headset]   # the APK on the simulated headset (set
 - **Dev builds** (`.github/workflows/apk.yml`): a merge to `dev` publishes the APK as the prerelease `dev-build`. GitHub's
   machines are too small for the engine, so it is taken ready made, by `tools/build.sh engine-key`; the pull request's check
   fails while that engine is not uploaded.
+- `tools/build.sh patch <name>` turns edits in the engine tree into the next file in `patches/`.
 - `tools/build.sh fetch` replaces our own patches in the engine tree when they changed, and refuses if it holds other edits.
 - `tools/env.sh` pins the engine commit and derives `JOBS` from RAM. Don't raise `JOBS` past it: the big
   translation units run WSL out of memory.

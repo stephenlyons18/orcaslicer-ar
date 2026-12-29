@@ -8,8 +8,8 @@ namespace oxr {
 static V3 forward(const Pose& p) { return rotate(p.rot, V3{0, 0, -1}); }
 static Pose unscaled(const Pose& p) { return Pose{p.pos, p.rot, 1}; }
 static const float kTrueScale = 0.001f;              // scene mm -> world m
-static const float kBadgeW = 0.58f, kBadgeH = 0.06f; static const int kBadgePx = 2000;   // badge size (m), pixels per metre
-static const int kSizeBtnW = 280, kRoomBtnW = 316;                                // its buttons (px), from the right: size, room
+static const float kBadgeW = 0.70f, kBadgeH = 0.06f; static const int kBadgePx = 2000;   // badge size (m), pixels per metre
+static const int kBadgeBtnW[3] = {280, 316, 220};                                  // its buttons (px): size, room, volume
 static Q facing(V3 from, V3 to) {                      // yaw-only rotation whose +Z points from `to` back to `from`
     V3 d = from - to; d.y = 0; if (len(d) < 1e-4f) d = {0, 0, 1};
     d = norm(d); return axisAngle({0, 1, 0}, std::atan2(d.x, d.z));
@@ -173,12 +173,18 @@ Pose Interaction::badgePose() const {                                  // hangs 
     return p;
 }
 
-V3 Interaction::badgeButton() const { return apply(badgePose(), V3{kBadgeW / 2 - (16 + kSizeBtnW / 2.f) / kBadgePx, 0, 0}); }
+int Interaction::badgeLeft(int b) const {                               // from the right: size, volume, room; -1: not there
+    if (b == 1 && !passthroughAvailable) return -1;
+    int x = (int)(kBadgeW * kBadgePx) - 16 - kBadgeBtnW[0];
+    if (b >= 1) x -= 16 + kBadgeBtnW[2];
+    if (b == 1) x -= 16 + kBadgeBtnW[1];
+    return x;
+}
+V3 Interaction::badgeButton(int b) const { return apply(badgePose(), V3{(badgeLeft(b) + kBadgeBtnW[b] / 2.f) / kBadgePx - kBadgeW / 2, 0, 0}); }
 
 int Interaction::badgeButtonAt(float u) const {
-    float x = u * kBadgeW * kBadgePx, W = kBadgeW * kBadgePx;
-    if (x >= W - 16 - kSizeBtnW && x <= W - 16) return 0;
-    if (passthroughAvailable && x >= W - 32 - kSizeBtnW - kRoomBtnW && x <= W - 32 - kSizeBtnW) return 1;
+    const float x = u * kBadgeW * kBadgePx;
+    for (int b = 0; b < 3; ++b) if (badgeLeft(b) >= 0 && x >= badgeLeft(b) && x <= badgeLeft(b) + kBadgeBtnW[b]) return b;
     return -1;
 }
 
@@ -459,7 +465,7 @@ void Interaction::update(const HandInput in[2], float dt) {
         }
         if (!trig[i] && prevTrig[i] && triggerOnBadge[i]) {
             int b = target[i].badge ? badgeButtonAt(target[i].px) : -1;
-            if (b == 0) setTrueScale(!trueScale); else if (b == 1) passthrough = !passthrough;
+            if (b == 0) setTrueScale(!trueScale); else if (b == 1) passthrough = !passthrough; else if (b == 2) volume = !volume;
             if (b >= 0) feel(hands, i, 0.3f);
             triggerOnBadge[i] = false;
         }
@@ -647,9 +653,9 @@ void Interaction::render(Renderer& r, const M4& vp, V3 eye) {
     }
     if (keyboard.visible && keyboard.tex) r.drawPanel(keyboard.tex, false, keyboardPose(), keyboard.w, keyboard.h, 0.012f, vp, 1, nullptr, true);
     if (panel.visible && (hasScene() || plate)) {
-        // the scale badge: "SCALE 1:4.2   [PASSTHROUGH] [TRUE SIZE]", or "SCALE 1:1 TRUE SIZE   [PASSTHROUGH] [FIT VIEW]"
+        // the scale badge: "SCALE 1:4.2   [PASSTHROUGH] [VOLUME] [TRUE SIZE]", or "SCALE 1:1 TRUE SIZE   ... [FIT VIEW]"
         std::string ratio = scaleText(), button = trueScale ? "FIT VIEW" : "TRUE SIZE";
-        std::string key = ratio + "|" + button + "|" + std::to_string(badgeHot) + (passthroughAvailable ? passthrough ? "R" : "r" : "");
+        std::string key = ratio + "|" + button + "|" + std::to_string(badgeHot) + (passthroughAvailable ? passthrough ? "R" : "r" : "") + (volume ? "V" : "v");
         if (key != badgeDrawn || !badgeTex || !glIsTexture(badgeTex)) {
             int W = (int)(kBadgeW * kBadgePx), H = (int)(kBadgeH * kBadgePx);
             Canvas c(W, H); c.rect(0, 0, W, H, 14, 17, 21);
@@ -663,8 +669,9 @@ void Interaction::render(Renderer& r, const M4& vp, V3 eye) {
                        c.rect(x0 + 3, 17, x0 + bw - 3, H - 17, 14, 17, 21, (H - 34) / 2); }
                 c.text(x0 + (bw - Canvas::textWidth(label, 3)) / 2, (H - 48) / 2, label, 3, 255, 255, 255);
             };
-            pill(W - 16 - kSizeBtnW, kSizeBtnW, button, true, badgeHot == 0);
-            if (passthroughAvailable) pill(W - 32 - kSizeBtnW - kRoomBtnW, kRoomBtnW, "PASSTHROUGH", passthrough, badgeHot == 1);
+            pill(badgeLeft(0), kBadgeBtnW[0], button, true, badgeHot == 0);
+            if (passthroughAvailable) pill(badgeLeft(1), kBadgeBtnW[1], "PASSTHROUGH", passthrough, badgeHot == 1);
+            pill(badgeLeft(2), kBadgeBtnW[2], "VOLUME", volume, badgeHot == 2);
             badgeTex = r.makeTexture(W, H, c.px.data(), glIsTexture(badgeTex) ? badgeTex : 0); badgeDrawn = key;
         }
         r.drawPanel(badgeTex, false, badgePose(), kBadgeW, kBadgeH, kBadgeH / 2, vp);

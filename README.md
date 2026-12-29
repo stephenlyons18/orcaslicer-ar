@@ -24,6 +24,7 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | Grab, slide, scale and turn gestures (logic only) | written, host-tested; not in an app yet |
 | Headset differences: 15 controller profiles, bare hands, passthrough by layer or blend mode, or none | host-tested; three kinds of headset simulated |
 | Headset app: passthrough, plate in the room, hands, controllers, floating panel, first-run wizard | works on the simulated headset |
+| The selected printer's bed: its own model as a solid body, true size, with the build volume outlined | works on the simulated headset |
 | The whole object toolbar on the 3D plate, and a switch to the normal view | planned |
 | Bambu LAN printing and monitoring | planned |
 
