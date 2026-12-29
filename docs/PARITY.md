@@ -72,6 +72,83 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Calibration prints | panel | no |
 | Send to a printer, start and watch a print | missing for Bambu over the LAN (B8, B9) | |
 
+## Smaller features, from the desktop's menus and screens
+
+Found by reading the desktop's and the app's source side by side (2026-12-29, B14). **no** here means: the app has the button and the
+engine's command, nobody has pressed it. The keyboard shortcuts named on the desktop's menus do not work in AR.
+
+### Objects and plates
+
+| Feature | In AR | Tested |
+| ------- | ----- | ------ |
+| Handy models (Benchy, Orca Cube, ...) | panel, from the plate's menu | no |
+| Add a part, negative part, modifier, support blocker or enforcer, precise seam; change a part's type | panel, from the object's menu | no |
+| Height range modifier | panel | no |
+| Mirror, centre, drop, auto drop, align and distribute, printable or not | panel, from the object's menu | no |
+| Assemble objects into one, split off an instance, fill the bed with instances | panel, from the object's menu | no |
+| Fix model, subdivide the mesh, convert inches and metres, invalidate cut info | panel, from the object's menu | no |
+| Reload from disk, replace the 3D file, replace all from a folder | panel | no |
+| Scale to the build volume | panel, only in Open Speed Dial | no |
+| Settings of one object, part or height range; copy and paste them; the parameter table | panel | no |
+| Object list: parts, instances, filament, printable | panel | no |
+| Select several objects | panel: "Select multiple" in the toolbar, then tap them | no |
+| Cut to the clipboard, delete all, deselect all | panel | no |
+| Duplicate a plate; its name, bed type, print order, spiral vase and filament order | panel | no |
+| Tools of the brushes: circle, sphere, triangle, height range, fill, gap fill, on overhangs only, erase all | panel; the scenarios use only the tool that is set at the start | no |
+| Rename an object | **missing:** the dialog is there, nothing opens it | |
+| Options of arrange (distance, rotation, several materials, Y axis) and of orient | **missing:** the buttons use the stored values | |
+| Rectangle selection, select the objects of all plates | **missing** | |
+| Search in the object list | **missing** | |
+| Fix all, reload all (the plate's menu) | **missing:** one object or a selection at a time | |
+
+### View and preview
+
+| Feature | In AR | Tested |
+| ------- | ----- | ------ |
+| Overhangs, outline, wireframe, X-ray, realistic view, axes, grid lines, labels, centre of mass, focus mode | panel, the view's menu; which of them show in the room is not known | no |
+| Perspective or orthogonal, auto perspective | panel, for the window only; the room is always seen as it is | no |
+| Size, volume, triangles and errors of the selected object | panel | no |
+| Colours of the preview: line type, filament, speed, acceleration, jerk, height, width, flow, layer time, fan, temperature, pressure advance | panel | no |
+| Legend: times, filament used, hide a line type, travel, seams; normal or silent mode | panel | no |
+| Moves within a layer, one layer only, go to a layer, G-code window, tool position | panel | no |
+| Pause, filament change or own G-code at a layer | panel: a press that rests on the layer slider; the plate is sliced again | no |
+| Export the toolpaths as OBJ | panel | no |
+| Statistics of all plates after "Slice all" | **missing** | |
+
+### Settings and filaments
+
+| Feature | In AR | Tested |
+| ------- | ----- | ------ |
+| Save, delete and reset presets, search in them, simple / advanced / expert | panel | no |
+| G-code editor with placeholders, own bed shape, IDEX / IQEX modes | panel | no |
+| Create a printer | panel | no |
+| Filaments of the project: add, remove, merge, colour, split a colour | panel | no |
+| Mixed filaments | panel | no |
+| Flushing volumes, purge mode | panel | no |
+| Colours of a textured model when it is imported | panel | no |
+| Preferences, language | panel; what belongs to a mouse, a window or the desktop's system is left out | no |
+| Create a filament of your own | **missing:** the wizard's button only closes the wizard | |
+| Compare presets | **missing** | |
+| Which nozzle prints which filament, chosen by hand (filament grouping) | **missing:** the slicer chooses, or the project's own choice is kept | |
+
+### Files, accounts and help
+
+| Feature | In AR | Tested |
+| ------- | ----- | ------ |
+| Recent projects (the Home screen) | panel | no |
+| Export: STL and DRC, one file or several, generic 3MF, sliced file, preset bundle | panel | no |
+| Project page: description, pictures, attachments | panel | no |
+| Publish a 3MF | panel | no |
+| OrcaCloud login, preset sync, preset bundles | panel | no |
+| Plug-ins | panel | no |
+| Print hosts (OctoPrint, Klipper and the like): connection, test, upload, the printer's own page | panel | no |
+| Speed Dial, tip of the day, network test, troubleshooting, 3D benchmark, configuration folder, about | panel | no |
+| Keyboard shortcuts with a real keyboard | **missing:** the help lists them, but the headset's activity does not read the keys | |
+| Check for updates | panel, by hand only: it looks for the phone app this one is built from | no |
+| Design tab (the experimental CAD) | **missing:** Preferences shows its switch, which does nothing | |
+| Bambu Cloud, the model mall, the Multi-device and Calibration tabs | **missing:** they need Bambu's network plug-in, which Android does not have | |
+| 3D mouse, several windows | **missing**; the hands and the room take their place | |
+
 ## The G-code against the desktop
 
 `tests/desktop_compare.py` slices one project in the app and with the desktop's command line and compares every printed line.
