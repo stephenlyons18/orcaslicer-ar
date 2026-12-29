@@ -21,6 +21,9 @@ void orca_ar_gl_created(void);
  * Returns 1 while something is animating. */
 int  orca_ar_draw_eye(const OrcaArEye *eye, int first);
 
+/* The outline of the build volume over the current plate, up to the printable height (at the start: shown). */
+void orca_ar_show_volume(int on);
+
 /* The hand's or controller's ray becomes the mouse: every engine command and call that takes x, y then uses
  * ORCA_AR_RAY_PX for both. */
 #define ORCA_AR_RAY_PX 500.0

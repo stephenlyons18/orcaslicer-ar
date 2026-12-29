@@ -78,7 +78,7 @@ C
   stop) adb emu kill ;;
   install)
     APK=${2:-$AR_REPO/dist/OrcaSlicer-AR.apk}; cp "$APK" "$WIN/app.apk"; cp "$SIM/headset.apk" "$WIN/headset.apk"
-    adb install -r "$(wslpath -w "$WIN/headset.apk")"; adb install -r "$(wslpath -w "$WIN/app.apk")" ;;
+    adb install -r "$(wslpath -w "$WIN/headset.apk")"; adb install -r -d "$(wslpath -w "$WIN/app.apk")" ;;
   adb) shift; adb "$@" ;;
   test) shift; exec python3 "$AR_REPO/tests/sim_scenarios.py" --adb "$ADB_EXE" --out "$SIM/shots" "$@" ;;
   *) echo "unknown command $1" >&2; exit 2 ;;

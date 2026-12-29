@@ -2,6 +2,7 @@
 # Builds the engine and its dependencies (Linux / WSL; run tools/setup-wsl.sh first).
 #   usage: tools/build.sh fetch|deps|core|apk [arm64-v8a|x86_64]     (default ABI: arm64-v8a, the headset)
 #   fetch  the pinned engine and OrcaSlicer sources, our patches applied; again after the patches changed
+#   patch <name>   edits made in the engine tree since -> patches/<next number>-<name>.patch
 #   deps   Boost, TBB, CGAL, OCCT, OpenVDB, ... (long, once per ABI; finished ones are skipped)
 #   core   liborcacore.so (incremental)
 #   apk    core, the headset library and the app, optimized -> dist/OrcaSlicer-AR.apk
@@ -13,7 +14,7 @@ set -euo pipefail
 main() {   # read whole before it runs, so editing this file never disturbs a build in progress
 source "$(dirname "$0")/env.sh"
 AR_SELF="$(cd "$(dirname "$0")" && pwd)/build.sh"
-STEP=${1:?usage: tools/build.sh fetch|deps|core|apk|engine-key|engine-push|app [abi]}; ABI=${2:-arm64-v8a}; SHORT=${ABI/arm64-v8a/arm64}
+STEP=${1:?usage: tools/build.sh fetch|patch|deps|core|apk|engine-key|engine-push|app [abi]}; ABI=${2:-arm64-v8a}; SHORT=${ABI/arm64-v8a/arm64}
 engine_diff() { git -C "$AR_ENGINE" diff HEAD | sha256sum | cut -c1-16; }
 get_engine() {   # the pinned engine with our patches; ours are replaced when they changed, other edits are never touched
   [ -d "$AR_ENGINE/.git" ] || git clone -q https://github.com/LucasCoraca/orcaslicer-android.git "$AR_ENGINE"
@@ -27,11 +28,20 @@ get_engine() {   # the pinned engine with our patches; ours are replaced when th
   for n in "$AR_REPO"/patches/*.patch; do git -C "$AR_ENGINE" apply "$n"; echo "applied $(basename "$n")"; done
   cat "$AR_REPO"/patches/*.patch | sed -n '/^--- \/dev\/null/{n;s/^+++ b\///p}' > "$mark.new"; engine_diff > "$mark"
 }
+new_patch() {   # <name>: the engine tree minus its commit and our patches
+  local t n p; t=$(mktemp -d); n=$(printf %04d $((10#$(ls "$AR_REPO/patches" | tail -1 | cut -c1-4) + 1)))
+  git -C "$AR_ENGINE" archive HEAD mobile | tar -x -C "$t"
+  (cd "$t"; git init -q; for p in "$AR_REPO"/patches/*.patch; do git apply "$p"; done; git add -A; git -c user.name=x -c user.email=x commit -qm base
+   git -C "$AR_ENGINE" diff --name-only HEAD | while read -r p; do cp "$AR_ENGINE/$p" "$p"; done; git diff --no-color) > "$t.patch"
+  [ -s "$t.patch" ] || { echo "no edits beyond our patches" >&2; exit 1; }
+  mv "$t.patch" "$AR_REPO/patches/$n-$1.patch"; rm -rf "$t"; engine_diff > "$AR_ENGINE/.git/orca-ar-patched"; echo "patches/$n-$1.patch"; exit 0
+}
 engine_key() {   # what the compiled engine depends on (the patches to the app's Kotlin are not part of it)
   { echo "$AR_ENGINE_COMMIT"; grep -l ' b/mobile/core/' "$AR_REPO"/patches/*.patch | xargs cat; cat "$AR_REPO"/native/engine/*; } | sha256sum | cut -c1-12
 }
 case $STEP in
   fetch) get_engine; (cd "$AR_ENGINE" && ./fetch-sources.sh); exit 0 ;;
+  patch) new_patch "${2:?usage: tools/build.sh patch <name>}" ;;
   engine-key) engine_key; exit 0 ;;
   app) get_engine ;;
 esac

@@ -122,6 +122,8 @@ public:
      *  outside this mode snaps to 1:1 on the way through). Toggled by the scale badge under the panel. */
     bool trueScale = false;
     void setTrueScale(bool on);
+    /** The model moves so that its point `to` is where `from` was. */
+    void recentre(V3 from, V3 to) { model.pos = model.pos + apply(model, from) - apply(model, to); fitPose.pos = fitPose.pos + apply(fitPose, from) - apply(fitPose, to); }
     bool grabbing() const { return grab[0].on || grab[1].on; }
     float floorY = 0;            // world height of the floor (0 in stage space)
     /** Passthrough (the headset's cameras: your room behind the model and the UI). `passthroughAvailable` is set by the
@@ -131,8 +133,10 @@ public:
     bool touchModel[2] = {false, false};
     /** "1:1", "1:4.2", "3:1": world size : real size. */
     std::string scaleText() const;
-    /** Centre of the scale badge's TRUE SIZE / FIT VIEW button (world), for scripted tests. */
-    V3 badgeButton() const;
+    /** Shows how high the printer can print, as an outline over its bed; the badge's VOLUME button. */
+    bool volume = true;
+    /** Centre of a badge button (world), for scripted tests: 0 TRUE SIZE / FIT VIEW, 1 PASSTHROUGH, 2 VOLUME. */
+    V3 badgeButton(int b = 0) const;
     // ---- the app's 3D view (see the top)
     std::function<void(int action, V3 o, V3 d, float depthMm)> onViewport;   // 0 press 1 drag 2 release 3 hover 4 leave 5 cancel; model mm
     std::function<void(V3 o, V3 d)> onContextMenu;            // B / Y off the windows: the ray (model mm)
@@ -209,8 +213,8 @@ private:
     Pose fitPose; bool fitSaved = false;
     bool placedEmpty = false; Pose placeHead;  // placed before the document had a shape: size it again when it gets one      // the pose to return to when true size is switched off
     V3 viewer{0, 1.6f, 0};
-    bool triggerOnBadge[2] = {false, false}; int badgeHot = -1;    // the badge button pointed at (0 true size, 1 passthrough)
-    int badgeButtonAt(float u) const;
+    bool triggerOnBadge[2] = {false, false}; int badgeHot = -1;    // the badge button pointed at, as badgeButton
+    int badgeButtonAt(float u) const, badgeLeft(int b) const;
     int viewHand = -1; bool viewHover = false; bool prevStick[2] = {false, false};
     std::map<std::string, std::pair<GLuint, std::pair<int, int>>> labelTex;
     void modelRay(const Pose& aim, V3* o, V3* d) const;

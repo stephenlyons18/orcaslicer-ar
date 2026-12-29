@@ -76,6 +76,8 @@ AR_API int orca_ar_draw_eye(const OrcaArEye *e, int first)
     return Viewport::get().draw_eye(c, first != 0);
 }
 
+AR_API void orca_ar_show_volume(int on) { Viewport::get().show_volume(on != 0); }
+
 AR_API void orca_ar_set_ray(const double origin[3], const double dir[3], double distance, double mm_per_px)
 {
     const Vec3d o(origin[0], origin[1], origin[2]), f = Vec3d(dir[0], dir[1], dir[2]).normalized();
