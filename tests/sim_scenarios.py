@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""What a person does with the app, done to the APK on the simulated headset (tools/sim.sh test; docs in sim/runtime.cpp).
+
+    tools/sim.sh test                    every scenario on every simulated headset
+    tools/sim.sh test grab vr            only the scenarios / headsets named
+
+Each headset starts the app once. A scenario fails on a wrong result, a crash, or anything the OpenXR specification forbids.
+It says nothing about speed or feel on a real headset. The app must have a printer: scenario "wizard" sets one up (it clears
+the app's data, so it only runs when named)."""
+import argparse, math, os, re, sys, time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+from sim import Sim
+
+HEADSETS = ("quest3s", "blend", "vr")     # Meta passthrough; standard blending and core controllers; no view of the room
+NEEDS = {"hands": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "grip", "tracking_loss": "grip", "system_menu": "grip"}
+LACKS = {"vr": {"hands", "grip"}}         # its controllers have a trigger and a menu button, nothing else
+MENU = {"blend": "primary/click"}         # the button that is "menu" there
+FLOOR = {"vr": 1.6}                       # without a floor level the app counts heights from the head at the start
+ACTIVITY = Sim.PACKAGE + "/org.orcaport.mobile.ar.ArActivity"
+
+
+def check(ok, what):
+    if not ok: raise AssertionError(what)
+
+
+def near(a, b, tol, what):
+    check(all(abs(x - y) <= tol for x, y in zip(a, b)), f"{what}: {[round(x, 3) for x in a]}, expected {[round(x, 3) for x in b]} +- {tol}")
+
+
+class App(Sim):
+    def __init__(self, adb, headset, out):
+        super().__init__(adb); self.headset, self.out = headset, out
+
+    def start(self):
+        self.adb("shell", "am", "force-stop", self.PACKAGE); self.adb("shell", "setprop", "debug.orcasim.device", self.headset)
+        self.adb("logcat", "-c"); self.adb("shell", "am", "start", "-n", ACTIVITY); self.connect(30); self.wait(self.plate, 60, "the plate")
+        self.ready()
+
+    def ready(self):
+        """Loaded, no dialog in the way."""
+        self.wait(lambda: self.green((0.0, 0.05, 0.4, 0.12)), 60, "the Prepare tab")
+
+    def log(self, tag="orca-ar"): return self.adb("logcat", "-d", "-s", tag)
+
+    def wait(self, f, seconds, what):
+        end = time.time() + seconds
+        while True:
+            r = f()
+            if r: return r
+            check(time.time() < end, f"no sign of {what} after {seconds} s"); time.sleep(0.3)
+
+    def plate(self):
+        """Where the plate's middle is: x, y, z (m), turned (degrees), scale (1 = real size)."""
+        m = re.findall(r"plate at (\S+) (\S+) (\S+), turned (\S+), scale (\S+)", self.log())
+        if not m: return None
+        p = [float(v) for v in m[-1]]; p[1] += FLOOR.get(self.headset, 0); return p
+
+    def picture_of(self, box=(0, 0, 1, 1)):
+        self.panel_shot(None); w, h, d = self.picture; l, t, r, b = self.crop; cw, ch = r - l, b - t
+        return [d[((h - 1 - t - int(y * ch)) * w + l + int(x * cw)) * 4 + 1] for y in frange(box[1], box[3], 40) for x in frange(box[0], box[2], 60)]
+
+    def changed(self, before, box=(0, 0, 1, 1)):
+        now = self.picture_of(box); return sum(abs(a - b) > 24 for a, b in zip(before, now)) / len(now)
+
+    def bare(self): self.mode("L", "hand"); self.mode("R", "hand"); self.frames(12)
+    def controllers(self): self.mode("L", "controller"); self.mode("R", "controller"); self.at("L", (-0.2, 1.2, -0.3)); self.at("R", (0.2, 1.2, -0.3)); self.frames(12)
+
+    def hold(self, hand, p, d=(0.0, -0.25, -1.0), what="squeeze"):
+        """Takes hold at p. The ray points past everything."""
+        self.move(hand, p, d); self.frames(4); self.press(hand, what); self.frames(25)        # a fist must last a moment
+
+    def move(self, hand, p, d=(0.0, -0.25, -1.0)): self.send("palm", hand, *map(float, p), *map(float, d))
+
+    def carry(self, hand, p, q, steps=12):
+        for i in range(1, steps + 1): self.move(hand, [a + (b - a) * i / steps for a, b in zip(p, q)]); self.frames(1)
+        self.frames(3)
+
+    def settled(self): self.frames(6); time.sleep(0.15); return self.plate()
+
+
+def frange(a, b, n): return [a + (b - a) * (i + 0.5) / n for i in range(n)]
+
+
+# ---- scenarios
+
+def placed(s):
+    """The plate on a table in front of the viewer, the panel above it, both from where the viewer stood at the start."""
+    x, y, z, turned, scale = s.plate(); w = s.windows()[0]["pos"]
+    near((x, y, z), (0, 1.12, -0.62), 0.02, "the plate"); near((turned, scale), (0, 1), 0.1, "its turn and size")
+    check(w[2] < z - 0.2 and w[1] > y + 0.3, f"the panel {w} is not behind and above the plate")
+
+
+def bed_size(s):
+    """The bed is as large as the printer's: 256 mm for the A1, measured in a picture from straight above."""
+    x, y, z = s.plate()[:3]; s.at("L", (-1, 1, 0.5)); s.at("R", (1, 1, 0.5)); s.aim("L", (-1, 0, 1)); s.aim("R", (1, 0, 1)); up = 0.45
+    s.head(x + 0.0315, y + up, z, 0, -math.pi / 2); s.frames(5); s.shot(f"{s.out}/{s.headset}-bed.png", step=2); w, h, d = s.picture; l, r, u, b = map(math.tan, s.FOV)
+    def across(line): return sum(abs(d[k] - d[k + 2]) < 22 and d[k] > 60 for k in line)                       # the bed is grey, the floor is wood
+    mid = int(b / (u + b) * h) + int(h * 0.02); mm = across([(mid * w + i) * 4 for i in range(w)]) / w * (l + r) * up * 1000
+    check(abs(mm - 258) < 8, f"the bed is {mm:.0f} mm wide in the room, the A1's sheet is 258"); s.controllers(); s.head()
+
+
+def tabs(s, click="trigger"):
+    """Preview and back, by ray."""
+    before = s.picture_of((0, 0.12, 1, 1)); s.tap(0.21, 0.08, what=click)
+    s.wait(lambda: s.changed(before, (0, 0.12, 1, 1)) > 0.02, 10, "the Preview screen"); s.tap(0.095, 0.08, what=click)
+    s.wait(lambda: s.changed(before, (0, 0.12, 1, 1)) < 0.01, 10, "the Prepare screen again")
+
+
+def menus(s, click="trigger"):
+    """A menu opens inside the panel and goes away again."""
+    box = (0, 0.05, 0.4, 0.6); before = s.picture_of(box); s.tap(0.035, 0.027, what=click)
+    s.wait(lambda: s.changed(before, box) > 0.05, 8, "the File menu"); s.panel_shot(f"{s.out}/{s.headset}-menu.png", step=2)
+    s.tap(0.75, 0.6, what=click); s.wait(lambda: s.changed(before, box) < 0.02, 8, "the menu closing")
+
+
+def hands(s):
+    """The same with bare hands."""
+    s.bare(); tabs(s, "pinch"); menus(s, "pinch"); s.controllers()
+
+
+def grab(s, what="squeeze"):
+    """Held anywhere off the panel, the plate follows the hand exactly, and stays where it is let go."""
+    s.face(); a, p, q = s.plate(), (0.25, 1.0, -0.3), (0.35, 1.1, -0.35); s.hold("R", p, what=what); s.carry("R", p, q)
+    s.release("R", what); b = s.settled(); near(b[:3], [u + v - w for u, v, w in zip(a, q, p)], 0.012, "the plate after the move")
+    s.hold("R", q, what=what); s.carry("R", q, p); s.release("R", what); near(s.settled()[:3], a[:3], 0.02, "the plate moved back")
+
+
+def grab_hand(s):
+    """The same with a fist."""
+    s.bare(); grab(s, "fist"); s.controllers()
+
+
+def two_hands(s):
+    """Both hands turn the plate. Its size stays real until FIT VIEW frees it."""
+    s.face(); a = s.plate(); l, r = (-0.2, 1.0, -0.3), (0.2, 1.0, -0.3); s.hold("L", l); s.hold("R", r)
+    for i in range(1, 13): k = i / 12; s.move("L", (-0.2 - 0.1 * k, 1.0, -0.3)); s.move("R", (0.2 + 0.1 * k, 1.0, -0.3)); s.frames(1)
+    s.frames(3); s.release("L", "squeeze"); s.release("R", "squeeze"); near(s.settled()[4:], a[4:], 0.001, "the size at 1:1")
+    a = s.settled(); s.hold("L", l); s.hold("R", r)                                          # the hands turn about their middle
+    for i in range(1, 13): t = 0.5 * i / 12; s.move("L", (-0.2 * math.cos(t), 1.0, -0.3 + 0.2 * math.sin(t))); s.move("R", (0.2 * math.cos(t), 1.0, -0.3 - 0.2 * math.sin(t))); s.frames(1)
+    s.frames(3); s.release("L", "squeeze"); s.release("R", "squeeze"); near(s.settled()[3:4], (a[3] + math.degrees(0.5),), 1.5, "the turn")
+
+
+def tracking_loss(s):
+    """A controller that drops out in the middle of a move: the plate stays where it was, also when the controller is back elsewhere."""
+    s.face(); p, q = (0.25, 1.0, -0.3), (0.3, 1.05, -0.3); s.hold("R", p); s.carry("R", p, q); s.send("track", "R", 0); s.frames(30); a = s.settled()
+    s.move("R", (0.5, 1.6, -0.1)); s.send("track", "R", 1); s.frames(30); s.release("R", "squeeze"); b = s.settled(); near(b, a, 0.01, "the plate after the loss")
+
+
+def menu_button(s):
+    """The menu button puts everything in front of the viewer again."""
+    s.head(0.4, 1.5, 0.3, 0.6, -0.2); s.frames(5); s.click("L", MENU.get(s.headset, "menu/click")); b = s.settled(); f = (-math.sin(0.6), -math.cos(0.6))
+    near(b[:3], (0.4 + f[0] * 0.62, 1.5 - 0.48, 0.3 + f[1] * 0.62), 0.03, "the plate"); near(b[3:4], (math.degrees(0.6),), 1, "its turn")
+    s.head(); s.frames(5); s.click("L", MENU.get(s.headset, "menu/click")); near(s.settled()[:3], (0, 1.12, -0.62), 0.03, "the plate back again")
+
+
+def taken_off(s):
+    """The headset comes off and goes on again."""
+    a = s.plate(); s.send("worn", 0); s.wait(lambda: not running(s), 10, "the end of the frames"); time.sleep(1); s.send("worn", 1)
+    s.wait(lambda: running(s), 10, "new frames"); near(s.settled(), a, 0.001, "the plate"); tabs(s)
+
+
+def system_menu(s):
+    """The system's menu over the app in the middle of a move: the move ends, nothing jumps."""
+    s.face(); p = (0.25, 1.0, -0.3); s.hold("R", p); a = s.plate(); s.send("focus", 0); s.frames(10); s.move("R", (0.6, 1.5, 0)); s.frames(10)
+    s.send("focus", 1); s.frames(20); s.release("R", "squeeze"); near(s.settled(), a, 0.02, "the plate")
+
+
+def leave(s):
+    """The system closes the app: it ends by itself, without a crash."""
+    s.send("exit"); s.wait(lambda: not on_top(s), 15, "the app closing")
+
+
+def on_top(s): return s.PACKAGE in "".join(l for l in s.adb("shell", "dumpsys", "activity", "activities").splitlines() if "topResumedActivity" in l)
+
+
+def running(s):
+    a = s.status()["frames"]; time.sleep(0.4); return s.status()["frames"] > a + 3
+
+
+ORDER = [placed, bed_size, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, leave]
+
+
+def main():
+    ap = argparse.ArgumentParser(); ap.add_argument("--adb", required=True); ap.add_argument("--out", required=True); ap.add_argument("names", nargs="*"); o = ap.parse_args()
+    known = {f.__name__: f for f in ORDER}; bad = [n for n in o.names if n not in known and n not in HEADSETS]
+    if bad: sys.exit(f"unknown: {bad}; there are {list(known)} and {list(HEADSETS)}")
+    todo = [f for f in ORDER if f.__name__ in o.names] or ORDER; failed = 0; os.makedirs(o.out, exist_ok=True)
+    for headset in [h for h in HEADSETS if h in o.names] or HEADSETS:
+        s = App(o.adb, headset, o.out); t = time.time()
+        try: s.start()
+        except Exception as e: print(f"FAIL {headset:8} start: {e}"); failed += 1; continue
+        print(f"ok   {headset:8} start ({time.time() - t:.0f} s)")
+        for f in todo:
+            t = time.time(); why = None
+            if NEEDS.get(f.__name__) in LACKS.get(headset, ()): print(f"--   {headset:8} {f.__name__}: this headset has no {NEEDS[f.__name__]}"); continue
+            try:
+                s.send("clear"); f(s)
+                if f is not leave: why = "; ".join(s.status()["broken"]) and "OpenXR misuse: " + "; ".join(s.status()["broken"])
+            except (AssertionError, RuntimeError, ConnectionError, BrokenPipeError) as e: why = f"{type(e).__name__}: {e}"
+            crash = [l for l in s.log("AndroidRuntime").splitlines() + s.log("DEBUG").splitlines() if "FATAL" in l or "signal " in l]
+            if crash: why = f"{why or ''} CRASH {crash[-1]}"
+            print(f"{'FAIL' if why else 'ok  '} {headset:8} {f.__name__} ({time.time() - t:.0f} s){': ' + why if why else ''}", flush=True); failed += bool(why)
+            if why:
+                try: s.shot(f"{o.out}/{headset}-{f.__name__}-failed.png", step=2)
+                except Exception: pass
+                if crash or "went away" in why: break
+                try: s.controllers(); s.head(); s.frames(3); s.click("L", MENU.get(s.headset, "menu/click"))       # a fair start for the next one
+                except Exception: break
+        s.close()
+    print(f"{failed} failed"); sys.exit(bool(failed))
+
+
+if __name__ == "__main__": main()
