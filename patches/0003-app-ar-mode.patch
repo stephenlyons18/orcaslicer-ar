@@ -1,0 +1,70 @@
+diff --git a/mobile/app/app/build.gradle.kts b/mobile/app/app/build.gradle.kts
+index 4e73c15..0405f3f 100644
+--- a/mobile/app/app/build.gradle.kts
++++ b/mobile/app/app/build.gradle.kts
+@@ -15,8 +15,8 @@ android {
+     namespace = "org.orcaport.mobile"
+     compileSdk = 34
+     defaultConfig {
+-        applicationId = "org.orcaport.slicer"
+-        minSdk = 28
++        applicationId = "org.orcaslicerar.app"
++        minSdk = 29
+         targetSdk = 34
+         versionName = appVersion
+     }
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/GLView.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/GLView.kt
+index a923745..686539a 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/GLView.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/GLView.kt
+@@ -41,22 +41,32 @@ class GLView(ctx: Context, private val listener: Listener) : GLSurfaceView(ctx)
+         fun onFrame()
+     }
+ 
++    companion object {
++        /** AR: the scene is drawn in the room by the headset's render thread, which owns the engine's GL; this view stays
++         *  empty and takes no touches, and its listener gets what the hands do there (ArActivity.onRoom) */
++        @Volatile var ar = false
++        @Volatile var arListener: Listener? = null
++    }
++
+     private val frameNotify = Runnable { listener.onFrame() }
+ 
+     @Volatile private var animating = false
+ 
+     init {
++        if (ar) arListener = listener
+         setEGLContextClientVersion(3)
+         setEGLConfigChooser(8, 8, 8, 8, 24, 8)   // stencil: the selection outline (GLVolume::render_with_outline)
+         preserveEGLContextOnPause = true
+         setRenderer(object : Renderer {
+             override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
++                if (ar) return
+                 GLInfo.renderer = android.opengl.GLES30.glGetString(android.opengl.GLES30.GL_RENDERER) ?: ""
+                 GLInfo.glsl = android.opengl.GLES30.glGetString(android.opengl.GLES30.GL_SHADING_LANGUAGE_VERSION) ?: ""
+                 Native.glCreated()
+             }
+-            override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) = Native.glResize(w, h)
++            override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) { if (!ar) Native.glResize(w, h) }
+             override fun onDrawFrame(gl: GL10?) {
++                if (ar) { android.opengl.GLES30.glClear(android.opengl.GLES30.GL_COLOR_BUFFER_BIT); return }
+                 animating = Native.glDraw()
+                 if (animating) requestRender()
+                 removeCallbacks(frameNotify)
+@@ -157,7 +167,7 @@ class GLView(ctx: Context, private val listener: Listener) : GLSurfaceView(ctx)
+     /** the mouse wheel, v > 0 away from the user (GLCanvas3D::on_mouse_wheel, Camera::update_zoom). The Compose host
+      *  calls it: inside Compose the wheel arrives as a Scroll pointer event, not as a generic motion event of this view. */
+     fun onWheel(v: Float, x: Float, y: Float) {
+-        if (v == 0f) return
++        if (v == 0f || ar) return
+         val p = listener.mouse()
+         val delta = (if (p.reverseWheel) -v else v).toDouble().coerceIn(-4.0, 4.0)
+         val factor = 1.0 / (1.0 - delta * 0.1)   // Camera::ZoomUnit
+@@ -176,6 +186,7 @@ class GLView(ctx: Context, private val listener: Listener) : GLSurfaceView(ctx)
+     }
+ 
+     override fun onTouchEvent(e: MotionEvent): Boolean {
++        if (ar) return true
+         if (isMouse(e) && (mouseButton != 0 || e.actionMasked == MotionEvent.ACTION_DOWN) && onMouseButton(e)) return true
+         val navAction = when (e.actionMasked) { MotionEvent.ACTION_DOWN -> 0; MotionEvent.ACTION_MOVE -> 1; MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> 2; else -> -1 }
+         val wasNavigating = navigating

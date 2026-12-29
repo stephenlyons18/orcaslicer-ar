@@ -1,18 +1,36 @@
 # OrcaSlicer AR
 
-OrcaSlicer in augmented reality for the Meta Quest 3S: the build plate stands in your room, and you move, scale, cut,
-paint, slice and print with your hands or the controllers, without a PC.
+OrcaSlicer for XR headsets: the build plate stands in your room, and you move, scale, cut, paint, slice and print with
+your hands or the controllers. On a standalone headset, no PC is needed.
 
-> **Early development. There is no working APK yet.** Unofficial; not affiliated with the OrcaSlicer team.
+> **Early development. The app runs on a simulated headset; it has not run on a real one yet.** Unofficial; not affiliated with the OrcaSlicer team.
+
+## Headsets
+
+Meta Quest comes first; the app is built on OpenXR for any capable headset. The test device is a Quest 3S.
+
+| Headset | State |
+| ------- | ----- |
+| Meta Quest 3S | test device; first run still to come |
+| Other Quests, Steam Frame, Pico, Android XR (the same APK) | expected to work; untested |
+| PC VR through SteamVR, including a Steam Machine with a headset | planned; needs a desktop build |
 
 ## Status
 
 | Part | State |
 | ---- | ----- |
-| Build toolchain (WSL / Linux) | scripts written |
-| Engine patch: one camera per eye and per hand ray | written, not compiled yet |
-| Headset app: passthrough, hands, controllers, panels | planned |
+| Build toolchain (WSL / Linux) | works, from an empty machine to an APK |
+| Engine side: per-eye drawing, hand rays, live preview (`patches/`, `native/engine/`) | works on the simulated headset |
+| Grab, slide, scale and turn gestures (logic only) | written, host-tested; not in an app yet |
+| Headset differences: 15 controller profiles, bare hands, passthrough by layer or blend mode, or none | host-tested; three kinds of headset simulated |
+| Headset app: passthrough, plate in the room, hands, controllers, floating panel, first-run wizard | works on the simulated headset |
+| The whole object toolbar on the 3D plate, and a switch to the normal view | planned |
 | Bambu LAN printing and monitoring | planned |
+
+## Get it
+
+Every merge to `dev` builds an optimized APK: the prerelease **Newest dev build** on the Releases page. Install it with
+`adb install -r OrcaSlicer-AR.apk` or SideQuest; the headset must be in developer mode.
 
 ## Build
 
@@ -23,6 +41,11 @@ tools/setup-wsl.sh             # toolchain, into ~/orca-ar
 tools/build.sh fetch           # engine sources + our patches
 tools/build.sh deps arm64-v8a  # engine dependencies (long, once)
 tools/build.sh core arm64-v8a  # the engine
+tools/build.sh apk             # everything, optimized -> dist/OrcaSlicer-AR.apk
+tests/run.sh                   # host tests; seconds
+tools/sim.sh setup             # a simulated headset on the Windows side of WSL (7 GB, once)
+tools/sim.sh build; tools/sim.sh start; tools/sim.sh install
+tools/sim.sh test              # uses the APK as a person would; about two minutes
 ```
 
 The engine is [orcaslicer-android](https://github.com/LucasCoraca/orcaslicer-android) at the commit pinned in

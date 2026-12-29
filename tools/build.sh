@@ -1,34 +1,105 @@
 #!/bin/bash
 # Builds the engine and its dependencies (Linux / WSL; run tools/setup-wsl.sh first).
-#   usage: tools/build.sh fetch|deps|core [arm64-v8a|x86_64]     (default ABI: arm64-v8a, the headset)
-#   fetch  the pinned engine and OrcaSlicer sources, our patches applied
+#   usage: tools/build.sh fetch|deps|core|apk [arm64-v8a|x86_64]     (default ABI: arm64-v8a, the headset)
+#   fetch  the pinned engine and OrcaSlicer sources, our patches applied; again after the patches changed
 #   deps   Boost, TBB, CGAL, OCCT, OpenVDB, ... (long, once per ABI; finished ones are skipped)
 #   core   liborcacore.so (incremental)
+#   apk    core, the headset library and the app, optimized -> dist/OrcaSlicer-AR.apk
+# The dev builds on GitHub (.github/workflows/apk.yml) do not compile the engine, they take it ready made:
+#   engine-key    names the engine that patches/, native/engine/ and the pinned commit give
+#   engine-push   uploads the engine of the last "apk" under that name; needed before a merge that changes the key
+#   app           the APK from the uploaded engine; needs no engine sources
 set -euo pipefail
+main() {   # read whole before it runs, so editing this file never disturbs a build in progress
 source "$(dirname "$0")/env.sh"
-STEP=${1:?usage: tools/build.sh fetch|deps|core [abi]}; ABI=${2:-arm64-v8a}; SHORT=${ABI/arm64-v8a/arm64}
-if [ "$STEP" = fetch ]; then
-  [ -d "$AR_ENGINE/.git" ] || git clone https://github.com/LucasCoraca/orcaslicer-android.git "$AR_ENGINE"
-  if [ -n "$(git -C "$AR_ENGINE" status --porcelain -uno)" ]; then echo "engine has local changes; not touching it" >&2; exit 1; fi
-  git -C "$AR_ENGINE" checkout -q "$AR_ENGINE_COMMIT" && (cd "$AR_ENGINE" && ./fetch-sources.sh)
-  for p in "$AR_REPO"/patches/*.patch; do git -C "$AR_ENGINE" apply "$p" && echo "applied $(basename "$p")"; done
-  exit 0
-fi
+AR_SELF="$(cd "$(dirname "$0")" && pwd)/build.sh"
+STEP=${1:?usage: tools/build.sh fetch|deps|core|apk|engine-key|engine-push|app [abi]}; ABI=${2:-arm64-v8a}; SHORT=${ABI/arm64-v8a/arm64}
+engine_diff() { git -C "$AR_ENGINE" diff HEAD | sha256sum | cut -c1-16; }
+get_engine() {   # the pinned engine with our patches; ours are replaced when they changed, other edits are never touched
+  [ -d "$AR_ENGINE/.git" ] || git clone -q https://github.com/LucasCoraca/orcaslicer-android.git "$AR_ENGINE"
+  local mark=$AR_ENGINE/.git/orca-ar-patched n
+  if [ -n "$(git -C "$AR_ENGINE" status --porcelain -uno)" ]; then
+    [ "$(cat "$mark" 2>/dev/null)" = "$(engine_diff)" ] || { echo "engine has local changes; not touching it" >&2; exit 1; }
+    git -C "$AR_ENGINE" checkout -q -- .
+    while read -r n; do rm -f "$AR_ENGINE/$n"; done < "$mark.new"
+  fi
+  git -C "$AR_ENGINE" checkout -q "$AR_ENGINE_COMMIT"
+  for n in "$AR_REPO"/patches/*.patch; do git -C "$AR_ENGINE" apply "$n"; echo "applied $(basename "$n")"; done
+  cat "$AR_REPO"/patches/*.patch | sed -n '/^--- \/dev\/null/{n;s/^+++ b\///p}' > "$mark.new"; engine_diff > "$mark"
+}
+engine_key() {   # what the compiled engine depends on (the patches to the app's Kotlin are not part of it)
+  { echo "$AR_ENGINE_COMMIT"; grep -l ' b/mobile/core/' "$AR_REPO"/patches/*.patch | xargs cat; cat "$AR_REPO"/native/engine/*; } | sha256sum | cut -c1-12
+}
+case $STEP in
+  fetch) get_engine; (cd "$AR_ENGINE" && ./fetch-sources.sh); exit 0 ;;
+  engine-key) engine_key; exit 0 ;;
+  app) get_engine ;;
+esac
 [ "$(git -C "$AR_ENGINE" rev-parse HEAD)" = "$AR_ENGINE_COMMIT" ] || { echo "engine is not at $AR_ENGINE_COMMIT" >&2; exit 1; }
 
 stage_python() {   # CPython's own Android build, laid out as the engine expects it
-  local dst=$AR_ENGINE/deps-android/$ABI/usr/local/libpython
-  [ -e "$dst/lib/libpython3.14.so" ] || { mkdir -p "$dst"; cp -a "$AR_TOOLS/python-android/$ABI/prefix/." "$dst/"; }
+  local abi=${1:-$ABI}; local dst=$AR_ENGINE/deps-android/$abi/usr/local/libpython
+  [ -e "$dst/lib/libpython3.14.so" ] || { mkdir -p "$dst"; cp -a "$AR_TOOLS/python-android/$abi/prefix/." "$dst/"; }
 }
 keystore() {
   [ -s "$ORCA_KEYSTORE" ] || keytool -genkeypair -keystore "$ORCA_KEYSTORE" -storepass android -keypass android \
     -alias orcadebug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=OrcaSlicer AR debug"
 }
+stage_app() {   # the headset activity and manifest, into the engine app's arm64 flavour
+  local f=mobile/app/app/src/arm64; mkdir -p "$f/java/org/orcaport/mobile/ar"
+  cp "$AR_REPO/app/AndroidManifest.xml" "$f/"; cp "$AR_REPO/app/ArActivity.kt" "$f/java/org/orcaport/mobile/ar/"
+  local m=mobile/app/app/src/main/java/org/orcaport/mobile/ar; mkdir -p "$m"; cp "$AR_REPO/app/PanelWindows.kt" "$m/"   # used by all of the app's screens
+}
+headset_lib() {   # <liborcacore.so>: the OpenXR part, next to the engine's libraries in the APK
+  local S=mobile/app/app/build/staging; mkdir -p "$S/jni/arm64-v8a" "$S/assets-arm64-v8a/models"
+  cmake -S "$AR_REPO/native" -B "$ORCA_AR_HOME/build-ar" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_TOOLCHAIN_FILE="$ANDROID_SDK_ROOT/ndk/29.0.14206865/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared -DORCACORE="$1"
+  ninja -C "$ORCA_AR_HOME/build-ar" -j"$JOBS"
+  "$NDK_BIN/llvm-strip" --strip-unneeded -o "$S/jni/arm64-v8a/liborcaar.so" "$ORCA_AR_HOME/build-ar/liborcaar.so"
+  cp "$AR_REPO/third_party/openxr/lib/arm64-v8a/libopenxr_loader.so" "$S/jni/arm64-v8a/"
+  cp "$AR_REPO"/assets/models/*.glb "$S/assets-arm64-v8a/models/"
+}
+version() {   # later commits install over earlier ones, whoever built them
+  local n; n=$(git -C "$AR_REPO" rev-list --count HEAD)
+  export ORCA_AR_VERSION=0.1.$n ORCA_AR_VERSION_CODE=$((1000 + 10 * n))
+}
+nameless() {   # the libraries hold paths of this computer, with the user's name in them: overwritten, at the same length
+  python3 -c 'import sys
+old = sys.argv[1].encode(); new = b"/build".ljust(len(old), b"/")[:len(old)]
+for f in sys.argv[2:]:
+    d = open(f, "rb").read()
+    if old in d: open(f, "wb").write(d.replace(old, new))' "$ORCA_AR_HOME" "$@"
+}
+package() {
+  (cd mobile/app && nice -n 19 ./gradlew -q assembleArm64Release); mkdir -p "$AR_REPO/dist"
+  cp mobile/app/app/build/outputs/apk/arm64/release/*.apk "$AR_REPO/dist/OrcaSlicer-AR.apk"; ls -l "$AR_REPO/dist"
+}
+NDK_BIN=$ANDROID_SDK_ROOT/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin
 cd "$AR_ENGINE"
 case $STEP in
   deps) stage_python; ./configure-deps.sh "$ABI"; ./run-deps.sh "$SHORT" ;;
-  core) stage_python; keystore
+  core) stage_python; keystore; cp -u "$AR_REPO"/native/engine/{Ar.cpp,orca_ar.h} mobile/core/src/
         [ -f "build/engine-$ABI/CMakeCache.txt" ] || ./configure-engine.sh "$ABI" -DORCA_MOBILE_CORE=ON
         nice -n 10 ninja -C "build/engine-$ABI" -j"$JOBS" orcacore ;;
+  apk)  "$AR_SELF" core arm64-v8a
+        stage_python x86_64   # the engine's script takes the Python standard library from there
+        headset_lib "$AR_ENGINE/build/engine-arm64-v8a/mobile-core/liborcacore.so"; stage_app; version
+        SKIP_GRADLE=1 mobile/build-mobile.sh arm64-v8a; nameless mobile/app/app/build/staging/jni/arm64-v8a/*.so
+        engine_key > mobile/app/app/build/staging/engine-key; package ;;
+  engine-push)
+        S=mobile/app/app/build/staging; K=$(engine_key)
+        [ "$(cat "$S/engine-key" 2>/dev/null)" = "$K" ] || { echo "the last APK has another engine than these sources: run tools/build.sh apk first" >&2; exit 1; }
+        F=$ORCA_AR_HOME/engine-$K.tar.gz; tar -C "$S" --exclude=liborcaar.so --exclude=libopenxr_loader.so --exclude=models -czf "$F" jni/arm64-v8a assets assets-arm64-v8a engine-key; ls -l "$F"
+        cd "$AR_REPO"; gh release view "engine-$K" >/dev/null 2>&1 || gh release create "engine-$K" --prerelease --title "Compiled engine $K" --notes "Input of the dev builds: tools/build.sh engine-push. Not an app."
+        gh release upload "engine-$K" "$F" --clobber ;;
+  app)  S=mobile/app/app/build/staging; K=$(engine_key); keystore; mkdir -p "$S" "$ORCA_AR_HOME/dl"
+        if [ "$(cat "$S/engine-key" 2>/dev/null)" != "$K" ]; then
+          (cd "$AR_REPO" && gh release download "engine-$K" --pattern "engine-$K.tar.gz" --dir "$ORCA_AR_HOME/dl" --clobber) || { echo "engine $K is not uploaded: tools/build.sh apk && tools/build.sh engine-push" >&2; exit 1; }
+          rm -rf "$S"; mkdir -p "$S"; tar -C "$S" -xzf "$ORCA_AR_HOME/dl/engine-$K.tar.gz"
+        fi
+        headset_lib "$AR_ENGINE/$S/jni/arm64-v8a/liborcacore.so"; stage_app; version; package ;;
   *) echo "unknown step $STEP" >&2; exit 2 ;;
 esac
+}
+main "$@"; exit

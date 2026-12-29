@@ -1,0 +1,31 @@
+diff -ru a/mobile/core/src/Viewport.cpp b/mobile/core/src/Viewport.cpp
+--- a/mobile/core/src/Viewport.cpp	2026-12-24 01:34:59.551216725 -0800
++++ b/mobile/core/src/Viewport.cpp	2026-12-24 01:34:59.571709662 -0800
+@@ -1393,6 +1393,15 @@
+ 
+ void Viewport::reload() { m_revision = ~0u; m_dirty = true; }
+ 
++void Viewport::preview_selection(const Transform3d *t)
++{
++    std::lock_guard<std::mutex> l(m_scene_mutex);
++    m_pending_tower    = -1;
++    m_pending          = t ? *t : Transform3d::Identity();
++    m_pending_revision = t ? m_volumes_revision : ~0u;
++    m_dirty            = true;
++}
++
+ BoundingBoxf3 Viewport::selection_box()
+ {
+     BoundingBoxf3 box;
+diff -ru a/mobile/core/src/Viewport.hpp b/mobile/core/src/Viewport.hpp
+--- a/mobile/core/src/Viewport.hpp	2026-12-24 01:34:59.541425907 -0800
++++ b/mobile/core/src/Viewport.hpp	2026-12-24 01:34:59.571379561 -0800
+@@ -117,6 +117,8 @@
+     Camera camera();
+     void   set_camera(const Camera &c) { std::lock_guard<std::mutex> l(m_cam_mutex); m_cam = c; m_dirty = true; }
+     void request_redraw() { m_dirty = true; }
++    // AR: shows the selection moved by t until the model changes, as after a finished drag; nullptr: where it is
++    void preview_selection(const Slic3r::Transform3d *t);
+     void request_snapshot() { m_revision = ~0u; m_dirty = true; }   // the gizmo changed: planes / boxes again
+     // GLCanvas3D's section view, shared by Prepare and Preview (the canvas toolbar's button and panel)
+     nlohmann::json section_view();

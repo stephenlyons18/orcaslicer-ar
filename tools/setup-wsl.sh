@@ -1,11 +1,13 @@
 #!/bin/bash
 # Installs the whole build toolchain under $ORCA_AR_HOME (default ~/orca-ar) on Linux x86_64 / WSL, without sudo.
 # Independent downloads run in parallel; finished parts are skipped, so it is safe to run again.
+# "tools/setup-wsl.sh app" installs only what "tools/build.sh app" needs (no engine build).
 # Running it accepts Google's Android SDK licences (sdkmanager --licenses).
 set -euo pipefail
 H=${ORCA_AR_HOME:-$HOME/orca-ar}
 T=$H/toolchain; SDK=$T/android-sdk; L=$H/logs
 PY_VERSION=3.14.3
+M4_VERSION=1.4.21   # 1.4.19 does not compile with a C23 compiler (GCC 15 and later)
 mkdir -p "$T/bin" "$T/dl" "$SDK" "$L"
 
 get() { [ -s "$2" ] || { curl -fsSL --retry 3 -o "$2.part" "$1" && mv "$2.part" "$2"; }; }
@@ -33,9 +35,9 @@ host_python() {
 }
 host_m4() {
   [ -x "$T/bin/m4" ] && return
-  get https://ftp.gnu.org/gnu/m4/m4-1.4.19.tar.xz "$T/dl/m4.tar.xz"
-  mkdir -p "$T/src" && tar xJf "$T/dl/m4.tar.xz" -C "$T/src"
-  cd "$T/src/m4-1.4.19" && ./configure -q --prefix="$T" && make -s -j2 && make -s install
+  get "https://ftp.gnu.org/gnu/m4/m4-$M4_VERSION.tar.xz" "$T/dl/m4-$M4_VERSION.tar.xz"
+  mkdir -p "$T/src" && tar xJf "$T/dl/m4-$M4_VERSION.tar.xz" -C "$T/src"
+  cd "$T/src/m4-$M4_VERSION" && ./configure -q --prefix="$T" && make -s -j2 && make -s install
 }
 android_python() {  # <abi> <triple>: unpacked only; tools/build.sh stages it into the engine's dependency prefix
   get "https://www.python.org/ftp/python/$PY_VERSION/python-$PY_VERSION-$2.tar.gz" "$T/dl/python-$1.tar.gz"
@@ -46,9 +48,11 @@ declare -A pids
 start() { local n=$1; shift; ( set -e; "$@" ) > "$L/setup-$n.log" 2>&1 & pids[$n]=$!; }
 start sdk jdk_and_sdk
 start host-python host_python
-start m4 host_m4
-start python-arm64 android_python arm64-v8a aarch64-linux-android
-start python-x86_64 android_python x86_64 x86_64-linux-android
+if [ "${1:-}" != app ]; then
+  start m4 host_m4
+  start python-arm64 android_python arm64-v8a aarch64-linux-android
+  start python-x86_64 android_python x86_64 x86_64-linux-android
+fi
 fail=0
 for n in "${!pids[@]}"; do
   if wait "${pids[$n]}"; then echo "ok   $n"; else echo "FAIL $n (see $L/setup-$n.log)"; tail -5 "$L/setup-$n.log"; fail=1; fi

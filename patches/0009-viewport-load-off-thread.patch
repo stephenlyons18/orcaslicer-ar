@@ -1,0 +1,124 @@
+diff --git a/mobile/core/src/Viewport.cpp b/mobile/core/src/Viewport.cpp
+index 3c92ada..6d8c1ed 100644
+--- a/mobile/core/src/Viewport.cpp
++++ b/mobile/core/src/Viewport.cpp
+@@ -37,7 +37,9 @@
+ #include "nanosvg/nanosvgrast.h"
+ #include <boost/algorithm/string/predicate.hpp>
+ #include <boost/filesystem.hpp>
++#include <boost/log/trivial.hpp>
+ #include <fstream>
++#include <thread>
+ 
+ using namespace Slic3r;
+ 
+@@ -450,12 +452,12 @@ void gl_draw_lit(const std::shared_ptr<const TriangleMesh> &mesh, const Eigen::M
+ }
+ 
+ // RGBA pixels of the bed texture: SVG through nanosvg, PNG through libslic3r (Bed3D / PartPlateList logo texture)
+-static bool load_texture_pixels(const std::string &path, std::vector<unsigned char> &rgba, int &w, int &h)
++static bool load_texture_pixels(const std::string &path, std::vector<unsigned char> &rgba, int &w, int &h, float size = 2048.f)
+ {
+     if (boost::algorithm::iends_with(path, ".svg")) {
+         NSVGimage *img = nsvgParseFromFile(path.c_str(), "px", 96.0f);
+         if (!img) return false;
+-        float scale = 2048.f / std::max(img->width, img->height);
++        float scale = size / std::max(img->width, img->height);
+         w = std::max(1, int(img->width * scale)); h = std::max(1, int(img->height * scale));
+         rgba.assign(size_t(w) * h * 4, 0);
+         NSVGrasterizer *r = nsvgCreateRasterizer();
+@@ -540,6 +542,11 @@ void Viewport::draw_imex_ghosts(const Eigen::Matrix4f &view, const Eigen::Matrix
+     glDepthMask(GL_TRUE);
+ }
+ 
++// The bed's model and texture take seconds to read (an STL, an SVG drawn at 2048 px): on a thread, the flat bed shows until then
++struct BedAssets { std::string key; std::shared_ptr<TriangleMesh> mesh; std::vector<unsigned char> px; int w{0}, h{0}; std::atomic<bool> done{false}; };
++static std::map<std::string, std::shared_ptr<BedAssets>> s_icons_loading;   // the same for the plate icons, by name
++static std::shared_ptr<BedAssets> s_bed_loading;   // render thread only; a load for another bed is dropped when it ends
++
+ // Plater::set_bed_shape / Bed3D::detect_type: the printer's bed model and texture (custom ones first)
+ void Viewport::update_bed_assets()
+ {
+@@ -574,19 +581,33 @@ void Viewport::update_bed_assets()
+     if (texture.empty()) texture = sys_texture;
+     if (model.empty()) model = sys_model;
+     std::string key = texture + "|" + model;
+-    if (key == m_bed_key) return;
+-    m_bed_key = key;
+-    m_bed_model.reset();
+-    if (!model.empty() && boost::filesystem::exists(model)) {
+-        auto mesh = std::make_shared<TriangleMesh>();
+-        if (mesh->ReadSTLFile(model.c_str(), true)) m_bed_model = mesh;
++    if (key != m_bed_key) {
++        m_bed_key = key;
++        m_bed_model.reset();
+         // Bed3D::update_model_offset: "hack for current stl for BBL printer"
+         m_bed_model_bbl = model.find("bbl-3dp-") != std::string::npos;
+-    }
+-    if (m_bed_texture) { glDeleteTextures(1, &m_bed_texture); m_bed_texture = 0; }
+-    std::vector<unsigned char> px;
+-    int w = 0, h = 0;
+-    if (!texture.empty() && boost::filesystem::exists(texture) && load_texture_pixels(texture, px, w, h)) {
++        if (m_bed_texture) { glDeleteTextures(1, &m_bed_texture); m_bed_texture = 0; }
++        auto load = std::make_shared<BedAssets>();
++        load->key = key;
++        s_bed_loading = load;
++        std::thread([load, model, texture] {
++            try {
++                auto mesh = std::make_shared<TriangleMesh>();
++                if (!model.empty() && boost::filesystem::exists(model) && mesh->ReadSTLFile(model.c_str(), true)) load->mesh = mesh;
++                if (texture.empty() || !boost::filesystem::exists(texture) || !load_texture_pixels(texture, load->px, load->w, load->h)) load->px.clear();
++            } catch (const std::exception &e) { BOOST_LOG_TRIVIAL(error) << "bed: " << e.what(); load->px.clear(); }
++            load->done = true;
++        }).detach();
++    }
++    if (!s_bed_loading) return;
++    if (!s_bed_loading->done) { m_bed_stale = true; return; }   // another frame follows
++    const std::shared_ptr<BedAssets> loaded = std::move(s_bed_loading);
++    s_bed_loading.reset();
++    if (loaded->key != m_bed_key) return;
++    m_bed_model = loaded->mesh;
++    const std::vector<unsigned char> &px = loaded->px;
++    const int w = loaded->w, h = loaded->h;
++    if (!px.empty()) {
+         glGenTextures(1, &m_bed_texture);
+         glBindTexture(GL_TEXTURE_2D, m_bed_texture);
+         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+@@ -607,11 +628,24 @@ static GLuint icon_texture(const std::string &name)
+ {
+     auto it = g_icon_textures.find(name);
+     if (it != g_icon_textures.end()) return it->second;
++    // drawn on a thread: no icon until then. 512 px is plenty for a centimetre of the plate, also close up
++    std::shared_ptr<BedAssets> &load = s_icons_loading[name];
++    if (!load) {
++        load = std::make_shared<BedAssets>();
++        std::thread([load = load, path = resources_dir() + "/images/" + name + ".svg"] {
++            try {
++                if (!load_texture_pixels(path, load->px, load->w, load->h, 512.f)) load->px.clear();
++            } catch (const std::exception &e) { BOOST_LOG_TRIVIAL(error) << "icon: " << e.what(); load->px.clear(); }
++            load->done = true;
++        }).detach();
++    }
++    if (!load->done) return 0;
++    const std::shared_ptr<BedAssets> loaded = load;
++    s_icons_loading.erase(name);
+     GLuint tex = 0;
+-    std::vector<unsigned char> px;
+-    int w = 0, h = 0;
+-    std::string path = resources_dir() + "/images/" + name + ".svg";
+-    if (load_texture_pixels(path, px, w, h)) {
++    const std::vector<unsigned char> &px = loaded->px;
++    const int w = loaded->w, h = loaded->h;
++    if (!px.empty()) {
+         glGenTextures(1, &tex);
+         glBindTexture(GL_TEXTURE_2D, tex);
+         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+@@ -1370,7 +1404,7 @@ bool Viewport::draw_scene(bool take_snapshot)
+     }
+     purge_meshes();
+     m_dirty = false;
+-    return animate || benchmark || zoom_to_bed || m_zoom_to_bed || m_bed_stale;
++    return animate || benchmark || zoom_to_bed || m_zoom_to_bed || m_bed_stale || !s_icons_loading.empty();
+ }
+ 
+ // Plater::priv::set_current_panel(assemble_view): the Assembly view keeps its own camera; the first visit zooms to the volumes

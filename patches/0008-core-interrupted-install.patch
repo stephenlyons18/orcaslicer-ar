@@ -1,0 +1,20 @@
+diff --git a/mobile/core/src/Core.cpp b/mobile/core/src/Core.cpp
+index 71aa4bc..9b4d22c 100644
+--- a/mobile/core/src/Core.cpp
++++ b/mobile/core/src/Core.cpp
+@@ -211,7 +211,14 @@ json Core::init(const std::string &resources, const std::string &data, const std
+ 
+     preset_bundle = std::make_unique<PresetBundle>();
+     preset_bundle->setup_directories();
+-    check_installed_vendor_profiles(*app_config);
++    {   // an install cut short (the app was closed) leaves half a vendor that counts as installed: begin it again. The folder
++        // holds only copies of what ships with the app; the user's own presets are elsewhere
++        const fs::path system = fs::path(data) / PRESET_SYSTEM_DIR, installing = fs::path(data) / "system.installing";
++        if (fs::exists(installing)) fs::remove_all(system);
++        std::ofstream(installing.string()) << "1";
++        check_installed_vendor_profiles(*app_config);
++        fs::remove(installing);
++    }
+     PresetsConfigSubstitutions subs;
+     std::string                load_error;
+     try {

@@ -1,0 +1,553 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ContextMenu.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ContextMenu.kt
+index 471ce2d..e9df7b8 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ContextMenu.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ContextMenu.kt
+@@ -1,5 +1,7 @@
+ package org.orcaport.mobile.prepare
+ 
++import org.orcaport.mobile.ar.DropdownMenu
++import org.orcaport.mobile.ar.AlertDialog
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.border
+ import androidx.compose.foundation.clickable
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/LayerSlider.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/LayerSlider.kt
+index 16a71ea..0b90d1e 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/LayerSlider.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/LayerSlider.kt
+@@ -1,5 +1,6 @@
+ package org.orcaport.mobile.prepare
+ 
++import org.orcaport.mobile.ar.DropdownMenu
+ import androidx.compose.foundation.Canvas
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.gestures.detectDragGestures
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/MeasurePanel.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/MeasurePanel.kt
+index 55da700..c9a846e 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/MeasurePanel.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/MeasurePanel.kt
+@@ -1,5 +1,6 @@
+ package org.orcaport.mobile.prepare
+ 
++import org.orcaport.mobile.ar.AlertDialog
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.layout.*
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ObjectList.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ObjectList.kt
+index 5479093..08b326d 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ObjectList.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ObjectList.kt
+@@ -1,5 +1,6 @@
+ package org.orcaport.mobile.prepare
+ 
++import org.orcaport.mobile.ar.DropdownMenu
+ import androidx.compose.foundation.ExperimentalFoundationApi
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.border
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ObjectTableDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ObjectTableDialog.kt
+index 4c38c53..4b06d9c 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ObjectTableDialog.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ObjectTableDialog.kt
+@@ -15,7 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.Dp
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import org.json.JSONArray
+ import org.json.JSONObject
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt
+index 367981d..ba8653f 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt
+@@ -1,5 +1,7 @@
+ package org.orcaport.mobile.prepare
+ 
++import org.orcaport.mobile.ar.DropdownMenu
++import org.orcaport.mobile.ar.AlertDialog
+ import androidx.compose.ui.layout.onGloballyPositioned
+ import androidx.compose.ui.input.pointer.pointerInput
+ import androidx.compose.foundation.gestures.detectDragGestures
+@@ -34,7 +36,7 @@ import androidx.compose.ui.unit.IntOffset
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+ import androidx.compose.ui.viewinterop.AndroidView
+-import androidx.compose.ui.window.Popup
++import org.orcaport.mobile.ar.Popup
+ import kotlinx.coroutines.launch
+ import org.json.JSONArray
+ import org.json.JSONObject
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/Sidebar.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/Sidebar.kt
+index b5b71ea..995dd10 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/Sidebar.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/Sidebar.kt
+@@ -1,5 +1,6 @@
+ package org.orcaport.mobile.prepare
+ 
++import org.orcaport.mobile.ar.DropdownMenu
+ import android.graphics.BitmapFactory
+ import androidx.compose.foundation.Image
+ import androidx.compose.foundation.background
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/SvgPanel.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/SvgPanel.kt
+index 1760dfa..76b5679 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/SvgPanel.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/SvgPanel.kt
+@@ -1,5 +1,6 @@
+ package org.orcaport.mobile.prepare
+ 
++import org.orcaport.mobile.ar.DropdownMenu
+ import androidx.compose.foundation.Canvas
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.border
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/TextPanel.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/TextPanel.kt
+index ac0b626..d0cfb0f 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/TextPanel.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/TextPanel.kt
+@@ -1,5 +1,6 @@
+ package org.orcaport.mobile.prepare
+ 
++import org.orcaport.mobile.ar.AlertDialog
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.border
+ import androidx.compose.foundation.clickable
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/TextureDisplacementPanel.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/TextureDisplacementPanel.kt
+index 28cbe6b..adb986e 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/TextureDisplacementPanel.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/TextureDisplacementPanel.kt
+@@ -1,5 +1,6 @@
+ package org.orcaport.mobile.prepare
+ 
++import org.orcaport.mobile.ar.DropdownMenu
+ import android.graphics.BitmapFactory
+ import androidx.compose.foundation.Image
+ import androidx.compose.foundation.background
+@@ -23,7 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.Dp
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import org.json.JSONArray
+ import org.json.JSONObject
+@@ -379,7 +380,7 @@ private fun ProjectorFrame(app: AppState, image: String, opacity: Int, call: (St
+     val bmp = remember(image) { if (image.isEmpty()) null else runCatching { BitmapFactory.decodeFile(image)?.asImageBitmap() }.getOrNull() }
+     Box(Modifier.size(0.dp).onGloballyPositioned { parent = it.positionInWindow() })
+     val d = androidx.compose.ui.platform.LocalDensity.current
+-    androidx.compose.ui.window.Popup(offset = androidx.compose.ui.unit.IntOffset((rect.left - parent.x).roundToInt(), (rect.top - parent.y).roundToInt())) {
++    org.orcaport.mobile.ar.Popup(offset = androidx.compose.ui.unit.IntOffset((rect.left - parent.x).roundToInt(), (rect.top - parent.y).roundToInt())) {
+         Box(Modifier.size(with(d) { rect.width.toDp() }, with(d) { rect.height.toDp() }).border(2.dp, OrcaColors.accent)
+             .pointerInput(Unit) { detectDragGestures(onDragEnd = { send() }) { ch, dd -> ch.consume(); rect = rect.translate(dd) } }) {
+             if (bmp != null) Image(bmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds, alpha = opacity / 255f)
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/settings/CustomEditors.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/CustomEditors.kt
+index abe4aa5..3984b2c 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/settings/CustomEditors.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/CustomEditors.kt
+@@ -18,7 +18,7 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
+ import androidx.compose.foundation.gestures.detectDragGestures
+ import androidx.compose.foundation.gestures.detectTapGestures
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.verticalScroll
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/settings/EditGCodeDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/EditGCodeDialog.kt
+index cd2542f..46d0b57 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/settings/EditGCodeDialog.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/EditGCodeDialog.kt
+@@ -21,7 +21,7 @@ import androidx.compose.ui.text.TextRange
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.input.TextFieldValue
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import org.json.JSONArray
+ import org.json.JSONObject
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/settings/Fields.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/Fields.kt
+index 520e023..34fca6d 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/settings/Fields.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/Fields.kt
+@@ -1,5 +1,6 @@
+ package org.orcaport.mobile.settings
+ 
++import org.orcaport.mobile.ar.DropdownMenu
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.border
+ import androidx.compose.foundation.clickable
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/settings/IMEXModesEditor.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/IMEXModesEditor.kt
+index 31e97db..1f70f88 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/settings/IMEXModesEditor.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/IMEXModesEditor.kt
+@@ -1,5 +1,6 @@
+ package org.orcaport.mobile.settings
+ 
++import org.orcaport.mobile.ar.DropdownMenu
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.border
+ import androidx.compose.foundation.clickable
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/settings/SettingsEditor.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/SettingsEditor.kt
+index d170425..8be8119 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/settings/SettingsEditor.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/SettingsEditor.kt
+@@ -1,5 +1,7 @@
+ package org.orcaport.mobile.settings
+ 
++import org.orcaport.mobile.ar.DropdownMenu
++import org.orcaport.mobile.ar.AlertDialog
+ import androidx.activity.compose.BackHandler
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.border
+@@ -22,7 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import kotlinx.coroutines.launch
+ import org.json.JSONArray
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/AboutDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/AboutDialog.kt
+index 3d37af7..2b6218b 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/AboutDialog.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/AboutDialog.kt
+@@ -13,7 +13,7 @@ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import org.json.JSONObject
+ import org.orcaport.mobile.AppState
+ import org.orcaport.mobile.prepare.PanelButton
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/BenchmarkDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/BenchmarkDialog.kt
+index cd6528d..7541728 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/BenchmarkDialog.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/BenchmarkDialog.kt
+@@ -21,7 +21,7 @@ import androidx.compose.ui.platform.LocalConfiguration
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.text.font.FontFamily
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import org.json.JSONObject
+ import org.orcaport.mobile.AppState
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/CalibrationDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/CalibrationDialog.kt
+index 67092ac..a76f8f1 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/CalibrationDialog.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/CalibrationDialog.kt
+@@ -1,5 +1,6 @@
+ package org.orcaport.mobile.ui
+ 
++import org.orcaport.mobile.ar.DropdownMenu
+ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.layout.*
+ import androidx.compose.foundation.rememberScrollState
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/ColorDecomposeDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/ColorDecomposeDialog.kt
+index f5e45db..c52377e 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/ColorDecomposeDialog.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/ColorDecomposeDialog.kt
+@@ -5,7 +5,7 @@ import androidx.compose.foundation.border
+ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.layout.*
+ import androidx.compose.foundation.shape.RoundedCornerShape
+-import androidx.compose.material3.DropdownMenu
++import org.orcaport.mobile.ar.DropdownMenu
+ import androidx.compose.material3.DropdownMenuItem
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.*
+@@ -15,7 +15,7 @@ import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import org.json.JSONArray
+ import org.json.JSONObject
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/CreatePrinterDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/CreatePrinterDialog.kt
+index ac20500..7449c03 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/CreatePrinterDialog.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/CreatePrinterDialog.kt
+@@ -12,7 +12,7 @@ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.platform.LocalFocusManager
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import org.json.JSONArray
+ import org.json.JSONObject
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/DailyTips.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/DailyTips.kt
+index 8c9042c..b46b335 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/DailyTips.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/DailyTips.kt
+@@ -18,7 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextDecoration
+ import androidx.compose.ui.text.withStyle
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import org.json.JSONObject
+ import org.orcaport.mobile.AppState
+ import org.orcaport.mobile.engine.jobj
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/DeskWidgets.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/DeskWidgets.kt
+index ff42e3a..e23a8d8 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/DeskWidgets.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/DeskWidgets.kt
+@@ -1,5 +1,6 @@
+ package org.orcaport.mobile.ui
+ 
++import org.orcaport.mobile.ar.DropdownMenu
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.border
+ import androidx.compose.foundation.clickable
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/DeviceScreen.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/DeviceScreen.kt
+index 28c6151..e6f1611 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/DeviceScreen.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/DeviceScreen.kt
+@@ -1,5 +1,6 @@
+ package org.orcaport.mobile.ui
+ 
++import org.orcaport.mobile.ar.AlertDialog
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.layout.*
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Dialogs.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Dialogs.kt
+index e0bb09d..b1e541b 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Dialogs.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Dialogs.kt
+@@ -1,5 +1,7 @@
+ package org.orcaport.mobile.ui
+ 
++import org.orcaport.mobile.ar.DropdownMenu
++import org.orcaport.mobile.ar.AlertDialog
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.border
+ import androidx.compose.foundation.clickable
+@@ -26,7 +28,7 @@ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.input.pointer.pointerInput
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import org.json.JSONArray
+ import org.json.JSONObject
+@@ -250,7 +252,7 @@ fun JSONObject.strs(key: String) = optJSONArray(key).strings()
+ private fun CloudAuthAsk(ask: Ask) {
+     val r = ask.request
+     val handle = remember(ask) { WebPageHandle() }
+-    androidx.compose.ui.window.Dialog(onDismissRequest = { ask.reply(JSONObject()) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
++    org.orcaport.mobile.ar.Dialog(onDismissRequest = { ask.reply(JSONObject()) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+         Column(Modifier.width(820.dp).fillMaxHeight(0.92f).background(desk().panel, androidx.compose.foundation.shape.RoundedCornerShape(6.dp))) {
+             Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                 Text(tr(r.optString("title", "Login")), Modifier.weight(1f), style = deskText(15))
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
+index e0ab5d1..6fd6f12 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
+@@ -1,5 +1,6 @@
+ package org.orcaport.mobile.ui
+ 
++import org.orcaport.mobile.ar.DropdownMenu
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.horizontalScroll
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
+index e18eb0a..56eb941 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
+@@ -1,5 +1,7 @@
+ package org.orcaport.mobile.ui
+ 
++import org.orcaport.mobile.ar.DropdownMenu
++import org.orcaport.mobile.ar.AlertDialog
+ import android.app.Activity
+ import androidx.activity.compose.rememberLauncherForActivityResult
+ import androidx.activity.result.contract.ActivityResultContracts
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MixedFilamentDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MixedFilamentDialog.kt
+index eb090dd..c169f97 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MixedFilamentDialog.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MixedFilamentDialog.kt
+@@ -12,7 +12,7 @@ import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.foundation.verticalScroll
+-import androidx.compose.material3.DropdownMenu
++import org.orcaport.mobile.ar.DropdownMenu
+ import androidx.compose.material3.DropdownMenuItem
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.*
+@@ -33,7 +33,7 @@ import androidx.compose.ui.text.drawText
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.rememberTextMeasurer
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import org.json.JSONArray
+ import org.json.JSONObject
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/NetworkTestDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/NetworkTestDialog.kt
+index b44c86e..067fb67 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/NetworkTestDialog.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/NetworkTestDialog.kt
+@@ -13,7 +13,7 @@ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.text.font.FontFamily
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import org.json.JSONObject
+ import org.orcaport.mobile.AppState
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/PluginPages.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/PluginPages.kt
+index 44308f1..8f0b9a0 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/PluginPages.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/PluginPages.kt
+@@ -3,7 +3,7 @@ package org.orcaport.mobile.ui
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.layout.*
+-import androidx.compose.material3.DropdownMenu
++import org.orcaport.mobile.ar.DropdownMenu
+ import androidx.compose.material3.DropdownMenuItem
+ import androidx.compose.material3.RadioButton
+ import androidx.compose.material3.Text
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/PluginUi.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/PluginUi.kt
+index 4fadd29..88f4f77 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/PluginUi.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/PluginUi.kt
+@@ -16,7 +16,7 @@ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextDecoration
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import org.json.JSONObject
+ import org.orcaport.mobile.AppState
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/PreferencesDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/PreferencesDialog.kt
+index 6421a55..1f5357c 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/PreferencesDialog.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/PreferencesDialog.kt
+@@ -13,7 +13,7 @@ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import org.json.JSONArray
+ import org.json.JSONObject
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/PublishDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/PublishDialog.kt
+index 9650302..8f2c053 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/PublishDialog.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/PublishDialog.kt
+@@ -10,7 +10,7 @@ import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.foundation.text.BasicTextField
+ import androidx.compose.foundation.verticalScroll
+-import androidx.compose.material3.DropdownMenu
++import org.orcaport.mobile.ar.DropdownMenu
+ import androidx.compose.material3.DropdownMenuItem
+ import androidx.compose.material3.HorizontalDivider
+ import androidx.compose.material3.Text
+@@ -23,7 +23,7 @@ import androidx.compose.ui.graphics.SolidColor
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import org.json.JSONArray
+ import org.json.JSONObject
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/ShortcutsDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/ShortcutsDialog.kt
+index deb13c7..3a3b8c6 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/ShortcutsDialog.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/ShortcutsDialog.kt
+@@ -21,7 +21,7 @@ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.input.key.onPreviewKeyEvent
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import org.json.JSONArray
+ import org.json.JSONObject
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/SubMenuPopup.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/SubMenuPopup.kt
+index c066a50..9478e8d 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/SubMenuPopup.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/SubMenuPopup.kt
+@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.IntRect
+ import androidx.compose.ui.unit.IntSize
+ import androidx.compose.ui.unit.LayoutDirection
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Popup
++import org.orcaport.mobile.ar.Popup
+ import androidx.compose.ui.window.PopupPositionProvider
+ import androidx.compose.ui.window.PopupProperties
+ 
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/TextureImportDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/TextureImportDialog.kt
+index a513147..70733f6 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/TextureImportDialog.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/TextureImportDialog.kt
+@@ -11,7 +11,7 @@ import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.foundation.verticalScroll
+-import androidx.compose.material3.DropdownMenu
++import org.orcaport.mobile.ar.DropdownMenu
+ import androidx.compose.material3.DropdownMenuItem
+ import androidx.compose.material3.HorizontalDivider
+ import androidx.compose.material3.LinearProgressIndicator
+@@ -29,7 +29,7 @@ import androidx.compose.ui.layout.ContentScale
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import org.json.JSONArray
+ import org.json.JSONObject
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/TroubleshootDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/TroubleshootDialog.kt
+index faafb08..a84cb47 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/TroubleshootDialog.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/TroubleshootDialog.kt
+@@ -18,7 +18,7 @@ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.text.style.TextAlign
+ import androidx.compose.ui.text.style.TextDecoration
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import org.json.JSONArray
+ import org.json.JSONObject
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/UpdateVersionDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/UpdateVersionDialog.kt
+index 28d5e1b..c996d01 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/UpdateVersionDialog.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/UpdateVersionDialog.kt
+@@ -19,7 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextDecoration
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.viewinterop.AndroidView
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import org.json.JSONObject
+ import org.orcaport.mobile.AppState
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/WebDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/WebDialog.kt
+index 980e35e..47fcc69 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/WebDialog.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/WebDialog.kt
+@@ -11,7 +11,7 @@ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.platform.LocalConfiguration
+ import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.window.Dialog
++import org.orcaport.mobile.ar.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import org.json.JSONObject
+ import org.orcaport.mobile.AppState
