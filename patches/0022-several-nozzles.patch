@@ -1,0 +1,103 @@
+diff --git a/mobile/core/src/Core.cpp b/mobile/core/src/Core.cpp
+index 2a080ba..761dc86 100644
+--- a/mobile/core/src/Core.cpp
++++ b/mobile/core/src/Core.cpp
+@@ -1,6 +1,7 @@
+ #include <condition_variable>
+ #include <chrono>
+ #include "Core.hpp"
++#include "PrimeTower.hpp"
+ #include "slic3r/GUI/MainFrame.hpp"
+ 
+ #include <cctype>
+@@ -237,6 +238,8 @@ json Core::init(const std::string &resources, const std::string &data, const std
+     try { init_bed_type(); } catch (const std::exception &ex) { BOOST_LOG_TRIVIAL(error) << "bed type: " << ex.what(); }   // the Sidebar's plate type (Presets.cpp)
+     invalidate_full_config();
+     plater.set_config(&full_config());
++    // PartPlateList::reinit: the prime tower's place for this printer; what two nozzles share does not begin at the bed's edge
++    try { set_default_wipe_tower_pos(0, true); } catch (const std::exception &ex) { BOOST_LOG_TRIVIAL(error) << "prime tower: " << ex.what(); }
+     backup_init();
+     Viewport::get().update_view_presets();
+     cloud_init();     // GUI_App::on_init_network: the OrcaCloud agent, a stored login comes back
+diff --git a/mobile/core/src/Guide.cpp b/mobile/core/src/Guide.cpp
+index ff7b7e2..302ea40 100644
+--- a/mobile/core/src/Guide.cpp
++++ b/mobile/core/src/Guide.cpp
+@@ -7,6 +7,7 @@
+ #include <boost/nowide/fstream.hpp>
+ 
+ #include "Core.hpp"
++#include "PrimeTower.hpp"
+ #include "Host.hpp"
+ #include "I18n.hpp"
+ #include "Settings.hpp"
+@@ -349,6 +350,7 @@ bool apply_config()
+     preset_bundle->load_presets(*app_config, ForwardCompatibilitySubstitutionRule::EnableSystemSilent);
+     if (!preset_bundle->apply_vendor_config(enabled_vendors, enabled_filaments, app_config, true, preferred_model, preferred_variant)) return false;
+     app_config->set_legacy_datadir(false);
++    set_default_wipe_tower_pos_all();   // the wizard may have chosen another printer (Tab::load_current_preset)
+     app_config->save();
+     presets_changed();
+     return true;
+diff --git a/mobile/core/src/Slicer.cpp b/mobile/core/src/Slicer.cpp
+index 2524fad..5ed6f57 100644
+--- a/mobile/core/src/Slicer.cpp
++++ b/mobile/core/src/Slicer.cpp
+@@ -75,6 +75,40 @@ void Slicer::settings_changed()
+ }
+ 
+ // Plater::priv::update_background_process: the plate as it is now, given to its Print
++// PartPlate::get_real_filament_maps / get_filament_volume_maps: which nozzle prints which filament, on printers with several
++static std::vector<int> plate_ints(int plate, const char *key)
++{
++    const auto *o = Plater::get().plates[plate].config.option<ConfigOptionInts>(key);
++    return o ? o->values : std::vector<int>();
++}
++
++// Plater::priv::update_background_process: the settings with each filament's values for the nozzle that prints it
++static DynamicPrintConfig config_for(int plate)
++{
++    PresetBundle &bundle = *Core::get().preset_bundle;
++    if (bundle.get_printer_extruder_count() < 2) return bundle.full_config(false);
++    std::vector<int> maps = plate_ints(plate, "filament_map"), volumes = plate_ints(plate, "filament_volume_map");
++    if (maps.empty()) maps = bundle.project_config.option<ConfigOptionInts>("filament_map", true)->values;
++    if (volumes.empty()) volumes = bundle.get_default_nozzle_volume_types_for_filaments(maps);
++    return bundle.full_config(false, maps, volumes);
++}
++
++// BackgroundSlicingProcess::process_fff: what slicing worked out goes back to the plate, so that applying it again changes nothing
++static void keep_filament_maps(const Print &print, int plate)
++{
++    if (Core::get().preset_bundle->get_printer_extruder_count() < 2) return;
++    DynamicPrintConfig &c = Plater::get().plates[plate].config;
++    const auto *own = c.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode");
++    const auto *all = Core::get().preset_bundle->project_config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode");
++    const FilamentMapMode mode = own && own->value != FilamentMapMode::fmmDefault ? own->value : all ? all->value : FilamentMapMode::fmmAutoForFlush;
++    if (mode < FilamentMapMode::fmmManual) {
++        c.option<ConfigOptionInts>("filament_map", true)->values = print.get_filament_maps();
++        c.option<ConfigOptionInts>("filament_volume_map", true)->values = print.get_filament_volume_maps();
++    }
++    if (mode != FilamentMapMode::fmmNozzleManual)
++        c.option<ConfigOptionInts>("filament_nozzle_map", true)->values = print.get_filament_nozzle_maps();
++}
++
+ static DynamicPrintConfig apply_plate(Print &print, int plate)
+ {
+     Core &core = Core::get();
+@@ -93,7 +127,7 @@ static DynamicPrintConfig apply_plate(Print &print, int plate)
+     model.curr_plate_index = plate;
+     print.set_plate_origin(origin);
+     print.set_check_multi_filaments_compatibility(core.app_config->get("enable_high_low_temp_mixed_printing") == "false");
+-    DynamicPrintConfig config = core.preset_bundle->full_config(false);
++    DynamicPrintConfig config = config_for(plate);
+     config.apply(p.plates[plate].config);
+     {   // Plater::reslice: the PA pattern's G-code for this plate
+         const int keep = p.current_plate;
+@@ -222,6 +256,7 @@ void Slicer::run(std::vector<int> plates)
+             ThumbScene scene;
+             {
+                 std::lock_guard<std::recursive_mutex> lock(core.mutex);
++                if (changes == ps->changes) keep_filament_maps(*ps->print, plate);
+                 scene = thumb_scene(plate);
+             }
+             ThumbnailsGeneratorCallback thumbnail_cb = [scene](const ThumbnailsParams &params) { return render_thumbnails(scene, params); };

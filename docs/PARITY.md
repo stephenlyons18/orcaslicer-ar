@@ -62,6 +62,11 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Process, filament and printer settings | panel | no |
 | Arrange, orient, split, instances; the other plate buttons (lock, settings, to the front) | panel; the plate buttons by ray | no |
 | Slice, cancel, G-code export | panel; the progress stands over the plate | sim; the G-code compared with the desktop, see below |
+| A slice of an older state of the plate | not shown, exported or sent; opening the preview slices again, as on the desktop | sim (preview, export); sending: no |
+| An object over the edge of the plate | the plate is not sliced, and the window says why | sim |
+| Several colours, a prime tower, a printer with two nozzles | panel, and the brush on the object | sim: sliced and exported on A1, X1 Carbon and H2D; the H2D's G-code was not compared with the desktop |
+| Several plates: slice all, export each | panel; the plate by ray | sim, once by hand |
+| An opened G-code file | shown on the plate; **missing:** exporting or sending it again | sim, once by hand |
 | G-code preview, layer slider | native: the print stands on the plate; hold it to put its top layer there, by ray or by hand, layer by layer with the stick; the window's slider follows | sim |
 | Calibration prints | panel | no |
 | Send to a printer, start and watch a print | missing for Bambu over the LAN (B8, B9) | |
