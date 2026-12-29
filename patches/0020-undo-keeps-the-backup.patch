@@ -1,0 +1,47 @@
+diff --git a/mobile/core/src/Plater.cpp b/mobile/core/src/Plater.cpp
+index 04b97ab..0dbf6f2 100644
+--- a/mobile/core/src/Plater.cpp
++++ b/mobile/core/src/Plater.cpp
+@@ -11,6 +11,7 @@
+ #include "I18n.hpp"
+ #include "slic3r/GUI/I18N.hpp"
+ #include "libslic3r/ClipperUtils.hpp"
++#include "libslic3r/Format/bbs_3mf.hpp"
+ 
+ using namespace Slic3r;
+ 
+@@ -124,13 +125,24 @@ void Plater::take_snapshot(const std::string &name)
+     m_redo.clear();
+ }
+ 
++// the stored copy knows no backup folder and no numbers of the objects in it: without this the backup went on in a new
++// folder that the next start never looks in, and the work done since an undo was lost
++static void put_back(Model &&stored)
++{
++    Model &m = Plater::get().model();
++    const std::string folder = m.get_backup_path();
++    m.assign_copy(std::move(stored));
++    m.set_backup_path(folder);
++    for (ModelObject *o : m.objects) Slic3r::save_object_mesh(*o);
++}
++
+ bool Plater::undo()
+ {
+     if (m_undo.empty()) return false;
+     Snapshot s = std::move(m_undo.back());
+     m_undo.pop_back();
+     m_redo.push_back({s.name, Model::make_copy(model()), plates, current_plate, selection});
+-    model().assign_copy(std::move(s.model));
++    put_back(std::move(s.model));
+     plates = std::move(s.plates); current_plate = s.current_plate; selection = std::move(s.selection);
+     changed();
+     return true;
+@@ -142,7 +154,7 @@ bool Plater::redo()
+     Snapshot s = std::move(m_redo.back());
+     m_redo.pop_back();
+     m_undo.push_back({s.name, Model::make_copy(model()), plates, current_plate, selection});
+-    model().assign_copy(std::move(s.model));
++    put_back(std::move(s.model));
+     plates = std::move(s.plates); current_plate = s.current_plate; selection = std::move(s.selection);
+     changed();
+     return true;

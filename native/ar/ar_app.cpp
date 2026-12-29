@@ -35,6 +35,7 @@ namespace {
 constexpr float  kDragStart = 0.012f;      // radians the ray turns (or metres the hand moves) before a press is a drag
 constexpr float  kLongPress = 0.7f;       // s a press on the empty plate rests before it opens the menu, as on a touch screen
 constexpr float  kReach = 12.f;            // mm in the room: a hand this close to an object is at it
+constexpr float  kEdge = 15.f, kScrubStart = 3.f;         // mm in the room: a hand this close to the shown print's top takes hold of it; how far it moves before that follows
 constexpr float  kBrushReach = 15.f, kToolReach = 40.f;   // mm in the room: a hand painting a surface; working a tool's handles
 constexpr float  kRepeatAfter = 0.45f, kRepeatEvery = 0.08f;   // s: a held key
 constexpr double kPixelAngle = 0.0012;     // size of a gizmo "pixel" as seen from the eye, radians
@@ -44,6 +45,7 @@ std::thread gThread; std::atomic<bool> gRun{false};
 int gPanelW = 0, gPanelH = 0;
 // the 3D view in the app's window: its surface comes and goes with the screens (UI thread); the render thread draws into it
 struct { std::mutex m; std::condition_variable taken; ANativeWindow* window = nullptr; int w = 0, h = 0; bool changed = false; } gView;
+std::mutex gStatusLock; std::string gStatus;       // what the app is busy with, shown over the plate
 std::atomic<bool> gRedraw{false}; std::atomic<int> gEdit{-1}, gKeyboard{-1};    // gEdit: the UI asks for 0 the room, 1 the window
 
 struct App {
@@ -60,9 +62,10 @@ struct App {
     ar::ObjectGrab hold; int holder = -1, holdObj = -1, holdInst = 0; bool holdable = false, holding = false, felt = false, sized = false;
     V3 holdPoint, holdPivot; float holdHeight = 0, takeWait = 0, pressed_s = 0; double holdSize[3] = {}, holdScale = 1;
     // a tool in the hand: what the press started
-    enum Work { Nothing, Painting, Cutting, Layering } work = Nothing; int workHand = 0; Pose cutHand;
+    enum Work { Nothing, Painting, Cutting, Layering, Scrubbing } work = Nothing; int workHand = 0; Pose cutHand;
     double brushAt[3] = {}, brushNormal[3] = {}, brushRadius = 0; bool brushShown = false;
-    V3 layerPoint, layerFacing; double layerZ = -1; std::string workLabel; float labelsAge = 1; int connectorsSeen = 0;
+    double scrubHand = 0, scrubTop = 0; bool scrubbed = false; float stickHeld = 0, scrubTold = 0; int scrubLayer = -1;      // the print's top layer, and the hand that holds it
+    V3 layerPoint, layerFacing; double layerZ = -1; std::string workLabel; float labelsAge = 1; int connectorsSeen = 0, printSeen = 0;
     ar::Keyboard keys; GLuint keysTex = 0; int keyLit[2] = {-1, -1}; bool keyDown[2] = {}; float keyHeld[2] = {}; bool keysStale = false; float frameTime = 0;
     // the ray's press on the scene
     bool pressed = false, dragging = false, selectSent = false; V3 pressO, pressD; std::string pressHit;
@@ -163,6 +166,11 @@ struct App {
             case ORCA_AR_NO_TOOL: return hit(touched(at));
             case ORCA_AR_PLACING: return hit(touched(at)) || around(kToolReach * mm);
             case ORCA_AR_CUT:     return orca_ar_cut_near(a, kReach * mm) || around(kToolReach * mm);
+            case ORCA_AR_PREVIEW: {
+                if (!orca_ar_preview_box(lo, hi)) return false;
+                for (int k = 0; k < 3; ++k) if (a[k] < lo[k] - kBrushReach * mm || a[k] > hi[k] + kBrushReach * mm) return false;
+                return true;
+            }
             case ORCA_AR_BRUSH: case ORCA_AR_LAYERS: case ORCA_AR_OTHER_TOOL: return around(kBrushReach * mm);
             default: return false;
         }
@@ -186,12 +194,24 @@ struct App {
                 layerFacing = v3(d.x, d.y, 0); if (len(layerFacing) < 0.05f) return false; layerFacing = norm(layerFacing);
             }
             work = Layering; layerZ = layerAt(i, lo[2]); orca_ar_layers(0, layerZ);
+        } else if (tool == ORCA_AR_PREVIEW) {
+            double lo[3], hi[3], top = 0; if (!orca_ar_preview_box(lo, hi)) return false;
+            if (!f.near) {
+                V3 o, d; aimAt(i, &o, &d); const double t = meets(o, d, lo, hi); if (t <= 0) return false;
+                layerPoint = o + d * (float)t; layerFacing = v3(d.x, d.y, 0); if (len(layerFacing) < 0.05f) return false; layerFacing = norm(layerFacing);
+            }
+            if (!orca_ar_preview_top(ORCA_AR_TOP_READ, 0, &scrubLayer, &top)) return false;
+            // at the top edge: that is taken hold of, and nothing jumps; elsewhere the print is shown up to there
+            scrubHand = layerAt(i, 0); const bool edge = std::fabs(scrubHand - top) < kEdge * 0.001 / ia.model.scale; scrubTop = edge ? top : scrubHand; scrubbed = false; stickHeld = scrubTold = 0;
+            if (!edge) { top = scrubHand; orca_ar_preview_top(ORCA_AR_TOP_PUT, 0, &scrubLayer, &top); }
+            work = Scrubbing; scrubLabel();
         } else return false;
         ia.objectHeld = true; return true;
     }
     void moveWork() {
         if (work == Nothing || !ia.freeHands[workHand].tracked) return;                 // out of sight: it stays where it was
         if (work == Painting) { const BrushRay r = brushRay(workHand); orca_ar_brush_stroke(1, r.o, r.d, r.from, r.to); }
+        else if (work == Scrubbing) scrub();
         else if (work == Layering) { double lo[3], hi[3]; if (orca_ar_selection_box(lo, hi)) { layerZ = layerAt(workHand, lo[2]); orca_ar_layers(1, layerZ); } }
         else { double m[16]; handPose(workHand, m); orca_ar_cut_hold(1, m); cutLabel(); }
     }
@@ -204,6 +224,34 @@ struct App {
         V3 o, d; aimAt(i, &o, &d); const float along = oxr::dot(d, layerFacing); if (along < 0.02f) return std::max(0., layerZ);
         return std::max(0., (double)(o + d * (oxr::dot(layerPoint - o, layerFacing) / along)).z - foot);
     }
+    /** How far along a ray meets a box from outside; 0: it does not. */
+    static double meets(V3 o, V3 d, const double lo[3], const double hi[3]) {
+        const float oo[3] = {o.x, o.y, o.z}, dd[3] = {d.x, d.y, d.z}; double in = 0, out = 1e9;
+        for (int k = 0; k < 3; ++k) {
+            if (std::fabs(dd[k]) < 1e-6f) { if (oo[k] < lo[k] || oo[k] > hi[k]) return 0; continue; }
+            const double a = (lo[k] - oo[k]) / dd[k], b = (hi[k] - oo[k]) / dd[k]; in = std::max(in, std::min(a, b)); out = std::min(out, std::max(a, b));
+        }
+        return in < out ? in : 0;
+    }
+    /** The print's top layer follows the hand that holds it; the stick of that hand goes layer by layer. */
+    void scrub() {
+        const double h = layerAt(workHand, 0), slack = kScrubStart * 0.001 / ia.model.scale; const float stick = ia.freeHands[workHand].stick; const int was = scrubLayer; double z = 0;
+        if (std::fabs(stick) > 0.5f) {
+            const bool first = stickHeld == 0; stickHeld += frameTime;
+            if (first || stickHeld > kRepeatAfter) { if (!first) stickHeld -= kRepeatEvery; orca_ar_preview_top(ORCA_AR_TOP_STEP, stick > 0 ? 1 : -1, &scrubLayer, &z); scrubTop = z; }
+            scrubHand = h; scrubbed = false;                   // the hand takes over again once it moves
+        } else {
+            stickHeld = 0;
+            if (!scrubbed && std::fabs(h - scrubHand) > slack) { scrubbed = true; scrubHand += h > scrubHand ? slack : -slack; }     // an unsteady hand changes nothing
+            if (scrubbed) { z = std::max(0., scrubTop + h - scrubHand); orca_ar_preview_top(ORCA_AR_TOP_PUT, 0, &scrubLayer, &z); }
+        }
+        if (scrubLayer != was) scrubLabel();
+        if ((scrubTold += frameTime) > 0.1f && scrubLayer != was) { scrubTold = 0; int l; orca_ar_preview_top(ORCA_AR_TOP_TELL, 0, &l, &z); }
+    }
+    void scrubLabel() {
+        double lo[3], hi[3], z; int layer; const int n = orca_ar_preview_top(ORCA_AR_TOP_READ, 0, &layer, &z); if (!n || !orca_ar_preview_box(lo, hi)) return;
+        char b[64]; std::snprintf(b, sizeof b, "layer %d of %d, %.2f mm", layer + 1, n, z); ia.overlay.labels = {{v3((float)hi[0], (float)(lo[1] + hi[1]) / 2, (float)z), b}};
+    }
     /** Variable layer height: the band at the height a hand is at, and the layer height there. */
     void showLayers() {
         if (orca_ar_tool() != ORCA_AR_LAYERS || ia.inWindow) { if (layerZ >= 0) { layerZ = -1; orca_ar_layers(3, -1); ia.overlay.labels.clear(); } return; }
@@ -213,9 +261,7 @@ struct App {
             for (int i = 1; i >= 0 && z < 0; --i) {
                 const auto& f = ia.freeHands[i]; if (!f.tracked) continue;
                 if (f.near) { z = layerAt(i, lo[2]); continue; }
-                V3 o, d; aimAt(i, &o, &d); const float oo[3] = {o.x, o.y, o.z}, dd[3] = {d.x, d.y, d.z}; double in = 0, out = 1e9;       // the box around it
-                for (int k = 0; k < 3; ++k) { const double a = (lo[k] - oo[k]) / dd[k], b = (hi[k] - oo[k]) / dd[k]; in = std::max(in, std::min(a, b)); out = std::min(out, std::max(a, b)); }
-                if (in < out && in > 0) z = o.z + d.z * in - lo[2];
+                V3 o, d; aimAt(i, &o, &d); if (const double t = meets(o, d, lo, hi); t > 0) z = o.z + d.z * t - lo[2];
             }
             if (std::fabs(z - layerZ) > 0.05) { layerZ = z; orca_ar_layers(3, z); }
         }
@@ -226,10 +272,12 @@ struct App {
     /** Names and measured values: in the window they are beside the 3D view, here where they belong. */
     void stand(float dt) {
         if ((labelsAge += dt) < 0.25f) return;
+        { int l; double z; const int n = orca_ar_preview_top(ORCA_AR_TOP_READ, 0, &l, &z); if (n != printSeen) { printSeen = n; if (n) LOG("a print of %d layers", n); } }
         const int c = orca_ar_cut_connectors(); if (c != connectorsSeen) { connectorsSeen = c; LOG("connectors: %d", c); }
         labelsAge = 0; const int n = ia.inWindow ? 0 : orca_ar_labels(); if (n < 0) return;
         ia.overlay.names.clear();
         for (int i = 0; i < n; ++i) { double at[3]; char t[128]; if (orca_ar_label(i, at, t, sizeof t) >= 0) ia.overlay.names.push_back({v3((float)at[0], (float)at[1], (float)at[2]), t}); }
+        { std::lock_guard<std::mutex> l(gStatusLock); if (!gStatus.empty() && !ia.inWindow) ia.overlay.names.push_back({v3((plateMin.x + plateMax.x) / 2, (plateMin.y + plateMax.y) / 2, plateMax.z * 0.5f), gStatus}); }
         std::string all; for (auto& [p, t] : ia.overlay.names) all += (all.empty() ? "" : ", ") + t;
         if (all != workLabel) { workLabel = all; LOG("labels: %s", all.c_str()); }
     }
@@ -243,6 +291,9 @@ struct App {
     }
     void endWork() {
         if (work == Painting) { orca_ar_brush_stroke(2, nullptr, nullptr, 0, 0); }
+        else if (work == Scrubbing) {
+            int l; double z; const int n = orca_ar_preview_top(ORCA_AR_TOP_TELL, 0, &l, &z); ia.overlay.labels.clear(); LOG("top layer %d of %d at %.2f mm", l + 1, n, z);
+        }
         else if (work == Layering) { orca_ar_layers(2, layerZ); LOG("layer heights changed at %.1f mm", layerZ); }
         else if (work == Cutting) { 
             orca_ar_cut_hold(2, nullptr); room(Moved, "{\"gizmo\":\"cut\"}"); ia.overlay.labels.clear();
@@ -353,8 +404,11 @@ struct App {
         // a press that rests opens the menu: on the empty plate, and on an object for a controller that has no button for it
         const bool rests = holdable ? ia.freeHands[holder].noContext && !holding && e == E::None && hold.phase() == P::Holding && hold.hands() == 1 : !hit(pressHit);
         if (pressed && rests && !dragging && !selectSent && (pressed_s += dt) > kLongPress && ia.viewportHand() >= 0) {
-            pressed = false; if (holdable) { hold.cancel(); letGo(); }
-            ray(pressO, pressD); room(Menu, pressHit);
+            ray(pressO, pressD);
+            // on a tool's handle it takes hold of that: who aims for a moment before turning a ring wants no menu
+            dragging = orca_ar_tool() != ORCA_AR_NO_TOOL && orca_ar_drag_start() == 1; pressed = dragging;
+            if (holdable) { hold.cancel(); letGo(); }
+            if (!dragging) room(Menu, pressHit);
         }
         if (!holdable) return;
         const bool changed = hold.phase() == P::Changed;
@@ -592,6 +646,9 @@ extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeV
     if (!surface && gRun) gView.taken.wait_for(l, std::chrono::milliseconds(500), [] { return !gView.changed; });   // it must not be drawn into after this
 }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeRedraw(JNIEnv*, jobject) { gRedraw = true; }
+extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeStatus(JNIEnv* env, jobject, jstring s) {
+    const char* c = env->GetStringUTFChars(s, nullptr); { std::lock_guard<std::mutex> l(gStatusLock); gStatus = c; } env->ReleaseStringUTFChars(s, c);
+}
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeKeyboard(JNIEnv*, jobject, jint layout) { gKeyboard = layout; }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeEdit(JNIEnv*, jobject, jboolean window) { gEdit = window ? 1 : 0; }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeStop(JNIEnv* e, jobject) {

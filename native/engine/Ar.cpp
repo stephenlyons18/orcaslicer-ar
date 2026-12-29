@@ -19,6 +19,7 @@
 #include "LayersEditing.hpp"
 #include "Painter.hpp"
 #include "Plater.hpp"
+#include "Preview.hpp"
 #include "Viewport.hpp"
 
 using namespace orca;
@@ -210,7 +211,7 @@ AR_API int orca_ar_plate_box(double min[3], double max[3])
 AR_API int orca_ar_tool(void)
 {
     if (!started()) return ORCA_AR_LOCKED;
-    if (Viewport::get().preview()) return ORCA_AR_LOCKED;
+    if (Viewport::get().preview()) return Preview::get().has_data() ? ORCA_AR_PREVIEW : ORCA_AR_LOCKED;
     if (Painter::get().active()) return ORCA_AR_BRUSH;
     const std::string t = Gizmos::get().tool();
     if (t.empty()) return ORCA_AR_NO_TOOL;
@@ -247,6 +248,23 @@ AR_API void orca_ar_layers(int action, double z)
     if (action == 3) LayersEditing::get().point(3, float(z));   // only a number and a redraw
     else strokes().add({action, {}, true, float(z)});
 }
+AR_API int orca_ar_preview_box(double min[3], double max[3])
+{
+    BoundingBoxf3 b;
+    return started() && Viewport::get().preview() && Preview::get().print_box(b) ? box_out(b, min, max) : 0;
+}
+AR_API int orca_ar_preview_top(int action, int step, int *layer, double *z)
+{
+    if (!started() || !Viewport::get().preview()) return 0;
+    Preview &p = Preview::get();
+    if (action == ORCA_AR_TOP_PUT && std::isfinite(*z)) p.put_top(*z);
+    else if (action == ORCA_AR_TOP_STEP) p.step_top(step);
+    else if (action == ORCA_AR_TOP_TELL) p.notify_room();
+    const Preview::Top t = p.top();
+    *layer = t.layer; *z = t.z;
+    return t.count;
+}
+
 AR_API double orca_ar_layer_height(double z) { return started() ? LayersEditing::get().height_at(float(z)) : 0; }
 
 struct Label { int kind; double at[3]; std::string text; };

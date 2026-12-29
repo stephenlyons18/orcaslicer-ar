@@ -6,7 +6,7 @@
 
 Each headset starts the app once. A scenario fails on a wrong result, a crash, or anything the OpenXR specification forbids.
 It says nothing about speed or feel on a real headset. The app gets its settings from here (PRINTERS), as after its wizard."""
-import argparse, json, math, os, re, struct, subprocess, sys, time
+import base64, argparse, json, math, os, re, struct, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 from sim import Sim, rotate
 
@@ -309,8 +309,8 @@ def look(s): s.head(0, 1.38, -0.42, 0, -0.75); s.at("R", (0.25, 1.4, -0.4)); s.f
 def tap_at(s, p): s.aim("R", s.room(p)); s.frames(6); s.click("R"); time.sleep(0.5)
 
 
-def ray_drag(s, *way):
-    s.aim("R", s.room(way[0])); s.frames(6); s.press("R", "trigger"); s.frames(3)
+def ray_drag(s, *way, rest=0):
+    s.aim("R", s.room(way[0])); s.frames(6); s.press("R", "trigger"); s.frames(3); time.sleep(rest)
     for p, q in zip(way, way[1:]):
         for i in range(1, 9): s.aim("R", s.room([u + (v - u) * i / 8 for u, v in zip(p, q)])); s.frames(1)
     s.frames(4); s.release("R", "trigger"); time.sleep(0.5)
@@ -320,10 +320,12 @@ def handles(s):
     """The desktop's handles by ray: an arrow moves along its own axis only, the ring turns in steps, the top handle makes it lower, a face goes onto the plate."""
     a = s.selected(); c = middle(a)
     tool(s, "Move"); look(s); ray_drag(s, (150, 128, 12.8), (170, 128, 12.8)); b = s.selected(); near(b, shifted(a, b[0] - a[0], 0), 0.011, "moved off its axis")
-    check(17 < b[0] - a[0] < 23, f"the arrow was dragged 20 mm, the object went {b[0] - a[0]:.1f}"); s.undo(); s.becomes(a, 0.01, "the object after one undo"); tool(s, "Rotate"); look(s)
-    k = 31.2 * math.sqrt(0.5); ray_drag(s, (159.2, 128, 12.8), (128 + 28.8, 128 + 11.9, 12.8), (128 + k, 128 + k, 12.8)); w = 12.8 * math.sqrt(2)
+    check(17 < b[0] - a[0] < 23, f"the arrow was dragged 20 mm, the object went {b[0] - a[0]:.1f}")
+    ray_drag(s, (150 + b[0] - a[0], 128, 12.8), rest=1); check(s.selected() == b, f"a rest on the arrow moved the object or opened the menu: {s.selected()}")          # and it is no step to undo
+    s.undo(); s.becomes(a, 0.01, "the object after one undo"); tool(s, "Rotate"); look(s)
+    k = 31.2 * math.sqrt(0.5); ray_drag(s, (159.2, 128, 12.8), (128 + 28.8, 128 + 11.9, 12.8), (128 + k, 128 + k, 12.8), rest=1); w = 12.8 * math.sqrt(2)          # a rest before it turns is no long press
     s.becomes([c[0] - w, c[1] - w, 0, c[0] + w, c[1] + w, 25.6], 0.05, "turned by 45 degrees"); s.undo(); s.becomes(a, 0.01, "the object after one undo")
-    tool(s, "Scale"); look(s); ray_drag(s, (128, 128, 25.6), (128, 128, 15.6)); b = s.selected(); check(b[:5] == a[:5] and 12 < b[5] < 19, f"the top handle: {b}"); tool(s, "Lay on face"); look(s)
+    tool(s, "Scale"); look(s); ray_drag(s, (128, 128, 25.6), (128, 128, 15.6), rest=1); b = s.selected(); check(b[:5] == a[:5] and 12 < b[5] < 19, f"the top handle: {b}"); tool(s, "Lay on face"); look(s)
     tap_at(s, (128, 115.2, b[5] / 2)); w = b[5] / 2; s.becomes([c[0] - 12.8, c[1] - w, 0, c[0] + 12.8, c[1] + w, 25.6], 0.05, "its front on the plate"); s.undo(); s.becomes(b, 0.05, "not laid down")
     s.undo(); s.becomes(a, 0.01, "the object at the start")
 
@@ -510,7 +512,8 @@ def solid(x, y, z):
 def put(s, name, data):
     """A file alone in the app's Models folder, copied as a computer does it: not by the app's own user."""
     m = f"/sdcard/Android/media/{s.PACKAGE}/Models"; s.adb("shell", f"rm -f {m}/*")
-    subprocess.run([s.adb_exe, "-s", s.SERIAL, "shell", "-T", f"su 2000 sh -c 'cat > {m}/{name}'"], input=data, check=True)
+    # as text: the Windows adb ends its input at a byte 0x1A
+    subprocess.run([s.adb_exe, "-s", s.SERIAL, "shell", "-T", f"su 2000 sh -c 'base64 -d > {m}/{name}'"], input=base64.encodebytes(data), check=True)
 
 
 def file_menu(s, what):
@@ -541,6 +544,44 @@ def files(s):
     file_menu(s, "save"); time.sleep(0.6); s.tap(0.81, 0.83); s.wait(lambda: ".3mf" in s.adb("shell", "ls", folder), 10, "the saved project")
     file_menu(s, "new"); time.sleep(1); check(everything(s)[5] == 0, "a new project is not empty"); file_menu(s, "open"); time.sleep(1); s.tap(0.45, 0.264); time.sleep(2.5)
     near(everything(s), b, 0.01, "the project opened again")
+
+
+def slicing(s):
+    """The print stands on the plate after slicing. Its top layer is where a ray or a hand puts it, or a stick, layer by layer; the window's slider follows."""
+    a = everything(s); seen = s.log().count("a print of"); s.controllers(); s.face(); s.tap(0.805, 0.081)
+    s.wait(lambda: s.log().count("a print of") > seen, 90, "the print"); n = int(re.findall(r"a print of (\d+) layers", s.log())[-1]); check(n == 128, f"{n} layers of 0.2 mm for 25.6 mm")
+    def tops(): return [(int(l), float(z)) for l, z in re.findall(r"top layer (\d+) of \d+ at (\S+) mm", s.log())]
+    def let_go(k): s.release("R", "trigger"); s.wait(lambda: len(tops()) == k, 5, "the top layer"); return tops()[-1]
+    s.panel_shot(f"{s.out}/{s.headset}-preview-panel.png", step=2); slider = s.picture_of((0.75, 0.15, 1, 1)); look(s); s.shot(f"{s.out}/{s.headset}-preview.png", step=1)
+    s.aim("R", s.room((128, 115, 5))); s.frames(6); s.press("R", "trigger"); s.frames(10); s.shot(f"{s.out}/{s.headset}-preview-held.png", step=1); l, z = let_go(1); check(abs(z - 5) < 1, f"the ray was at 5 mm, the top layer is at {z}")
+    s.at("R", s.room((128, 128, z))); s.frames(20); s.press("R", "trigger"); s.frames(6)                              # at its top edge: nothing jumps, and it follows after 3 mm
+    for i in range(1, 14): s.at("R", s.room((128, 128, z + i))); s.frames(2)
+    l, y = let_go(2); check(abs(y - z - 10) < 0.5, f"the hand rose 13 mm, the top layer went from {z} to {y}"); check(abs(y - l * 0.2) < 0.01, f"layer {l} at {y} mm")
+    if s.headset != "vr":
+        s.press("R", "trigger"); s.frames(4)
+        for v in (1, 1, 1, -1): s.set("R", "sticky", v); s.frames(3); s.set("R", "sticky", 0); s.frames(3)
+        check(let_go(3)[0] == l + 2, f"the stick went three layers up and one down from {l}: {tops()[-1]}")
+    k = len(tops()); s.at("R", s.room((128, 128, 70))); s.aim("R", s.room((128, 400, 300))); s.frames(10); s.click("R"); s.frames(10); check(len(tops()) == k, "a press above the print moved its layers")
+    s.controllers(); s.face(); check(s.changed(slider, (0.75, 0.15, 1, 1)) > 0.005, "the window's slider did not follow"); s.panel_shot(f"{s.out}/{s.headset}-preview-after.png", step=2)
+    s.tap(0.13, 0.081); time.sleep(0.8); near(everything(s), a, 0.01, "the object after the preview")
+
+
+def ball(r=35, n=100):
+    """A rippled ball as STL: it takes some seconds to slice."""
+    def at(i, j): a, b = math.pi * i / n, 2 * math.pi * (j % n) / n; q = r - 2 + 2 * math.sin(9 * b) * math.sin(a) * math.sin(7 * a); return (q * math.sin(a) * math.cos(b), q * math.sin(a) * math.sin(b), q * math.cos(a))
+    t = [f for i in range(n) for j in range(n) for f in ((at(i, j), at(i + 1, j), at(i + 1, j + 1)), (at(i, j), at(i + 1, j + 1), at(i, j + 1)))]
+    return bytes(80) + struct.pack("<I", len(t)) + b"".join(struct.pack("<12fH", 0, 0, 0, *a, *b, *c, 0) for a, b, c in t)
+
+
+def cancel(s):
+    """Slicing shows its progress over the plate and can be cancelled; nothing is shown then. The plate can be sliced again."""
+    a = s.selected(); prints = lambda: re.findall(r"a print of (\d+) layers", s.log()); start = lambda n: s.wait(lambda: s.log().count("labels: Slicing") > n, 10, "the progress over the plate")
+    bring(s, "ball.stl", ball()); s.wait(lambda: size(s.selected())[0] > 60, 10, "the ball"); k = len(prints()); n = s.log().count("labels: Slicing"); s.tap(0.805, 0.081); start(n); s.tap(0.965, 0.875); time.sleep(12)
+    check(not [p for p in prints()[k:] if p != "128"], f"a cancelled slice is shown: {prints()}"); s.panel_shot(f"{s.out}/{s.headset}-cancelled.png", step=2)
+    k = len(prints()); n = s.log().count("labels: Slicing"); s.tap(0.805, 0.081); start(n); s.wait(lambda: len(prints()) > k and prints()[-1] != "128", 90, "the print"); look(s); s.shot(f"{s.out}/{s.headset}-ball.png", step=1)
+    s.controllers(); s.face(); s.tap(0.13, 0.081); time.sleep(0.8); s.undo(); look(s)
+    if not any(s.selected()): tap_at(s, (128, 128, 25.6))
+    s.becomes(a, 0.01, "the object")
 
 
 def window(s):
@@ -611,8 +652,10 @@ def asked(s):
 
 
 def quit_from_menu(s):
-    """Work that was not saved outlives the app being ended from the system's menu."""
-    if everything(s)[5]: edit(s, "copy"); edit(s, "paste")                      # a change: a project just opened or saved has nothing to restore
+    """Work that was not saved outlives the app being ended from the system's menu, also after an undo."""
+    # after an undo, something that was never on the plate before it: a change, for a project just opened or saved has nothing to restore
+    if everything(s)[5]: edit(s, "delete"); s.undo(); time.sleep(0.5); check(everything(s)[5] > 0, "the undo brought nothing back"); edit(s, "delete")
+    cube(s); everything(s); edit(s, "copy"); edit(s, "paste")
     a = everything(s); check(a[5] > 0, "nothing to lose"); n = s.log().count("project set aside"); s.send("focus", 0); s.wait(lambda: s.log().count("project set aside") > n, 5, "the project set aside")
     launch(s); s.wait(lambda: asked(s), 20, "the question"); s.panel_shot(f"{s.out}/{s.headset}-restore.png", step=2); s.tap(0.655, 0.547); time.sleep(2); s.ready(); near(everything(s), a, 0.01, "the restored project")
 
@@ -626,7 +669,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, objects, plates, svg, window, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
+ORDER = [placed, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, objects, plates, svg, slicing, cancel, window, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
 
 
 def main():

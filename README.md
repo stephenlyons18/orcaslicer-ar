@@ -29,6 +29,7 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | Edit in the room or in the normal view in the window, switched at any time | works on the simulated headset |
 | The rest of the object toolbar on the 3D plate: handles, layer heights, measuring, text, mesh boolean and more ([all features](docs/PARITY.md)) | works on the simulated headset, except as listed there |
 | Files: import STL, OBJ, STEP, SVG and 3MF, save projects, open a model from another app; several plates | works on the simulated headset |
+| Slicing and the preview: the print on the plate, its layers shown by holding it, G-code export ([compared with the desktop](docs/PARITY.md#the-g-code-against-the-desktop)) | works on the simulated headset |
 | Typing: a keyboard and a number pad in front of the window, by ray or fingertip | works on the simulated headset |
 | Bambu LAN printing and monitoring | planned |
 

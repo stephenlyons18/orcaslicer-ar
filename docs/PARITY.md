@@ -53,7 +53,7 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Import and save files (STL, 3MF, STEP, OBJ, SVG) | panel: a file window of our own, with the app's Models folder and the folders you allowed (allowing one opens the headset's own window, once) | sim |
 | Import ZIP archives, AMF, configs | panel, the same window | no |
 | Open with, share: a model from the browser or the headset's file window | native; after Orca's question about an unsaved project | sim (open with) |
-| Restore an unsaved project | panel; set aside when the headset's menu opens too, as the app is often quit from there | sim |
+| Restore an unsaved project | panel; set aside when the headset's menu opens too, as the app is often quit from there; also after an undo | sim |
 | Clone, copy, paste, delete, select all | panel; seen on the plate in the room | sim |
 | Plates: add, remove | panel, or the small buttons beside a plate by ray; a removed plate's objects stay beside the plates | sim |
 | Undo, redo | panel | sim (undo) |
@@ -61,6 +61,25 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Typing in web pages (setup wizard, a printer's own page) | the same keyboard | no |
 | Process, filament and printer settings | panel | no |
 | Arrange, orient, split, instances; the other plate buttons (lock, settings, to the front) | panel; the plate buttons by ray | no |
-| Slice, G-code preview, layer slider, export | panel; the preview is drawn on the plate | no |
+| Slice, cancel, G-code export | panel; the progress stands over the plate | sim; the G-code compared with the desktop, see below |
+| G-code preview, layer slider | native: the print stands on the plate; hold it to put its top layer there, by ray or by hand, layer by layer with the stick; the window's slider follows | sim |
 | Calibration prints | panel | no |
 | Send to a printer, start and watch a print | missing for Bambu over the LAN (B8, B9) | |
+
+## The G-code against the desktop
+
+`tests/desktop_compare.py` slices one project in the app and with the desktop's command line and compares every printed line.
+Compared on 2026-12-29, our engine (2.5.0-dev) with desktop 2.5.5, Bambu Lab A1 0.4 mm, 0.20 mm Standard, PLA Basic, 15 % infill
+unless noted; a cube, an irregular prism and a shape that needs supports:
+
+| What | Result |
+| ---- | ------ |
+| Walls, brim, bridges, top surfaces, supports | the same lines |
+| Bottom surfaces and solid infill | the same lines; on the cube they start at another corner, so the short joins along the wall lie on the other side |
+| Sparse infill, concentric; and no sparse infill | the same lines |
+| Sparse infill, grid, gyroid, Hilbert curve | joined differently along the wall; up to 0.13 % more filament |
+| Order of solid infill and support lines, corner of the seam over an overhang, estimated time | differ |
+
+What differs is code that changed between the two versions (`FillBase.cpp`, `ShortestPath.cpp`, `SeamPlacer.cpp`), as far as reading
+it tells; it has not been compared with a desktop of the engine's own version. Not compared: other printers and filaments, several
+colours, the prime tower, variable layer height.

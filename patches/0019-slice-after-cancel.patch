@@ -1,0 +1,13 @@
+diff --git a/mobile/core/src/Slicer.cpp b/mobile/core/src/Slicer.cpp
+index 9605c38..9eaa923 100644
+--- a/mobile/core/src/Slicer.cpp
++++ b/mobile/core/src/Slicer.cpp
+@@ -142,6 +142,8 @@ void Slicer::run(std::vector<int> plates)
+                 Model::setExtruderParams(config, int(core.preset_bundle->filament_presets.size()));
+                 Model::setPrintSpeedTable(config, print.config());
+                 std::lock_guard<std::mutex> l(result_mutex);
++                if (m_cancel) throw CanceledException();
++                print.restart();   // BackgroundSlicingProcess::start: a canceled print stays canceled otherwise
+                 m_current = &print;
+             }
+             ev["state"] = "progress";

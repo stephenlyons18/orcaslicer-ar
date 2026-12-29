@@ -1,0 +1,142 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/LayerSlider.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/LayerSlider.kt
+index 0b90d1e..46653e6 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/LayerSlider.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/LayerSlider.kt
+@@ -53,6 +53,8 @@ fun LayerSlider(app: AppState, layers: JSONArray, lr: JSONArray, modifier: Modif
+     fun refresh(layer: Int = -1, then: (JSONObject) -> Unit = {}) =
+         app.call("ticks.get", jobj("plate" to plate, "layers" to zs, "layer" to layer)) { r -> (r as? JSONObject)?.let { ticks = it.optJSONArray("ticks") ?: JSONArray(); then(it) } }
+     LaunchedEffect(plate, zs.toString(), app.project.optBoolean("dirty")) { refresh() }
++    // a hand in the room moved the layers
++    LaunchedEffect(app.preview) { if (app.preview.optBoolean("room")) { lo = lr.getInt(0).coerceIn(0, n - 1); hi = lr.getInt(1).coerceIn(0, n - 1) } }
+     fun apply() {
+         if (oneLayer) lo = hi   // correct_higher_value: one layer mode keeps both values together
+         Native.previewSet(jobj("layer_range" to JSONArray().put(lo).put(hi)).toString()); app.redraw()
+diff --git a/mobile/core/src/Preview.cpp b/mobile/core/src/Preview.cpp
+index ebfee1f..14819c8 100644
+--- a/mobile/core/src/Preview.cpp
++++ b/mobile/core/src/Preview.cpp
+@@ -45,6 +45,21 @@ void Preview::gl_created()
+     m_pending = true;
+ }
+ 
++// GCodeViewer::load's m_paths_bounding_box (the extrusions of the editor)
++static BoundingBoxf3 extrusions_box(const libvgcode::Viewer &viewer)
++{
++    using R = libvgcode::EGCodeExtrusionRole;
++    const libvgcode::AABox box = viewer.get_extrusion_bounding_box({
++        R::Perimeter, R::ExternalPerimeter, R::OverhangPerimeter, R::InternalInfill, R::SolidInfill, R::TopSolidInfill, R::Ironing,
++        R::BridgeInfill, R::GapFill, R::Skirt, R::SupportMaterial, R::SupportMaterialInterface, R::WipeTower, R::BottomSurface,
++        R::InternalBridgeInfill, R::Brim, R::SupportTransition, R::Mixed});
++    const Vec3d mn(box[0][0], box[0][1], box[0][2]), mx(box[1][0], box[1][1], box[1][2]);
++    BoundingBoxf3 bb;
++    // Merged corner by corner: a single layer print has zero Z extent
++    if ((mn.array() <= mx.array()).all()) { bb.merge(mn); bb.merge(mx); }
++    return bb;
++}
++
+ // GCodeViewer::load: tool colors from the filaments, color print colors, then the converted result
+ void Preview::load()
+ {
+@@ -109,6 +124,7 @@ void Preview::load()
+     m_loaded_id = ps->result_id;
+     m_loaded_plate = plate;
+     m_has_data = true;
++    m_print_box = extrusions_box(*m_viewer);
+     // all layers visible, like a fresh preview
+     m_viewer->set_layers_view_range(0, std::max<size_t>(1, m_viewer->get_layers_count()) - 1);
+     Host::event("preview", info());
+@@ -135,16 +151,8 @@ bool Preview::shadow_casters(BoundingBoxf3 &bb, size_t &signature)
+ {
+     std::lock_guard<std::mutex> l(m_mutex);
+     if (!m_viewer || !m_has_data) return false;
+-    // GCodeViewer::load's m_paths_bounding_box (the extrusions of the editor)
+-    using R = libvgcode::EGCodeExtrusionRole;
+-    const libvgcode::AABox box = m_viewer->get_extrusion_bounding_box({
+-        R::Perimeter, R::ExternalPerimeter, R::OverhangPerimeter, R::InternalInfill, R::SolidInfill, R::TopSolidInfill, R::Ironing,
+-        R::BridgeInfill, R::GapFill, R::Skirt, R::SupportMaterial, R::SupportMaterialInterface, R::WipeTower, R::BottomSurface,
+-        R::InternalBridgeInfill, R::Brim, R::SupportTransition, R::Mixed});
+-    const Vec3d mn(box[0][0], box[0][1], box[0][2]), mx(box[1][0], box[1][1], box[1][2]);
+-    bb = BoundingBoxf3();
+-    // Merged corner by corner: a single layer print has zero Z extent
+-    if ((mn.array() <= mx.array()).all()) { bb.merge(mn); bb.merge(mx); }
++    bb = m_print_box;
++    const Vec3d mn = bb.min, mx = bb.max;
+     const std::vector<float> zs = m_viewer->get_layers_zs();
+     if (!zs.empty()) {
+         const size_t top = std::min<size_t>(m_viewer->get_layers_view_range()[1], zs.size() - 1);
+@@ -888,6 +896,48 @@ void Preview::notify()
+     if (m_viewer && m_has_data) Host::event("preview", info());
+ }
+ 
++bool Preview::print_box(BoundingBoxf3 &bb) const { bb = m_print_box; return m_viewer && m_has_data && bb.defined; }
++
++Preview::Top Preview::top() const
++{
++    if (!m_viewer || !m_has_data) return {};
++    const std::vector<float> zs = m_viewer->get_layers_zs();
++    if (zs.empty()) return {};
++    const size_t i = std::min<size_t>(m_viewer->get_layers_view_range()[1], zs.size() - 1);
++    return {int(i), int(zs.size()), double(zs[i])};
++}
++
++void Preview::put_top(double z)
++{
++    std::lock_guard<std::mutex> l(m_mutex);
++    if (!m_viewer || !m_has_data) return;
++    const std::vector<float> zs = m_viewer->get_layers_zs();
++    if (zs.empty()) return;
++    // the layer this height lies in: a layer's z is its top
++    const size_t i = std::min<size_t>(std::lower_bound(zs.begin(), zs.end(), float(z) - 1e-4f) - zs.begin(), zs.size() - 1);
++    const size_t lo = m_viewer->get_layers_view_range()[0], hi = m_viewer->get_layers_view_range()[1];
++    if (i == hi) return;
++    // IMSlider's one layer mode keeps both ends together
++    if (lo == hi && hi > 0) m_viewer->set_layers_view_range(i, i);
++    else m_viewer->set_layers_view_range(lo, std::max(lo, i));
++}
++
++void Preview::step_top(int layers)
++{
++    const Top t = top();
++    if (!t.count) return;
++    const std::vector<float> zs = m_viewer->get_layers_zs();
++    put_top(zs[size_t(std::clamp(t.layer + layers, 0, t.count - 1))]);
++}
++
++void Preview::notify_room()
++{
++    if (!m_viewer || !m_has_data) return;
++    json j = info();
++    j["room"] = true;
++    Host::event("preview", j);
++}
++
+ std::array<size_t, 2> Preview::layers_view_range() const
+ {
+     if (!m_viewer || !m_has_data) return {0, 0};
+diff --git a/mobile/core/src/Preview.hpp b/mobile/core/src/Preview.hpp
+index cac3082..dc3e92b 100644
+--- a/mobile/core/src/Preview.hpp
++++ b/mobile/core/src/Preview.hpp
+@@ -52,6 +52,14 @@ public:
+     void   set_top_layer(size_t top);
+     // the slider follows (a "preview" event)
+     void   notify();
++    // a headset's hand on the print (GL thread): the whole print's box, whatever layers are shown; the top shown layer,
++    // which can be put at height z (mm over the bed) or moved by some layers
++    struct Top { int layer{0}, count{0}; double z{0.}; };
++    bool   print_box(Slic3r::BoundingBoxf3 &bb) const;
++    Top    top() const;
++    void   put_top(double z);
++    void   step_top(int layers);
++    void   notify_room();   // as notify, and the slider takes over the range
+ 
+     // GCodeViewer::export_toolpaths_to_obj (the visible toolpaths); false when nothing is loaded
+     bool export_toolpaths_to_obj(const std::string &path);
+@@ -85,6 +93,7 @@ private:
+     bool                               m_has_data{false};
+     bool                               m_show_marker{false};
+     float                              m_z_offset{0.f};
++    Slic3r::BoundingBoxf3              m_print_box;
+     nlohmann::json                     m_pending_set;
+ };
+ 
