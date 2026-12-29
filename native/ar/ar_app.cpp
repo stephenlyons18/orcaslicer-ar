@@ -16,6 +16,7 @@
 #include <vector>
 #include "../engine/orca_ar.h"
 #include "../xr/xr_session.h"
+#include "grab.h"
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "orca-ar", __VA_ARGS__)
 #ifndef GL_TEXTURE_EXTERNAL_OES
@@ -28,6 +29,8 @@ using namespace oxr;
 
 namespace {
 constexpr float  kDragStart = 0.012f;      // radians the ray turns (or metres the hand moves) before a press is a drag
+constexpr float  kLongPress = 0.7f;       // s a press on the empty plate rests before it opens the menu, as on a touch screen
+constexpr float  kReach = 12.f;            // mm in the room: a hand this close to an object is at it
 constexpr double kPixelAngle = 0.0012;     // size of a gizmo "pixel" as seen from the eye, radians
 
 JavaVM* gVm = nullptr; jobject gActivity = nullptr;
@@ -42,6 +45,9 @@ struct App {
     bool srgbControl = false, havePlate = false;
     V3 plateMin, plateMax; double eyeDistance = 700;
     float hoverX = 0, hoverY = 0;
+    // an object in the hands: grab.h says how far it went, turned and grew, the engine shows that, and does it once at the end
+    ar::ObjectGrab hold; int holder = -1, holdObj = -1, holdInst = 0; bool holdable = false, holding = false, felt = false, sized = false;
+    V3 holdPoint, holdPivot; float holdHeight = 0, takeWait = 0, pressed_s = 0; double holdSize[3] = {}, holdScale = 1;
     // the ray's press on the scene
     bool pressed = false, dragging = false, selectSent = false; V3 pressO, pressD; std::string pressHit;
     float engineMs = 0, engineLongest = 0; int frames = 0;
@@ -63,14 +69,18 @@ struct App {
     /** The ray in the room, plate frame (mm): 0 press 1 drag 2 release 3 hover 4 leave 5 cancel. */
     void pointer(int action, V3 o, V3 d) {
         if (action == 0) {
-            ray(o, d); pressed = true; dragging = selectSent = false; pressO = o; pressD = norm(d);
-            pressHit = text([](char* b, int n) { return orca_ar_pick(b, n); });
+            ray(o, d); pressed = true; dragging = selectSent = false; pressed_s = 0; pressO = o; pressD = norm(d);
+            const int i = std::max(0, ia.viewportHand());
+            pressHit = ia.freeHands[i].near ? touched(ia.freeHands[i].at) : text([](char* b, int n) { return orca_ar_pick(b, n); });
+            takeUp(i);
+        } else if (holdable && !dragging) {               // hold() decides: a tap, a move, or a tool's handle
+            if (action == 2 || action == 5) pressed = false;
         } else if (action == 1 && pressed) {
             const float turned = len(cross(pressD, norm(d))), moved = len(o - pressO) * ia.model.scale;
             if (!dragging && turned < kDragStart && moved < kDragStart) return;
             if (!dragging) {
                 ray(pressO, pressD);                      // from where it was pressed, so what is held does not slip
-                dragging = orca_ar_drag_start();
+                dragging = orca_ar_drag_start() == 1;
                 // nothing to drag there yet: select what was pressed, and try again once that has arrived
                 if (!dragging && !selectSent) { selectSent = true; room(Grab, pressHit); }
             }
@@ -86,6 +96,89 @@ struct App {
             if (dragging) room(Moved, text([](char* b, int n) { return orca_ar_drag_end(b, n); }));
             dragging = false;
         }
+    }
+    std::string touched(V3 at) {
+        const V3 p = apply(inverse(ia.model), at); const double a[3] = {p.x, p.y, p.z}, reach = kReach * 0.001 / ia.model.scale;
+        return text([&](char* b, int n) { return orca_ar_touch(a, reach, b, n); });
+    }
+    static bool hit(const std::string& json) { return json.find("\"hit\":true") != std::string::npos; }
+    static double number(const std::string& json, const char* key, int item = 0) {   // "key":1.5 or the item-th of "key":[...]
+        size_t p = json.find(std::string("\"") + key + "\":"); if (p == std::string::npos) return 0;
+        p += std::strlen(key) + 3; if (json[p] == '[') ++p;
+        while (item-- > 0) { p = json.find(',', p); if (p == std::string::npos) return 0; ++p; }
+        return std::strtod(json.c_str() + p, nullptr);
+    }
+
+    /** A press on an object: it may become a hold. */
+    void takeUp(int hand) {
+        holdable = hit(pressHit); holding = felt = sized = false; holder = hand; takeWait = 0; ia.objectHeld = holdable;
+        holdObj = (int)number(pressHit, "obj"); holdInst = (int)number(pressHit, "inst"); holdHeight = (float)number(pressHit, "point", 2);
+        holdPoint = v3((float)number(pressHit, "point", 0), (float)number(pressHit, "point", 1), holdHeight);
+    }
+    void letGo() { holdable = holding = false; holder = -1; ia.objectHeld = false; ia.overlay.labels.clear(); }
+
+    /** The hold becomes real: the object is selected (first select it, then ask again), unless a tool's handle is in front of it. */
+    void take(float dt) {
+        if ((takeWait -= dt) > 0) return;
+        takeWait = 0.1f;
+        int kind = orca_ar_movable(holdObj, holdInst) ? 2 : 0;
+        if (!ia.freeHands[holder].near) { ray(pressO, pressD); kind = orca_ar_drag_start(); }
+        if (kind == 1 && pressed) { dragging = true; hold.cancel(); letGo(); return; }
+        if (kind == 0) { if (!selectSent) { selectSent = true; room(Grab, pressHit); } return; }
+        double mn[3], mx[3];
+        if (kind != 2 || !orca_ar_selection_box(mn, mx)) return;
+        holdPivot = v3((float)(mn[0] + mx[0]) / 2, (float)(mn[1] + mx[1]) / 2, (float)mn[2]); holding = true;   // it grows from the plate up
+    }
+    void holdMatrix(double m[16]) const {        // p' = pivot + move + Rz(yaw) scale (p - pivot), column by column
+        const ar::GrabDelta& g = hold.delta(); const double c = std::cos(g.yaw) * g.scale, s = std::sin(g.yaw) * g.scale, x = holdPivot.x, y = holdPivot.y, z = holdPivot.z;
+        const double r[16] = {c, s, 0, 0, -s, c, 0, 0, 0, 0, g.scale, 0, x + g.move.x - (c * x - s * y), y + g.move.y - (s * x + c * y), z - g.scale * z, 1};
+        std::copy(r, r + 16, m);
+    }
+    void holdLabel() {
+        if (!sized) sized = orca_ar_selection_size(holdSize, &holdScale);
+        const ar::GrabDelta& g = hold.delta(); char b[96]; int n = 0;
+        if (g.scale != 1 && sized) n = std::snprintf(b, sizeof b, "%.1f x %.1f x %.1f mm  %.0f%%", holdSize[0] * g.scale, holdSize[1] * g.scale, holdSize[2] * g.scale, holdScale * g.scale * 100);
+        if (g.yaw != 0) n += std::snprintf(b + n, sizeof b - n, "%s%+.0f deg", n ? "  " : "", g.yaw * 57.29578f);
+        if (!n) std::snprintf(b, sizeof b, "X %+.1f  Y %+.1f mm", g.move.x, g.move.y);
+        ia.overlay.labels = {{holdPivot + g.move + v3(0, 0, (float)holdSize[2] * g.scale + 5), b}};
+    }
+
+    /** Every frame, after pointer(). */
+    void hands(float dt) {
+        const float view = ia.model.scale * 1000; const Pose inv = inverse(ia.model); ar::GrabHand g[2];
+        for (int i = 0; i < 2; ++i) {
+            const Interaction::FreeHand& f = ia.freeHands[i];
+            g[i].tracked = f.tracked; g[i].pinch = f.pinch; g[i].onObject = holdable && i == holder; g[i].bed = apply(inv, f.at) * view;
+            if (i != holder || !holdable || f.near) continue;
+            // held from a distance: the point it took hold of follows the ray over the plate
+            const V3 o = apply(inv, f.aim.pos), d = norm(rotate(inv.rot, rotate(f.aim.rot, V3{0, 0, -1})));
+            const float t = std::fabs(d.z) > 0.02f ? (holdHeight - o.z) / d.z : -1;
+            if (f.tracked && t > 0 && t * view < 4000) {
+                // (a ray almost along the plate reaches far: not further than half a plate past its edge)
+                const V3 p = o + d * t, m = (plateMax - plateMin) * 0.5f; g[i].slack = kDragStart * t * view / std::fabs(d.z);
+                holdPoint = v3(std::clamp(p.x, plateMin.x - m.x, plateMax.x + m.x), std::clamp(p.y, plateMin.y - m.y, plateMax.y + m.y), p.z);
+            }
+            g[i].ray = true; g[i].point = holdPoint * view;
+        }
+        const auto e = hold.update(g, V3{}, view, dt); using E = ar::ObjectGrab::Event; using P = ar::ObjectGrab::Phase;
+        if (pressed && !holdable && !dragging && !selectSent && (pressed_s += dt) > kLongPress && ia.viewportHand() >= 0 && !hit(pressHit)) {
+            pressed = false; ray(pressO, pressD); room(Menu, pressHit);
+        }
+        if (!holdable) return;
+        const bool changed = hold.phase() == P::Changed;
+        if (!holding && e == E::None && (changed || hold.hands() == 2)) { take(dt); if (!holdable) return; }
+        if (holding && (changed || e == E::Commit)) {
+            double m[16]; holdMatrix(m); orca_ar_preview_selection(m); holdLabel();
+            if (!felt) { felt = true; for (int i = 0; i < 2; ++i) if (g[i].pinch && !ia.freeHands[i].bare) headset.vibrate(i, 0.4f, 0.012f); }
+            if (e == E::Commit) {
+                const ar::GrabDelta& d = hold.delta(); char b[640]; int n = std::snprintf(b, sizeof b, "{\"matrix\":[");
+                for (int k = 0; k < 16; ++k) n += std::snprintf(b + n, sizeof b - n, "%s%.9g", k ? "," : "", m[k]);
+                std::snprintf(b + n, sizeof b - n, "],\"name\":\"%s\"}", d.scale != 1 ? "Gizmo-Scale" : d.yaw != 0 ? "Gizmo-Rotate" : "Gizmo-Move");
+                LOG("object moved %.1f %.1f, turned %.1f, scaled %.3f", d.move.x, d.move.y, d.yaw * 57.29578f, d.scale); room(Moved, b);
+            }
+        }
+        if (e == E::Release && ia.freeHands[holder].tracked && !selectSent) room(Tap, pressHit);
+        if (e == E::Commit || e == E::Release || hold.phase() == P::Idle) letGo();
     }
     void contextMenu(V3 o, V3 d) { if (pressed) return; ray(o, d); room(Menu, text([](char* b, int n) { return orca_ar_pick(b, n); })); }
 
@@ -129,6 +222,8 @@ struct App {
         };
         ia.host.draw = [this](const M4& v, const M4&, const EyeView& e, float, float) { drawScene(v, e); };
         ia.onViewport = [this](int action, V3 o, V3 d, float) { pointer(action, o, d); };
+        ia.onNear = [this](V3 at) { return hit(touched(at)); };
+        ia.onHands = [this](float dt) { hands(dt); };
         ia.onContextMenu = [this](V3 o, V3 d) { contextMenu(o, d); };
         ia.onPanelPointer = [this](int action, float x, float y) {
             const float amount = action == PanelScroll ? y : 0;
@@ -200,6 +295,14 @@ struct App {
         said = now; LOG("plate at %.3f %.3f %.3f, turned %.1f, scale %.4f", c.x, c.y, c.z, std::atan2(-x.z, x.x) * 57.29578f, ia.model.scale * 1000);
     }
 
+    // the selected objects' box once it changed and nobody holds them, for the log
+    void whatIsSelected() {
+        static double said[6]; double b[6] = {};
+        if (holding) return;
+        orca_ar_selection_box(b, b + 3); double off = 0; for (int i = 0; i < 6; ++i) off = std::max(off, std::fabs(b[i] - said[i]));
+        if (off > 0.005) { std::copy(b, b + 6, said); LOG("selected from %.2f %.2f %.2f to %.2f %.2f %.2f", b[0], b[1], b[2], b[3], b[4], b[5]); }
+    }
+
     void stats() {
         static auto since = std::chrono::steady_clock::now();
         const float s = std::chrono::duration<float>(std::chrono::steady_clock::now() - since).count();
@@ -216,7 +319,7 @@ struct App {
         while (ok && gRun && !quit) {
             headset.pollEvents(&quit);
             if (env->CallBooleanMethod(gActivity, mUpdate)) ia.panelChanged(renderer);
-            if (headset.running()) { headset.frame(ia, renderer); keepPlace(); where(); stats(); }
+            if (headset.running()) { headset.frame(ia, renderer); keepPlace(); where(); whatIsSelected(); stats(); }
             else std::this_thread::sleep_for(std::chrono::milliseconds(10));
             if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); }
         }

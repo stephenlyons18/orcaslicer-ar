@@ -8,6 +8,7 @@
 #include <string>
 
 #include "Core.hpp"
+#include "Gizmos.hpp"
 #include "Plater.hpp"
 #include "Viewport.hpp"
 
@@ -58,6 +59,14 @@ int box_out(const BoundingBoxf3 &b, double *min, double *max)
     return 1;
 }
 
+// objects are moved by hand on Prepare, with no tool open or one that is about placing them; elsewhere a drag is the tool's
+bool may_move()
+{
+    if (Viewport::get().preview()) return false;
+    const std::string tool = Gizmos::get().active();
+    return tool.empty() || tool == "move" || tool == "rotate" || tool == "scale";
+}
+
 } // namespace
 
 AR_API void orca_ar_gl_created(void) { gl_new = true; }
@@ -98,7 +107,34 @@ AR_API void orca_ar_set_ray(const double origin[3], const double dir[3], double 
 }
 
 AR_API int  orca_ar_pick(char *json, int cap) { return copy_out(started() ? Viewport::get().pick(ORCA_AR_RAY_PX, ORCA_AR_RAY_PX) : nlohmann::json(), json, cap); }
-AR_API int  orca_ar_drag_start(void) { return started() && Viewport::get().drag_start(ORCA_AR_RAY_PX, ORCA_AR_RAY_PX); }
+AR_API int  orca_ar_drag_start(void)
+{
+    if (!started() || Viewport::get().preview() || !Viewport::get().drag_start(ORCA_AR_RAY_PX, ORCA_AR_RAY_PX)) return 0;
+    if (!Viewport::get().dragging_selection()) return 1;
+    Viewport::get().drag_end();                     // not moved yet: nothing to commit
+    return may_move() ? 2 : 0;
+}
+
+AR_API int orca_ar_touch(const double at[3], double reach, char *json, int cap)
+{
+    return copy_out(started() && !Viewport::get().preview() ? Viewport::get().touch(Vec3d(at[0], at[1], at[2]), reach) : nlohmann::json(), json, cap);
+}
+
+AR_API int orca_ar_movable(int obj, int inst) { return started() && may_move() && Viewport::get().selected(obj, inst); }
+
+AR_API int orca_ar_selection_size(double size[3], double *scale)
+{
+    if (!started()) return 0;
+    std::unique_lock<std::recursive_mutex> lock(Core::get().mutex, std::try_to_lock);
+    if (!lock.owns_lock()) return 0;
+    try {
+        const nlohmann::json i = Core::get().call("gizmo.info", {{"coords", "local"}});
+        if (!i.contains("size")) return 0;
+        for (int k = 0; k < 3; ++k) size[k] = i["size"][k].get<double>();
+        *scale = i["scale"][0].get<double>() / 100;
+        return 1;
+    } catch (const std::exception &) { return 0; }
+}
 AR_API void orca_ar_drag_move(void) { if (started()) Viewport::get().drag_move(ORCA_AR_RAY_PX, ORCA_AR_RAY_PX); }
 AR_API int  orca_ar_drag_end(char *json, int cap) { return copy_out(started() ? Viewport::get().drag_end() : nlohmann::json(), json, cap); }
 

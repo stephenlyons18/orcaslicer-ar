@@ -1,0 +1,56 @@
+diff --git a/mobile/core/src/Viewport.cpp b/mobile/core/src/Viewport.cpp
+index e9d1bce..fa310b9 100644
+--- a/mobile/core/src/Viewport.cpp
++++ b/mobile/core/src/Viewport.cpp
+@@ -1497,6 +1497,36 @@ BoundingBoxf3 Viewport::selection_box()
+     return box;
+ }
+ 
++nlohmann::json Viewport::touch(const Vec3d &at, double reach)
++{
++    std::lock_guard<std::mutex> l(m_scene_mutex);
++    const RenderVolume *best = nullptr;
++    double              size = 0;
++    for (const RenderVolume &r : m_volumes) {
++        if (r.wipe_tower || !r.model_part || !r.mesh) continue;
++        const Vec3d          p = r.matrix.inverse() * at;             // in the mesh's own box: exact for a turned object too
++        const BoundingBoxf3  b = r.mesh->bounding_box();
++        const Eigen::Matrix3d a = r.matrix.linear();
++        bool in = true;
++        for (int k = 0; k < 3; ++k) {
++            const double m = reach / std::max(1e-9, a.col(k).norm());
++            in = in && p[k] > b.min[k] - m && p[k] < b.max[k] + m;
++        }
++        const double v = r.bbox.size().prod();
++        if (in && (!best || v < size)) { best = &r; size = v; }       // the smallest one there: a part inside a larger object's box
++    }
++    if (!best) return {{"hit", false}};
++    return {{"hit", true}, {"obj", best->obj}, {"inst", best->inst}, {"vol", best->vol}, {"plate", -1}, {"point", {at.x(), at.y(), at.z()}}};
++}
++
++bool Viewport::selected(int obj, int inst)
++{
++    std::lock_guard<std::mutex> l(m_scene_mutex);
++    for (const RenderVolume &r : m_volumes)
++        if (r.obj == obj && r.inst == inst && r.selected && !r.wipe_tower) return true;
++    return false;
++}
++
+ bool Viewport::center_of_mass_tap(double x, double y)
+ {
+     const bool hit = CenterOfMass::get().tap(camera(), x, y, m_preview);
+diff --git a/mobile/core/src/Viewport.hpp b/mobile/core/src/Viewport.hpp
+index 3f9bbe4..5ad8d77 100644
+--- a/mobile/core/src/Viewport.hpp
++++ b/mobile/core/src/Viewport.hpp
+@@ -99,6 +99,10 @@ public:
+     nlohmann::json overlay();
+     void set_pressed_icon(int plate, int icon);
+     bool preview() const { return m_preview; }
++    bool dragging_selection() const { return m_dragging && m_tower_drag < 0; }   // plain objects, not a tool's handle
++    /** The object a hand at this place (world, mm) touches, as pick()'s JSON: within `reach` of its own box. */
++    nlohmann::json touch(const Slic3r::Vec3d &at, double reach);
++    bool selected(int obj, int inst);
+     // the canvas menu / View menu toggles (GLCanvas3D, Plater::priv: overhang slope, labels, wireframe, X-Ray; the rest
+     // are app config keys: show_axes, show_plate_gridlines, focus_mode, ...)
+     nlohmann::json view_options();

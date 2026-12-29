@@ -354,7 +354,7 @@ void Interaction::handInput(HandInput hands[2], float dt) {
     // the first hand started on the app's view is called off.
     bool both = hands[0].active && hands[1].active && hands[0].hand && hands[1].hand && !hands[0].poke && !hands[1].poke;
     bool p0 = hands[0].select > 0.55f, p1 = hands[1].select > 0.55f;
-    if (!pinchZoom && both && p0 && p1 && pointerHand < 0 && !target[0].panel && !target[1].panel && !target[0].badge && !target[1].badge) {
+    if (!pinchZoom && !objectHeld && both && p0 && p1 && pointerHand < 0 && !target[0].panel && !target[1].panel && !target[0].badge && !target[1].badge) {
         pinchZoom = true;
         if (viewHand >= 0 && onViewport) { onViewport(5, V3{}, V3{}, 0); viewHand = -1; }
         triggerOnModel[0] = triggerOnModel[1] = false;
@@ -370,8 +370,17 @@ void Interaction::update(const HandInput in[2], float dt) {
     bool trig[2], squeeze[2], host = (bool)onViewport;
     for (int i = 0; i < 2; ++i) {
         const HandInput& h = hands[i];
-        trig[i] = h.active && h.select > 0.55f; squeeze[i] = h.active && h.squeeze > 0.55f;
-        target[i] = h.active && !h.noRay ? aimAt(h.aim) : Target{};
+        const bool down = h.active && h.select > (prevTrig[i] || stale[i] ? 0.35f : 0.55f);
+        if (h.active) stale[i] = down && (stale[i] || !seen[i]);
+        seen[i] = h.active; trig[i] = down && !stale[i]; const bool press = trig[i] && !prevTrig[i]; squeeze[i] = h.active && h.squeeze > 0.55f;
+        FreeHand& f = freeHands[i]; f.tracked = h.active; f.bare = h.hand; f.aim = h.aim;
+        f.at = h.hand ? (h.joints[JThumbTip].pos + h.joints[JIndexTip].pos) * 0.5f : h.aim.pos;
+        if (!h.active || h.poke || pointerHand == i || grab[i].on) f.near = false;
+        else if (press) f.near = onNear && onNear(f.at);                                 // where the fingers met
+        else if (!trig[i]) { const bool was = f.near; f.near = onNear && (onNear(f.at) || (h.hand && onNear(h.joints[JIndexTip].pos))); if (f.near && !was) feel(hands, i, 0.15f); }
+        target[i] = h.active && !h.noRay && !f.near ? aimAt(h.aim) : Target{};
+        if (press) offWindows[i] = !target[i].panel && !target[i].badge && !target[i].keys && !target[i].rim;
+        f.pinch = down && offWindows[i];                       // (stale too: what it held goes on after a short dropout)
         hover[i] = (target[i].panel || host) ? ElemRef{} : target[i].elem;
         if (h.active && h.menu && !prevMenu[i] && onMenu) onMenu();
         prevMenu[i] = h.active && h.menu;
@@ -399,6 +408,7 @@ void Interaction::update(const HandInput in[2], float dt) {
         if (viewHand < 0) for (int i : {1, 0}) if (hands[i].active && !trig[i] && !target[i].panel && !target[i].badge && !target[i].rim && !target[i].keys && !grab[i].on) { hv = i; break; }
         if (hv >= 0) { V3 o, d; modelRay(hands[hv].aim, &o, &d); onViewport(3, o, d, depthMm(hv, hands[hv].aim)); viewHover = true; }
         else if (viewHover && viewHand < 0) { onViewport(4, V3{}, V3{}, 0); viewHover = false; }
+        if (onHands) onHands(dt);
     }
     // ---- the panel: one touch pointer, owned by the hand that pressed
     if (pointerHand >= 0) {
@@ -471,7 +481,7 @@ void Interaction::update(const HandInput in[2], float dt) {
         }
         prevTrig[i] = trig[i]; prevSqueeze[i] = squeeze[i];
         // thumbstick, when not scrolling the panel: scale and turn the model about its centre
-        if (h.active && !target[i].panel && !target[i].badge && !target[i].keys && (std::fabs(h.stickX) > 0.2f || std::fabs(h.stickY) > 0.2f) && (hasScene() || plate)) {
+        if (h.active && !objectHeld && !target[i].panel && !target[i].badge && !target[i].keys && (std::fabs(h.stickX) > 0.2f || std::fabs(h.stickY) > 0.2f) && (hasScene() || plate)) {
             V3 c = apply(model, anchorOf(*this));
             // eased: a light push zooms / turns slowly, a full one quickly
             float sy = h.stickY * std::fabs(h.stickY), sx = h.stickX * std::fabs(h.stickX);
@@ -613,7 +623,7 @@ void Interaction::render(Renderer& r, const M4& vp, V3 eye) {
     }
     glDisable(GL_DEPTH_TEST);                                           // (drawDots turns it back on)
     if (labelTex.size() > 256) { for (auto& [k, t] : labelTex) glDeleteTextures(1, &t.first); labelTex.clear(); }
-    for (auto& [p0, text] : overlay.labels) {                         // text labels: billboards, about 1 degree tall
+    for (auto& [p0, text] : overlay.labels) {                         // text labels: billboards, under 2 degrees tall
         auto it = labelTex.find(text);
         if (it == labelTex.end()) {
             std::string t = text.substr(0, 48); int W = Canvas::textWidth(t, 2) + 24, H = 44;
@@ -622,7 +632,7 @@ void Interaction::render(Renderer& r, const M4& vp, V3 eye) {
         }
         V3 p = apply(model, p0); float dist = std::max(len(eye - p), 0.05f);
         V3 z = norm(eye - p), x = norm(cross(V3{0, 1, 0}, z)); if (len(x) < 0.5f) x = {1, 0, 0}; V3 y = cross(z, x);
-        float h = 0.02f * dist, w = h * it->second.second.first / it->second.second.second;
+        float h = 0.03f * dist, w = h * it->second.second.first / it->second.second.second;
         r.drawPanel(it->second.first, false, Pose{p + x * (w * 0.5f + 0.012f * dist) + y * (h * 0.7f), fromBasis(x, y, z), 1}, w, h, h * 0.25f, vp);
     }
     glEnable(GL_DEPTH_TEST);
