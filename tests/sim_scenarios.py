@@ -15,8 +15,8 @@ NEEDS = {"hands": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "g
 LACKS = {"vr": {"hands", "grip"}}         # its controllers have a trigger and a menu button, nothing else
 MENU = {"blend": "primary/click"}         # the button that is "menu" there
 FLOOR = {"vr": 1.6}                       # without a floor level the app counts heights from the head at the start
-# in the order of the app's list; the bed's model from front to back in mm (its STL file)
-PRINTERS = (("Anycubic", "Anycubic Predator", 384), ("BBL", "Bambu Lab A1", 276), ("BBL", "Bambu Lab A1 mini", 197))
+# in the order of the app's list; the bed's model from front to back in mm (its STL file, across the middle)
+PRINTERS = (("Anycubic", "Anycubic Predator", 384), ("BBL", "Bambu Lab A1", 276), ("BBL", "Bambu Lab A1 mini", 189))
 ACTIVITY = Sim.PACKAGE + "/org.orcaport.mobile.ar.ArActivity"
 
 
