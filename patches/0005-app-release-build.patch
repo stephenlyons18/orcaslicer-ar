@@ -1,0 +1,57 @@
+diff --git a/mobile/app/app/build.gradle.kts b/mobile/app/app/build.gradle.kts
+index 1b972ba..76933c3 100644
+--- a/mobile/app/app/build.gradle.kts
++++ b/mobile/app/app/build.gradle.kts
+@@ -5,8 +5,8 @@ plugins {
+     id("org.jetbrains.kotlin.android")
+ }
+ 
+-val appVersion = "0.2.16"
+-val baseVersionCode = 52   // 0.1.x (the wxWidgets port) used 1..3, 0.2.0 21/22, 0.2.1 23/24, 0.2.2 25/26, 0.2.3 27/28, 0.2.4 29/30, 0.2.5 31/32, 0.2.6 33/34, 0.2.7 35/36, 0.2.8 37/38, 0.2.9 39/40, 0.2.10 41/42, 0.2.11 43/44, 0.2.12 45/46, 0.2.13 47/48, 0.2.14 49/50, 0.2.15 51/52; one code per ABI below
++val appVersion = System.getenv("ORCA_AR_VERSION") ?: "0.2.16"
++val baseVersionCode = System.getenv("ORCA_AR_VERSION_CODE")?.toInt() ?: 52   // 0.1.x (the wxWidgets port) used 1..3, 0.2.0 21/22, 0.2.1 23/24, 0.2.2 25/26, 0.2.3 27/28, 0.2.4 29/30, 0.2.5 31/32, 0.2.6 33/34, 0.2.7 35/36, 0.2.8 37/38, 0.2.9 39/40, 0.2.10 41/42, 0.2.11 43/44, 0.2.12 45/46, 0.2.13 47/48, 0.2.14 49/50, 0.2.15 51/52; one code per ABI below
+ val staging = file("build/staging")
+ // The Orca release key (env.sh ORCA_KEYSTORE), so the app updates the earlier releases in place.
+ val keystore = file(System.getenv("ORCA_KEYSTORE") ?: "../../../hosttools/debug.keystore")
+@@ -31,7 +31,9 @@ android {
+             signingConfigs.findByName("orca")?.let { signingConfig = it }
+         }
+         getByName("release") {
+-            isMinifyEnabled = false
++            isMinifyEnabled = true         // R8: Compose is several times faster than in a debug build
++            isShrinkResources = true
++            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-ar.pro")
+             signingConfigs.findByName("orca")?.let { signingConfig = it }
+         }
+     }
+diff --git a/mobile/app/app/proguard-ar.pro b/mobile/app/app/proguard-ar.pro
+new file mode 100644
+index 0000000..b2a808d
+--- /dev/null
++++ b/mobile/app/app/proguard-ar.pro
+@@ -0,0 +1,5 @@
++# Our own classes and the engine's stay as they are: native code finds them by name. The libraries are shrunk and optimised.
++-keep class org.orcaport.mobile.** { *; }
++-keepclasseswithmembernames class * { native <methods>; }
++-keepattributes SourceFile,LineNumberTable,*Annotation*
++-dontobfuscate
+diff --git a/mobile/build-mobile.sh b/mobile/build-mobile.sh
+index e939439..8590559 100755
+--- a/mobile/build-mobile.sh
++++ b/mobile/build-mobile.sh
+@@ -2,6 +2,7 @@
+ # Build the native mobile app: liborcacore.so (engine build dir with ORCA_MOBILE_CORE=ON), the generated assets, the APK.
+ # usage: mobile/build-mobile.sh [abi...]      (default x86_64; BUILD_TYPE=release for a release APK)
+ #   SKIP_CORE=1   reuse the last liborcacore.so      SKIP_ASSETS=1   reuse the staged assets
++#   SKIP_GRADLE=1   stage everything, build no APK
+ #   GRADLE_OFFLINE=1   no network for Gradle (its cache must hold the dependencies)
+ set -e
+ M="$(cd "$(dirname "$0")" && pwd)"
+@@ -57,6 +58,7 @@ if [ -z "$SKIP_ASSETS" ]; then
+   python3 $M/tools/gen_settings_layout.py $ORCA $STAGE/assets/settings_layout.json $M/layout/layout_overrides.json
+ fi
+ 
++[ -z "$SKIP_GRADLE" ] || exit 0   # tools/build.sh of OrcaSlicer AR packages the app itself
+ FLAVORS=""
+ for ABI in $ABIS; do FLAVORS="$FLAVORS $([ $ABI = arm64-v8a ] && echo arm64 || echo x86)"; done
+ cd $M/app

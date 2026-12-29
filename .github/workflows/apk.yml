@@ -1,0 +1,62 @@
+# Every merge to dev becomes an optimized APK: the prerelease "dev-build" always holds the newest, each run keeps its own as
+# an artifact. A pull request into dev runs the host tests and checks that the build after the merge will find its engine.
+name: APK
+on:
+  push: { branches: [dev] }
+  pull_request: { branches: [dev] }
+  workflow_dispatch:
+concurrency: { group: "apk-${{ github.ref }}", cancel-in-progress: true }
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host tests
+        run: tests/run.sh
+      - name: The compiled engine is uploaded
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          k=$(tools/build.sh engine-key)
+          gh release view "engine-$k" --json assets --jq '.assets[].name' | grep -qx "engine-$k.tar.gz" ||
+            { echo "::error::engine $k is not uploaded. Run: tools/build.sh apk && tools/build.sh engine-push"; exit 1; }
+  apk:
+    needs: check
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions: { contents: write }
+    env: { ORCA_AR_HOME: "${{ github.workspace }}/../orca-ar", GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }                  # the version counts the commits
+      - uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/../orca-ar/toolchain
+          key: toolchain-${{ hashFiles('tools/setup-wsl.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches
+          key: gradle-${{ hashFiles('patches/*.patch', 'tools/env.sh') }}
+          restore-keys: gradle-
+      - name: Toolchain
+        run: tools/setup-wsl.sh app
+      - name: Signing key
+        env: { KEY: "${{ secrets.ORCA_AR_KEYSTORE }}" }
+        run: |                                    # base64 of the keystore. Without it every build has a key of its own
+          mkdir -p "$ORCA_AR_HOME"
+          if [ -n "$KEY" ]; then base64 -d <<< "$KEY" > "$ORCA_AR_HOME/debug.keystore"; echo "SIGNED=installs over earlier builds" >> "$GITHUB_ENV"
+          else echo "SIGNED=signed with a throw-away key: uninstall the earlier build first (this deletes its settings)" >> "$GITHUB_ENV"; fi
+      - name: APK
+        run: tools/build.sh app
+      - uses: actions/upload-artifact@v4
+        with: { name: OrcaSlicer-AR, path: dist/OrcaSlicer-AR.apk, retention-days: 30, compression-level: 0 }
+      - name: Publish as the newest dev build
+        if: github.ref == 'refs/heads/dev'
+        run: |
+          gh release delete dev-build --cleanup-tag --yes 2>/dev/null || true
+          gh release create dev-build dist/OrcaSlicer-AR.apk --prerelease --target "$GITHUB_SHA" --title "Newest dev build" \
+            --notes "Built from $GITHUB_SHA. Optimized, arm64, for Meta Quest and other Android OpenXR headsets; $SIGNED. Built automatically; not tried on a headset by this build."
+      - if: always()
+        run: rm -f "$ORCA_AR_HOME/debug.keystore"

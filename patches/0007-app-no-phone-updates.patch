@@ -1,0 +1,13 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+index 837b93e..d998cff 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+@@ -506,7 +506,7 @@ class AppState(ctx: Context) {
+             }
+             // GUI_App::on_init_inner: filament presets a profile update moved away from their printers (not after the wizard)
+             if (!firstRun) call("presets.migrate_legacy", jobj("by_user" to false))
+-            checkUpdates(false)
++            if (!org.orcaport.mobile.prepare.GLView.ar) checkUpdates(false)   // it would offer the phone app this one is built from
+             call("cloud.state") { if (it is JSONObject) cloud = it }
+         } catch (e: Exception) {
+             startupError = e.message ?: e.toString()

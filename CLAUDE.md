@@ -28,6 +28,14 @@ One developer (**stephenlyons18**), any number of agents. The board and PRs are 
 - **Foundation:** the native engine of [orcaslicer-android][engine] (`mobile/core`), not its retired Qt/wxWidgets
   build. From [orcaslicer-xr][xr] we reuse the XR core (OpenXR session, passthrough, hands, controllers).
 - **Any OpenXR headset, not one device** (2026-12-24, by the user), including Valve's new hardware. See *Devices*.
+- **Main target: Meta Quest** (2026-12-29, by the user), with the hand and controller input built into common headsets.
+  The other headsets stay supported (the row above).
+- **The bed is a solid, true-size 3D bed of the selected printer** (2026-12-29, by the user): its real model and printable
+  height, changed with the printer.
+- **Every action of the normal interface also works on the 3D object** (2026-12-29, by the user), by hand and by controller,
+  through the same engine commands. The user can **switch between Room** (work on the plate in the room) **and Panel** (the
+  normal view and toolbar in the window): one model, one selection, one undo history, so switching never loses work.
+- **Every merge to `dev` builds an optimized APK** (2026-12-29, by the user).
 - **Printer:** direct LAN to a **Bambu** printer in LAN Only + Developer Mode. Bambu's network plug-in has no
   Android build, so MQTT (status, commands) and FTPS (upload) are ours to write.
 - **Build host:** the existing WSL Ubuntu.
@@ -77,11 +85,17 @@ tools/setup-wsl.sh             # JDK 17, SDK, NDK 29, CMake, m4, CPython for And
 tools/build.sh fetch           # engine sources + our patches
 tools/build.sh deps arm64-v8a  # engine dependencies; long, once per ABI
 tools/build.sh core arm64-v8a  # liborcacore.so; incremental
-tools/build.sh apk             # everything -> dist/OrcaSlicer-AR.apk
+tools/build.sh apk             # everything, optimized -> dist/OrcaSlicer-AR.apk
+tools/build.sh engine-push     # after "apk", when the engine or its patches changed: the dev builds need it
 tests/run.sh                   # host tests of the gestures; seconds
+tools/sim.sh test [scenario] [headset]   # the APK on the simulated headset (setup, build, start, install first)
 ```
 
 - **One heavy build at a time** (deps, core, Gradle): two together ran a 16 GB PC out of memory.
+- **Dev builds** (`.github/workflows/apk.yml`): a merge to `dev` publishes the APK as the prerelease `dev-build`. GitHub's
+  machines are too small for the engine, so it is taken ready made, by `tools/build.sh engine-key`; the pull request's check
+  fails while that engine is not uploaded.
+- `tools/build.sh fetch` replaces our own patches in the engine tree when they changed, and refuses if it holds other edits.
 - `tools/env.sh` pins the engine commit and derives `JOBS` from RAM. Don't raise `JOBS` past it: the big
   translation units run WSL out of memory.
 - The headset is on **Windows'** USB, so use Windows' `adb.exe`, not the one in WSL.
@@ -135,11 +149,15 @@ tests/run.sh                   # host tests of the gestures; seconds
 | Headset differences | Host tests of `device.h`: every binding exists, every room mode has a fallback | no |
 | Engine commands | Same model and profile sliced in AR and on the desktop; compare the G-code | no |
 | Printer client | A fake printer (MQTT + FTPS) on localhost, including drops, bad certificates and wrong codes | no |
+| The whole app | `tools/sim.sh test`: the APK on an emulator with a simulated OpenXR runtime (`sim/`), three kinds of headset, pictures of what the wearer sees | no |
 | Rendering, passthrough, frame rate | `adb` install, screenshot, `logcat` frame statistics | yes |
 | Hand feel, comfort | The user, wearing it | yes |
 
 - Every gesture has a test that it fires and a test that it stays quiet on near misses. The original XR port switched
   hand tracking off because its grab was too eager; don't bring that back.
+- **The simulated headset proves logic, not the headset.** It says nothing about speed, comfort, real tracking or Meta's
+  runtime. It is stricter than real runtimes about OpenXR's rules. Never install `sim/`'s APK on a real headset: it would
+  take the place of the OpenXR runtime.
 - **See it, don't assume it.** Look at a headset screenshot before saying a visual change works.
 - An agent can't judge how a gesture feels. Say it needs the user; never report it as verified.
 

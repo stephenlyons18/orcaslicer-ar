@@ -1,36 +1,35 @@
-# Handoff (2026-12-24)
+# Handoff (2026-12-29)
 
 Where the work stands, for a session on another machine. Delete this file once B3 runs on the headset.
 
 ## State
 
-| Item | Branch / PR | State |
-| ---- | ----------- | ----- |
-| B1 toolchain, rules, engine camera patch | `feat/B1-bootstrap`, PR #1 (draft) | Works from an empty machine: 27 dependencies, engine and APK, no errors (32 cores, 32 GB: about 30 minutes). |
-| B2 grab gestures | `feat/B2-grab`, PR #2 (draft, on B1) | 220 host checks pass (`tests/run.sh`). Not connected to the app: that is B5. |
-| Portability | same branch | Any OpenXR headset is the target (see *Devices* in `CLAUDE.md`); the Quest 3S is the test device. `native/xr/device.h`, 525 host checks. |
-| B3 headset app | `feat/B3-headset-shell`, PR #3 (draft, on B2) | The APK builds (212 MB). **Nothing has run on a headset.** |
-
-Build output is not in the repo: a new machine starts from zero.
+B1 to B3 are done as far as they can be without a headset. The optimized APK runs on three kinds of simulated headset:
+first-run wizard, screens, menus, bare hands, controllers, grabbing the plate, lost tracking, taking the headset off, exit.
+**Nothing has run on a real headset.**
 
 ## Next steps
 
-1. On a new machine, in WSL, one at a time: `tools/setup-wsl.sh`, `tools/build.sh fetch`, `tools/build.sh deps`, `tools/build.sh apk`.
-2. Install with Windows' adb: `adb install -r dist/OrcaSlicer-AR.apk`, then `adb logcat -s orca-ar orcaxr orcacore`.
-   The headset needs Developer Mode and "Allow USB debugging" for each PC. If adb lists nothing, that is why.
-3. Check on the headset: passthrough, plate at real size, hands and controllers, panel, frame rate (logged each second).
-4. Finish the B3 PR, then B5 (connect `ObjectGrab` through `orca_ar_preview_selection` and `selection.transform_world`).
+1. When the user says adb works: `adb install -r dist/OrcaSlicer-AR.apk` with Windows' adb, then `adb logcat -s orca-ar orcacore`.
+   Check passthrough, true size against a ruler, both inputs, reading the panel, and the frame rate it logs each second.
+2. B17 (solid 3D bed), B5 (move, rotate and scale the object by hand: `ObjectGrab` through `orca_ar_preview_selection` and
+   `selection.transform_world`), B18 (switch between Room and Panel).
 
-## Known gaps and risks
+## Only a headset can tell
+
+- Speed. The engine's draw compiles its shaders on the first frame (0.1 s in the simulator).
+- Scrolling the wizard's printer list: it is a web page, and slow in the emulator.
+- Transparency and colours of the engine's drawing over real passthrough.
+- Refresh rate above 72 Hz and foveated rendering are left out until there are measurements.
+
+## Known gaps
 
 - Two hands scale the *view* of the plate, not the object, until B5.
 - Text entry on the panel is untested and may not work (B4).
 - Panel labels that follow the 3D camera (plate numbers, object names) are not placed for AR.
-- Transparency and colours of the engine's drawing over passthrough are unchecked.
+- Controllers without a grip button (the plain Khronos profile) cannot move the plate (B15).
 - `ninja -k 0` carries on after a failed dependency: check the log for `FAILED:`.
-- Two heavy builds at once ran a 16 GB PC out of memory. Run one at a time.
 
 ## Waiting on the user
 
-- Which Bambu printer first: A1, A1 mini or P1S (B8).
-- Printing needs LAN Only + Developer Mode on that printer. Not needed before B8.
+- Which Bambu printer first: A1, A1 mini or P1S (B8). It needs LAN Only + Developer Mode, not before B8.
