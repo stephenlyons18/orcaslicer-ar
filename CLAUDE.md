@@ -55,6 +55,7 @@ tools/setup-wsl.sh             # JDK 17, SDK, NDK 29, CMake, m4, CPython for And
 tools/build.sh fetch           # engine sources + our patches
 tools/build.sh deps arm64-v8a  # engine dependencies; long, once per ABI
 tools/build.sh core arm64-v8a  # liborcacore.so; incremental
+tests/run.sh                   # host tests of the gestures; seconds
 ```
 
 - `tools/env.sh` pins the engine commit and derives `JOBS` from RAM. Don't raise `JOBS` past it: the big
