@@ -3,14 +3,20 @@
 
 #include <algorithm>
 #include <atomic>
+#include <android/log.h>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
+#include <mutex>
 #include <string>
+#include <thread>
 
 #include <GLES3/gl3.h>
 
 #include "Core.hpp"
 #include "Gizmos.hpp"
+#include "Painter.hpp"
 #include "Plater.hpp"
 #include "Viewport.hpp"
 
@@ -69,9 +75,49 @@ int box_out(const BoundingBoxf3 &b, double *min, double *max)
 // objects are moved by hand on Prepare, with no tool open or one that is about placing them; elsewhere a drag is the tool's
 bool may_move()
 {
-    if (Viewport::get().preview()) return false;
-    const std::string tool = Gizmos::get().active();
-    return tool.empty() || tool == "move" || tool == "rotate" || tool == "scale";
+    const int t = orca_ar_tool();
+    return t == ORCA_AR_NO_TOOL || t == ORCA_AR_PLACING;
+}
+
+// strokes are computed here, not between two frames of the headset: on a large model one takes longer than a frame
+struct Strokes
+{
+    struct Job { int action; Painter::Ray ray; };
+    std::mutex              m;
+    std::condition_variable more;
+    std::deque<Job>         jobs;
+    bool                    running{false};
+
+    void add(const Job &j)
+    {
+        std::lock_guard<std::mutex> l(m);
+        if (j.action == 1 && !jobs.empty() && jobs.back().action == 1) jobs.back() = j;   // it is behind: the newest place, the way there is painted too
+        else jobs.push_back(j);
+        if (!running) { running = true; std::thread([this] { run(); }).detach(); }
+        more.notify_one();
+    }
+    void run()
+    {
+        std::unique_lock<std::mutex> l(m);
+        for (;;) {
+            more.wait(l, [this] { return !jobs.empty(); });
+            const Job j = jobs.front();
+            jobs.pop_front();
+            l.unlock();
+            try {
+                Painter::get().ray_stroke(j.action, j.ray);
+                if (j.action == 2) __android_log_print(ANDROID_LOG_INFO, "orca-ar", "painted %.1f mm2 in all", Painter::get().painted_area());
+            } catch (const std::exception &e) { __android_log_print(ANDROID_LOG_ERROR, "orca-ar", "painting: %s", e.what()); }
+            l.lock();
+        }
+    }
+};
+Strokes &strokes() { static Strokes *s = new Strokes; return *s; }   // never destroyed: its thread may still wait at exit
+
+bool make_ray(const double o[3], const double d[3], double from, double to, Painter::Ray &r)
+{
+    r = {Vec3d(o[0], o[1], o[2]), Vec3d(d[0], d[1], d[2]).normalized(), from, to};
+    return r.o.allFinite() && r.d.allFinite() && r.d.squaredNorm() > 0.5;
 }
 
 } // namespace
@@ -155,6 +201,54 @@ AR_API int orca_ar_plate_box(double min[3], double max[3])
     Plater &p = Plater::get();
     if (p.current_plate < 0 || size_t(p.current_plate) >= p.plates.size()) return 0;
     return box_out(p.plate_box(p.current_plate), min, max);
+}
+
+AR_API int orca_ar_tool(void)
+{
+    if (!started()) return ORCA_AR_LOCKED;
+    if (Viewport::get().preview()) return ORCA_AR_LOCKED;
+    if (Painter::get().active()) return ORCA_AR_BRUSH;
+    const std::string t = Gizmos::get().tool();
+    if (t.empty()) return ORCA_AR_NO_TOOL;
+    if (t == "Move" || t == "Rotate" || t == "Scale") return ORCA_AR_PLACING;
+    return t == "Cut" ? ORCA_AR_CUT : ORCA_AR_OTHER_TOOL;
+}
+
+AR_API void orca_ar_brush_stroke(int action, const double origin[3], const double dir[3], double from, double to)
+{
+    Painter::Ray r;
+    if (!started()) return;
+    if (action == 2) strokes().add({2, {}});
+    else if (make_ray(origin, dir, from, to, r)) strokes().add({action, r});
+}
+
+AR_API int orca_ar_brush_at(const double origin[3], const double dir[3], double from, double to, double at[3], double normal[3], double *radius)
+{
+    Painter::Ray r;
+    Vec3d p, n;
+    if (!started() || !make_ray(origin, dir, from, to, r)) return 0;
+    const int found = Painter::get().ray_brush(r, p, n, *radius);
+    if (found == 1) for (int i = 0; i < 3; ++i) { at[i] = p[i]; normal[i] = n[i]; }
+    return found;
+}
+
+AR_API int orca_ar_cut_near(const double at[3], double reach) { return started() && !Viewport::get().preview() && Gizmos::get().cut_near(Vec3d(at[0], at[1], at[2]), reach); }
+
+AR_API int orca_ar_cut_plane(double at[3], double normal[3])
+{
+    if (!started()) return 0;
+    const Gizmos::CutPlane c = Gizmos::get().cut_plane();
+    if (!c.valid || Gizmos::get().active() != "cut") return 0;
+    const Vec3d n = c.rotation.linear().col(2);
+    for (int i = 0; i < 3; ++i) { at[i] = c.center[i]; normal[i] = n[i]; }
+    return 1;
+}
+
+AR_API void orca_ar_cut_hold(int action, const double hand[16])
+{
+    Transform3d t = Transform3d::Identity();
+    if (hand) t.matrix() = Eigen::Map<const Eigen::Matrix4d>(hand);
+    if (started() && t.matrix().allFinite()) Gizmos::get().cut_hold(action, t);
 }
 
 AR_API void orca_ar_window(int on, int width, int height)

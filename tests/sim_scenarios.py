@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from sim import Sim
 
 HEADSETS = ("quest3s", "blend", "vr")     # Meta passthrough; standard blending and core controllers; no view of the room
-NEEDS = {"hands": "hands", "object_hand": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "grip", "tracking_loss": "grip", "system_menu": "grip"}
+NEEDS = {"hands": "hands", "object_hand": "hands", "paint_hand": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "grip", "tracking_loss": "grip", "system_menu": "grip"}
 LACKS = {"vr": {"hands", "grip"}}         # its controllers have a trigger and a menu button, nothing else
 MENU = {"blend": "primary/click"}         # the button that is "menu" there
 FLOOR = {"vr": 1.6}                       # without a floor level the app counts heights from the head at the start
@@ -246,6 +246,63 @@ def object_loss(s):
     s.becomes(shifted(a, 40, 0), 0.3, "the object after the loss"); s.undo(); s.becomes(a, 0.01, "the object after one undo")
 
 
+TOOL = {"Lay on face": 0.6996, "Cut": 0.7245, "Mesh boolean": 0.75, "Support painting": 0.776, "Seam painting": 0.801, "Color painting": 0.852, "Measure": 0.953}
+
+
+def tool(s, name):
+    """A button of the toolbar; again closes the tool."""
+    s.controllers(); s.face(); s.tap(TOOL[name], 0.138); s.head(); time.sleep(0.8)
+
+
+def cut(s):
+    """The plane is held where it is: it follows the hand, straightens, tilts, stays in the object, and cuts there. A hand beside it leaves it."""
+    a = s.selected(); p = s.room(middle(a)); tool(s, "Cut")
+    def plane(): m = re.findall(r"cut plane at (\S+) (\S+) (\S+), facing (\S+) (\S+) (\S+)", s.log()); return [float(v) for v in m[-1]] if m else None
+    def lift(mm, tilt=0.0, x=0.0):
+        s.at("R", [p[0] + x, p[1], p[2]]); s.aim("R", [p[0] + x, p[1], p[2] - 1]); s.frames(20); s.press("R", "trigger"); s.frames(6)
+        for i in range(1, 13):
+            k = i / 12; y = p[1] + mm * k / 1000; s.at("R", [p[0] + x, y, p[2]]); s.aim("R", [p[0] + x, y + math.tan(tilt) * k, p[2] - 1]); s.frames(1)
+        s.frames(4); s.release("R", "trigger"); time.sleep(0.4)
+    lift(20, x=0.09); check(plane() is None, f"a hand beside the plane moved it: {plane()}")
+    lift(12, 0.035); q = plane(); check(q is not None, "the plane was not taken"); near(q, (128, 128, 12.8 + 8, 0, 0, 1), 1.0, "the plane 8 mm up, straight")
+    check(q[3:] == [0, 0, 1], f"it is not straight: {q}"); s.shot(f"{s.out}/{s.headset}-cut.png", step=2); s.face(); s.panel_shot(f"{s.out}/{s.headset}-cut-panel.png", step=2)
+    s.controllers(); s.tap(0.56, 0.69); s.head(); s.wait(lambda: s.selected() != a, 8, "the cut"); b = s.selected(); s.shot(f"{s.out}/{s.headset}-cut-done.png", step=2)
+    s.undo(); s.becomes(a, 0.01, "the object after one undo")
+
+
+def painted(s): m = re.findall(r"painted (\S+) mm2", s.log()); return [float(v) for v in m]
+
+
+def paint(s, put=lambda s, p: s.at("R", p), what="trigger"):
+    """The brush at the hand: a quick stroke over the top is one band without gaps, one undo takes it away. Nothing is painted from 40 mm above."""
+    a = s.selected(); top = middle(a); top[2] = a[5]; tool(s, "Support painting"); n = len(painted(s))
+    if what == "pinch": s.bare()
+    def stroke(x0, x1, y, up, steps):
+        put(s, s.room([x0, y, top[2] + up])); s.frames(20); s.press("R", what); s.frames(3)
+        for i in range(1, steps + 1): put(s, s.room([x0 + (x1 - x0) * i / steps, y, top[2] + up])); s.frames(1)
+        s.frames(3); s.release("R", what); s.frames(4)
+    stroke(top[0] - 9, top[0] + 9, top[1], 2, 3); s.wait(lambda: len(painted(s)) > n, 8, "a stroke"); band = painted(s)[-1]
+    check(abs(band - (18 * 2 + math.pi)) < 5, f"the band is {band} mm2, not {18 * 2 + math.pi:.0f}"); check(s.selected() == a, "painting moved the object")
+    s.shot(f"{s.out}/{s.headset}-paint{'-hand' if what == 'pinch' else ''}.png", step=1)
+    s.undo(); time.sleep(0.5); tool(s, "Support painting"); s.becomes(a, 0.01, "the object")
+
+
+def paint_ray(s):
+    """By ray, over an edge: one line 2 mm wide from the top down the front, whatever the angle it is seen from."""
+    a = s.selected(); tool(s, "Support painting"); n = len(painted(s)); s.head(0, 1.38, -0.42, 0, -0.75); s.at("R", (0.25, 1.4, -0.4))
+    way = [s.room([128 + x, 128 + y, z]) for x, y, z in ((-9, 5, 25.6), (9, 5, 25.6), (9, -12.8, 25.6), (9, -12.8, 8), (-9, -12.8, 8))]
+    s.aim("R", way[0]); s.frames(6); s.press("R", "trigger"); s.frames(3)
+    for p, q in zip(way, way[1:]):
+        for i in range(1, 5): s.aim("R", [u + (v - u) * i / 4 for u, v in zip(p, q)]); s.frames(1)
+    s.frames(3); s.release("R", "trigger"); s.wait(lambda: len(painted(s)) > n, 8, "a stroke"); s.shot(f"{s.out}/{s.headset}-paint-ray.png", step=1)
+    near(painted(s)[-1:], (2 * (18 + 17.8 + 17.6 + 18),), 8, "the painted line, mm2"); s.undo(); time.sleep(0.5); tool(s, "Support painting"); s.becomes(a, 0.01, "the object")
+
+
+def paint_hand(s):
+    """The same with bare hands, thumb and index finger as the brush."""
+    s.bare(); paint(s, lambda s, p: s.send("pinch", "R", *map(float, p), 0.0, -0.3, -1.0), "pinch"); s.controllers()
+
+
 VIEW = (0.33, 0.2, 0.98, 0.72)            # the 3D view in the panel, clear of its buttons
 
 
@@ -306,7 +363,7 @@ def running(s):
     a = s.status()["frames"]; time.sleep(0.4); return s.status()["frames"] > a + 3
 
 
-ORDER = [placed, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, window, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, leave]
+ORDER = [placed, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, window, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, leave]
 
 
 def main():

@@ -148,7 +148,7 @@ public:
     ElemRef hostHover;                       // the app's preselection
     /** Hands on the app's objects (host scenes). `near`: the hand is at one (onNear said so), which then goes before
      *  whatever its ray points at behind it. `pinch`: trigger or pinch, pressed off the windows. */
-    struct FreeHand { bool tracked = false, bare = false, pinch = false, near = false; Pose aim; V3 at; } freeHands[2];
+    struct FreeHand { bool tracked = false, bare = false, pinch = false, near = false; Pose aim, grip; V3 at; } freeHands[2];
     std::function<bool(V3 at)> onNear;                        // world: is something of the app's there to take hold of?
     std::function<void(float dt)> onHands;                    // every frame, after onViewport
     int viewportHand() const { return viewHand; }             // the hand whose press onViewport reports

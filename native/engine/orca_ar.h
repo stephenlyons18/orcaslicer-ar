@@ -52,6 +52,20 @@ int  orca_ar_selection_size(double size[3], double *scale);
  * NULL. Nothing in the model changes: commit with the command selection.transform_world. */
 void orca_ar_preview_selection(const double matrix[16]);
 
+/* The open tool, for how a hand works it. */
+enum { ORCA_AR_NO_TOOL, ORCA_AR_PLACING /* Move, Rotate, Scale */, ORCA_AR_BRUSH, ORCA_AR_CUT, ORCA_AR_OTHER_TOOL, ORCA_AR_LOCKED /* Preview: nothing to edit */ };
+int  orca_ar_tool(void);
+/* The brush paints where its ray meets the open object between two distances (around a fingertip, or all along a ray).
+ * action: 0 begin (it may start beside the object), 1 move, 2 end: one undo step. Computed in a thread of its own. */
+void orca_ar_brush_stroke(int action, const double origin[3], const double dir[3], double from, double to);
+/* Where that ray would paint: point, surface direction, radius (0: a tool without a size). 0 nowhere, 1 there, 2 busy: as before. */
+int  orca_ar_brush_at(const double origin[3], const double dir[3], double from, double to, double at[3], double normal[3], double *radius);
+/* 1 when a hand at this place is at the cut plane. Then hold it: 0 take, 1 move, 2 let go, with the hand's rigid pose. */
+int  orca_ar_cut_near(const double at[3], double reach);
+void orca_ar_cut_hold(int action, const double hand[16]);
+/* The cut plane's middle and direction, mm on the bed. 0 when the tool is not open. */
+int  orca_ar_cut_plane(double at[3], double normal[3]);
+
 /* The normal view in the app's window. on: the engine's own camera (orbit, touches in pixels) is in use again and gets this
  * size; off: it is kept, and rays take its place. Then draw it into framebuffer 0 of a surface that size, opaque.
  * draw returns 1 while something is animating. */
