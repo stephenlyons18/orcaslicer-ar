@@ -1,0 +1,15 @@
+diff --git a/mobile/core/src/Slicer.cpp b/mobile/core/src/Slicer.cpp
+index dca8ccb..11f8b6e 100644
+--- a/mobile/core/src/Slicer.cpp
++++ b/mobile/core/src/Slicer.cpp
+@@ -297,6 +297,10 @@ void Slicer::run(std::vector<int> plates)
+             ev["state"] = "canceled";
+             Host::event("slice", ev);
+             break;
++        } catch (const SlicingErrors &ex) {   // BackgroundSlicingProcess: what is wrong with each object, not just "Errors"
++            ev["state"] = "error";
++            ev["text"] = ps->print->slicing_errors_message(ex);
++            Host::event("slice", ev);
+         } catch (const std::exception &ex) {
+             ev["state"] = "error";
+             ev["text"] = exception_text(ex);

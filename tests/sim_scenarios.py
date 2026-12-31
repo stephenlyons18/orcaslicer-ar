@@ -821,6 +821,13 @@ def ball(r=35, n=100):
     return bytes(80) + struct.pack("<I", len(t)) + b"".join(struct.pack("<12fH", 0, 0, 0, *a, *b, *c, 0) for a, b, c in t)
 
 
+def refused(s):
+    """What the slicer refuses is said with the object's name and the reason."""
+    s.start(); bring(s, "cone.step", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cone.step"), "rb").read()); s.tap(0.677, 0.76)       # Orca's own question
+    s.wait(lambda: everything(s)[5] > 0, 15, "the cone"); n = s.log().count("slicing ended"); s.choose("Slice plate"); s.wait(lambda: s.log().count("slicing ended") > n, 60, "the end of the slicing"); s.wait(lambda: s.has("*empty first layer*"), 5, "the reason")
+    s.panel_shot(f"{s.out}/{s.headset}-refused.png", step=2); check(not s.has("Errors") and any("empty first layer" in t[4] for t in s.texts()), "the reason is not told"); s.start(); cube(s)
+
+
 def cancel(s):
     """Slicing shows its progress over the plate and can be cancelled; nothing is shown then. The plate can be sliced again."""
     a = s.selected(); prints = lambda: re.findall(r"a print of (\d+) layers", s.log()); start = lambda n: s.wait(lambda: s.log().count("labels: Slicing") > n, 10, "the progress over the plate")
@@ -1058,7 +1065,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, svg, slicing, cancel, outdated, two_nozzles, printer, control, ams, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, ams, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
 
 
 def main():
