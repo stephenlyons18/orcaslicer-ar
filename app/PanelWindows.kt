@@ -67,7 +67,7 @@ fun Dialog(onDismissRequest: () -> Unit, properties: DialogProperties = DialogPr
         val outside = properties.dismissOnClickOutside
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).pointerInput(outside) { detectTapGestures { if (outside) dismiss() } },
             contentAlignment = Alignment.Center) {
-            Box(Modifier.pointerInput(Unit) { detectTapGestures { } }.then(if (properties.usePlatformDefaultWidth) Modifier.widthIn(max = 560.dp) else Modifier)) { content() }
+            Box(Modifier.roomTool("dialog").pointerInput(Unit) { detectTapGestures { } }.then(if (properties.usePlatformDefaultWidth) Modifier.widthIn(max = 560.dp) else Modifier)) { content() }
         }
     }
 }
@@ -148,7 +148,7 @@ fun DropdownMenu(expanded: Boolean, onDismissRequest: () -> Unit, modifier: Modi
     }
 }
 
-/** Where the toolbar's buttons and the open tool's options are on the panel (px): the headset shows them once more at the plate, within reach. */
+/** Where the toolbar's buttons, the open tool's options and a question are on the panel (px): the headset shows them once more at the plate, within reach. */
 object RoomTools {
     var report: ((FloatArray, String) -> Unit)? = null             // x y w h of each, and its name on a line of its own
     private val at = linkedMapOf<String, androidx.compose.ui.geometry.Rect>(); private var asked = false

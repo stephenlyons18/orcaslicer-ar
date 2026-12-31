@@ -285,15 +285,15 @@ struct App {
         if (all != workLabel) { workLabel = all; LOG("labels: %s", all.c_str()); }
     }
     /** The window's toolbar once more, at the edge of the bed nearest to the viewer: the same buttons, large enough for a fingertip, the
-     *  options of the open tool beside them. A little lower than the bed, so a hand that reaches for the bed passes above them. */
+     *  options of the open tool beside them, a question or message over them. A little lower than the bed, so a hand that reaches for the bed passes above them. */
     void bench(float dt) {
         std::vector<Sheet>& sheets = ia.panel.sheets; ia.overlay.hints.clear();
         if (gToolsSeen != toolsSeen) { std::lock_guard<std::mutex> l(gToolsLock); toolsSeen = gToolsSeen; tools = gTools; toolsStill = 0; }
         if (ia.inWindow || !havePlate || tools.empty()) { if (sheets.size() > 1 && ia.pointerSheetIndex() < 1) sheets.resize(1); return; }
         static const char* const first[] = {"Add", "Add plate", "Auto orient", "Arrange all objects", "Select multiple objects", "Add instance", "Remove instance", "Split to objects", "Split to parts", "Variable layer height"};
-        Sheet row[4]; const Sheet& window = sheets[0]; bool any[4] = {};           // upper row, lower row, undo and redo, options
+        Sheet row[5]; const Sheet window = sheets[0]; bool any[5] = {};           // upper row, lower row, undo and redo, options, a question
         for (const Tool& t : tools) {
-            const int r = t.name == "options" ? 3 : t.name == "Undo" || t.name == "Redo" ? 2 : std::any_of(std::begin(first), std::end(first), [&](const char* n) { return t.name == n; }) ? 0 : 1;
+            const int r = t.name == "dialog" ? 4 : t.name == "options" ? 3 : t.name == "Undo" || t.name == "Redo" ? 2 : std::any_of(std::begin(first), std::end(first), [&](const char* n) { return t.name == n; }) ? 0 : 1;
             Sheet& s = row[r]; if (!any[r]) { s.x = t.x; s.y = t.y; s.w = t.w; s.h = t.h; any[r] = true; continue; }
             const float x2 = std::max(s.x + s.w, t.x + t.w), y2 = std::max(s.y + s.h, t.y + t.h); s.x = std::min(s.x, t.x); s.y = std::min(s.y, t.y); s.w = x2 - s.x; s.h = y2 - s.y;
         }
@@ -315,12 +315,13 @@ struct App {
             at += h + gap;
         }
         if (any[3]) { Sheet& o = row[3]; o.pxPerM = window.pxPerM * 1.4f; put(o, -(wide + o.w / o.pxPerM) / 2 - 0.02f, at - gap - o.h / o.pxPerM / 2); }
+        if (any[4] && row[4].w < window.w * 0.5f && row[4].h < window.h * 0.75f) { Sheet& d = row[4]; d.pxPerM = window.pxPerM * 1.4f; put(d, 0, -0.03f - d.h / d.pxPerM / 2); }      // (a large one stays in the window)
         sheets = now;
         const auto place = [&](const Tool& t, V3* p) { for (size_t k = 1; k < sheets.size(); ++k) { const Sheet& s = sheets[k]; const float u = t.x + t.w / 2, v = t.y + t.h / 2;
             if (u > s.x && v > s.y && u < s.x + s.w && v < s.y + s.h) { *p = apply(compose(base, s.local), V3{(u - s.x - s.w / 2) / s.pxPerM, (s.y + s.h / 2 - v) / s.pxPerM, 0}); return true; } } return false; };
         // the name of the button a hand points at or is about to touch, over both rows
         for (int i = 0; i < 2; ++i) { float px, py; int s; if (!ia.pointsAt(i, &s, &px, &py) || s < 1) continue;
-            for (const Tool& t : tools) { V3 p; if (t.name != "options" && px >= t.x && py >= t.y && px < t.x + t.w && py < t.y + t.h && place(t, &p)) ia.overlay.hints.push_back({apply(inverse(ia.model), top + x * dot(p - top, x) + y * 0.008f), t.name}); } }
+            for (const Tool& t : tools) { V3 p; if (t.name != "options" && t.name != "dialog" && px >= t.x && py >= t.y && px < t.x + t.w && py < t.y + t.h && place(t, &p)) ia.overlay.hints.push_back({apply(inverse(ia.model), top + x * dot(p - top, x) + y * 0.008f), t.name}); } }
         if (toolsStill < 0.5f && (toolsStill += dt) >= 0.5f) {            // (a line of the log holds 1024 characters)
             std::string l; int n = 0; char b[160];
             for (const Tool& t : tools) { V3 p; if (!place(t, &p)) continue; std::snprintf(b, sizeof b, "; %s at %.4f %.4f %.4f", t.name.c_str(), p.x, p.y, p.z); l += b; if (++n % 12 == 0) { LOG("tools %d%s", n / 12, l.c_str()); l.clear(); } }

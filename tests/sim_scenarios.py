@@ -372,6 +372,19 @@ def toolbar(s):
     s.head(); near(s.settled(), p, 0.0005, "the bed after touching its toolbar")
 
 
+def toolbar_work(s):
+    """The buttons that work on objects, pressed at the bed: copies, arrange, split. What cannot be split says so there, and is answered there."""
+    s.controllers(); s.head(0, 1.6, 0, 0, -0.6); s.frames(10); a = s.selected(); size = lambda i: s.selected()[i + 3] - s.selected()[i]
+    def ray(name): q = tools_at(s)[name]; s.at("R", (q[0] + 0.03, q[1] + 0.2, q[2] + 0.2)); s.aim("R", q); s.frames(6); s.click("R"); s.frames(4); time.sleep(1)
+    ray("Add instance"); s.wait(lambda: abs(size(0) - 52.2) < 0.1, 5, "two copies"); two = s.selected(); ray("Arrange all objects"); s.wait(lambda: s.selected() != two and abs(size(1) - 53.2) < 1, 8, "both copies arranged")
+    ray("Remove instance"); s.wait(lambda: abs(size(0) - 25.6) < 0.1 and size(1) < 26, 5, "one copy less")
+    for _ in range(3): ray("Undo")
+    s.becomes(a, 0.01, "the object after three undos")
+    ray("Split to objects"); s.wait(lambda: "dialog" in tools_at(s), 5, "the message that a cube has only one part"); s.frames(10); s.shot(f"{s.out}/{s.headset}-toolbar-message.png", step=1)
+    x, y, z = tools_at(s)["dialog"]; ok = (x + 0.13, y - 0.026, z + 0.031); s.at("R", (ok[0] + 0.03, ok[1] + 0.2, ok[2] + 0.2)); s.aim("R", ok); s.frames(6); s.click("R"); s.wait(lambda: "dialog" not in tools_at(s), 5, "the message closing with its OK at the bed")
+    check(s.selected() == a, "the message changed the object")
+
+
 def paint(s, put=lambda s, p: s.at("R", p), what="trigger"):
     """The brush at the hand: a quick stroke over the top is one band without gaps, one undo takes it away. Nothing is painted from 40 mm above."""
     a = s.selected(); top = middle(a); top[2] = a[5]; tool(s, "Support painting"); n = len(painted(s))
@@ -892,7 +905,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, toolbar, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, svg, slicing, cancel, outdated, two_nozzles, printer, control, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, svg, slicing, cancel, outdated, two_nozzles, printer, control, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
 
 
 def main():
