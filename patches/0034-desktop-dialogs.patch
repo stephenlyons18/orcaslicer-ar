@@ -1,0 +1,115 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/Sidebar.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/Sidebar.kt
+index 5f9a1d3..ca3be05 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/Sidebar.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/Sidebar.kt
+@@ -94,7 +94,7 @@ private fun PrinterCard(app: AppState, p: JSONObject) {
+                 Spacer(Modifier.width(8.dp))
+                 OrcaIcon("drop_down", 12.dp)
+                 Spacer(Modifier.width(8.dp))
+-                Text(p.optString("label") + if (dirty) "*" else "", Modifier.weight(1f), style = deskText(14, color = if (dirty) c.modified else c.text),
++                Text(p.optString("label"), Modifier.weight(1f), style = deskText(14, color = if (dirty) c.modified else c.text),
+                     maxLines = 2, overflow = TextOverflow.Ellipsis)
+             }
+             Spacer(Modifier.width(8.dp))
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/settings/SettingsEditor.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/SettingsEditor.kt
+index 8be8119..239f126 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/settings/SettingsEditor.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/SettingsEditor.kt
+@@ -31,6 +31,7 @@ import org.json.JSONArray
+ import org.json.JSONObject
+ import org.orcaport.mobile.AppState
+ import org.orcaport.mobile.engine.jobj
++import org.orcaport.mobile.prepare.DeskDialog
+ import org.orcaport.mobile.ui.*
+ 
+ private val MODES = listOf("simple", "advanced", "expert", "develop")
+@@ -221,12 +222,10 @@ fun ParamsContent(m: ParamsModel, pages: List<LayoutPage>, modifier: Modifier =
+     }
+     m.customEdit?.let { key -> CustomEditor(app, m.type, key, st, onSet = { k, v -> m.set(k, -1, v) }, onDismiss = { m.customEdit = null }) }
+     if (m.saveDialog) SavePresetDialog(app, m.type, onDone = { m.saveDialog = false })
+-    if (m.confirmDelete) AlertDialog(
+-        onDismissRequest = { m.confirmDelete = false },
+-        title = { Text(tr("Delete preset")) },
+-        text = { Text(tr("Are you sure to delete the selected preset?\nIf the preset corresponds to a filament currently in use on your printer, please reset the filament information for that slot.")) },
+-        confirmButton = { TextButton({ m.confirmDelete = false; app.call("presets.delete", jobj("type" to m.type)) { if (it is JSONObject) app.presets = it } }) { Text(tr("Delete")) } },
+-        dismissButton = { TextButton({ m.confirmDelete = false }) { Text(tr("Cancel")) } })
++    if (m.confirmDelete) DeskDialog(tr("Delete preset"), onDismiss = { m.confirmDelete = false }, okLabel = tr("Delete"), cancelLabel = tr("Cancel"),
++        ok = { m.confirmDelete = false; app.call("presets.delete", jobj("type" to m.type)) { if (it is JSONObject) app.presets = it } }) {
++        Text(tr("Are you sure to delete the selected preset?\nIf the preset corresponds to a filament currently in use on your printer, please reset the filament information for that slot."), style = deskText(14))
++    }
+ }
+ 
+ @Composable
+@@ -252,7 +251,7 @@ fun PresetRow(m: ParamsModel, showSearch: Boolean = true) {
+     val dirty = st.dirty.isNotEmpty()
+     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+         val name = st.j.optString("preset")
+-        DeskCombo(st.j.optString("label", name) + if (dirty) "*" else "", Modifier.weight(1f), textColor = if (dirty) desk().modified else null) {
++        DeskCombo(st.j.optString("label", name), Modifier.weight(1f), textColor = if (dirty) desk().modified else null) {
+             app.presetList(m.type) { a -> list = (0 until a.length()).map { a.getJSONObject(it) }; open = true }
+         }
+         Spacer(Modifier.width(6.dp))
+@@ -597,34 +596,23 @@ private fun SavePresetDialog(app: AppState, type: String, onDone: () -> Unit) {
+     LaunchedEffect(Unit) { name = app.engine.call("presets.suggest_name", jobj("type" to type)) as String }
+     LaunchedEffect(name) { check = app.engine.obj("presets.validate_name", jobj("type" to type, "name" to name)) }
+     val level = check.optString("level", "ok")
+-    AlertDialog(
+-        onDismissRequest = onDone,
+-        title = { Text(tr("Save preset"), style = deskText(16, FontWeight.Bold)) },
+-        text = {
+-            Column {
+-                Text(tr("Save %s as").replace("%s", tr(when (type) { "printer" -> "Printer"; "filament" -> "Filament"; else -> "Process" })), style = deskText(14))
+-                Spacer(Modifier.height(6.dp))
+-                DeskInput(name, true, false, Modifier.fillMaxWidth()) { name = it }
+-                if (check.optString("info").isNotEmpty())
+-                    Text(check.optString("info"), color = if (level == "error") OrcaColors.error else OrcaColors.warning,
+-                        style = deskText(12, color = if (level == "error") OrcaColors.error else OrcaColors.warning), modifier = Modifier.padding(top = 6.dp))
+-                Row(verticalAlignment = Alignment.CenterVertically) {
+-                    RadioButton(!toProject, { toProject = false }); Text(tr("User Preset"), style = deskText(14))
+-                    Spacer(Modifier.width(12.dp))
+-                    RadioButton(toProject, { toProject = true }); Text(tr("Preset Inside Project"), style = deskText(14))
+-                }
+-            }
+-        },
+-        confirmButton = {
+-            TextButton(enabled = level != "error", onClick = {
+-                scope.launch {
+-                    try { app.presets = app.engine.obj("presets.save", jobj("type" to type, "name" to name, "to_project" to toProject)) }
+-                    catch (e: Exception) { app.toast = e.message }
+-                    onDone()
+-                }
+-            }) { Text(tr("Save")) }
+-        },
+-        dismissButton = { TextButton(onDone) { Text(tr("Cancel")) } })
++    DeskDialog(tr("Save preset"), onDismiss = onDone, okLabel = tr("Save"), cancelLabel = tr("Cancel"), ok = {
++        if (level != "error") scope.launch {
++            try { app.presets = app.engine.obj("presets.save", jobj("type" to type, "name" to name, "to_project" to toProject)) }
++            catch (e: Exception) { app.toast = e.message }
++            onDone()
++        }
++    }) {
++        Text(tr("Save %s as").replace("%s", tr(when (type) { "printer" -> "Printer"; "filament" -> "Filament"; else -> "Process" })), style = deskText(14))
++        DeskInput(name, true, false, Modifier.fillMaxWidth()) { name = it }
++        if (check.optString("info").isNotEmpty())
++            Text(check.optString("info"), style = deskText(12, color = if (level == "error") OrcaColors.error else OrcaColors.warning))
++        Row(verticalAlignment = Alignment.CenterVertically) {
++            RadioButton(!toProject, { toProject = false }); Text(tr("User Preset"), style = deskText(14))
++            Spacer(Modifier.width(12.dp))
++            RadioButton(toProject, { toProject = true }); Text(tr("Preset Inside Project"), style = deskText(14))
++        }
++    }
+ }
+ 
+ @Composable
+diff --git a/mobile/core/src/Core.cpp b/mobile/core/src/Core.cpp
+index 761dc86..6adfe47 100644
+--- a/mobile/core/src/Core.cpp
++++ b/mobile/core/src/Core.cpp
+@@ -196,6 +196,7 @@ json Core::init(const std::string &resources, const std::string &data, const std
+         app_config->set("log_severity_level", get_string_logging_level(unsigned(lvl[0] - '0')));
+     set_logging_level(level_string_to_boost(app_config->get("log_severity_level")));
+ 
++    Preset::update_suffix_modified("* ");   // GUI_App::load_language: a changed preset is "* name"
+     // the language chosen in Preferences, else the device's
+     install_translate_callback();
+     std::string lang = preferred_language(language);
