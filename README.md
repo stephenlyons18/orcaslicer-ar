@@ -38,7 +38,7 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 
 | What | With hands | With controllers |
 | ---- | ---------- | ---------------- |
-| Move the bed | make a fist at the bed, carry it, open the hand | hold the grip at the bed |
+| Move the bed | make a fist at the bed, carry it, open the hand | hold the grip at the bed (without a grip button: the trigger at its edge) |
 | Turn or resize the bed | a fist of each hand at the bed; or **-**, **REAL SIZE**, **+** under the window | both grips at the bed; or the same buttons |
 | Move the window | pinch or fist at the bar on top of it, or pinch while pointing at the bar | trigger or grip at the bar, near or pointing at it |
 | Move an object | pinch it | trigger or grip at the object |

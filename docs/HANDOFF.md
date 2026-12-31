@@ -31,7 +31,7 @@ app on a real printer. Every merge to `dev` publishes the APK as `dev-build`.
 
 - The grab thresholds (objects 8 mm, 5 %, 5 degrees, 12 mm reach; the bed 6 cm reach, 15 degrees, 8 %; a fist 0.2 s; the cut plane 4 mm, 4 degrees; the brush 15 mm; the layers 15 mm, 3 mm) are guesses until someone wears it.
 - The app's own keyboard (`native/ar/keyboard.h`) has Latin letters only, and no paste.
-- Controllers without a grip button hold the bed with the trigger.
+- Controllers without a grip button hold the bed with the trigger, only by its edge.
 - After about 2.5 hours the emulator's graphics or Android's own services can stop: `tools/sim.sh stop`, then `start`.
 - `ninja -k 0` carries on after a failed dependency: check the log for `FAILED:`.
 

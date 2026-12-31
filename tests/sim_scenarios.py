@@ -11,8 +11,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from sim import Sim, rotate
 
 HEADSETS = ("quest3s", "blend", "vr")     # Meta passthrough; standard blending and core controllers; no view of the room
-NEEDS = {"hands": "hands", "object_hand": "hands", "paint_hand": "hands", "typing": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "grip", "tracking_loss": "grip", "system_menu": "grip", "device_models": "models"}
-LACKS = {"vr": {"hands", "grip", "models"}, "quest3s": {"models"}}         # vr: its controllers have a trigger and a menu button, nothing else. models: the headset's own ones
+NEEDS = {"grab_trigger": "only a trigger", "hands": "hands", "object_hand": "hands", "paint_hand": "hands", "typing": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "grip", "tracking_loss": "grip", "system_menu": "grip", "device_models": "models"}
+LACKS = {"vr": {"hands", "grip", "models"}, "quest3s": {"models", "only a trigger"}, "blend": {"only a trigger"}}         # vr: its controllers have a trigger and a menu button, nothing else. models: the headset's own ones
 MENU = {"blend": "primary/click"}         # the button that is "menu" there
 FLOOR = {"vr": 1.6}                       # without a floor level the app counts heights from the head at the start
 # in the order of the app's list; the bed's model from front to back in mm (its STL file, across the middle)
@@ -198,6 +198,17 @@ def grab(s, what="squeeze"):
 def grab_hand(s):
     """The same with a fist."""
     s.bare(); grab(s, "fist"); s.controllers()
+
+
+def grab_trigger(s):
+    """Controllers without a grip: the trigger holds the bed by its edge, and only there; beside an object, over the bed's middle, it does not."""
+    s.controllers(); s.head(); a = s.plate()
+    def drag(p, by):
+        s.at("R", p); s.aim("R", (p[0], p[1] - 0.25, p[2] - 1)); s.frames(8); s.press("R", "trigger"); s.frames(6)
+        for i in range(1, 13): q = [u + v * i / 12 for u, v in zip(p, by)]; s.at("R", q); s.aim("R", (q[0], q[1] - 0.25, q[2] - 1)); s.frames(1)
+        s.frames(20); s.release("R", "trigger"); return s.settled()
+    near(drag((a[0] + 0.05, a[1] + 0.02, a[2] + 0.06), (0.08, 0.05, 0)), a, 0.0005, "the bed after a drag over its middle"); near(drag((a[0], a[1] + 0.35, a[2] + 0.12), (0.08, 0.05, 0)), a, 0.0005, "the bed after a drag in the air")
+    e = (a[0] + 0.05, a[1], a[2] + 0.13); near(drag(e, (0.1, 0.05, 0))[:3], (a[0] + 0.1, a[1] + 0.05, a[2]), 0.02, "the bed carried by its edge"); near(drag([u + v for u, v in zip(e, (0.1, 0.05, 0))], (-0.1, -0.05, 0))[:3], a[:3], 0.02, "the bed carried back")
 
 
 def two_hands(s):
@@ -813,7 +824,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, objects, plates, svg, slicing, cancel, outdated, two_nozzles, printer, window, tabs, menus, hands, grab, grab_hand, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, objects, plates, svg, slicing, cancel, outdated, two_nozzles, printer, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
 
 
 def main():

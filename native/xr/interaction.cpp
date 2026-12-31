@@ -11,7 +11,7 @@ static const float kTrueScale = 0.001f;              // scene mm -> world m
 static const float kBadgeW = 0.96f, kBadgeH = 0.06f; static const int kBadgePx = 2000;   // badge size (m), pixels per metre
 static const int kBadgeBtnW[6] = {270, 316, 220, 384, 96, 96};                    // its buttons (px): real size, passthrough, volume, where to edit, smaller, larger
 static const float kBarH = 0.045f, kBarGap = 0.008f;                             // the bar over the window (m)
-static const float kBedReach = 0.06f, kBedOver = 0.07f, kBedUnder = 0.10f;       // m beside, over and under the bed where a hand is at it
+static const float kBedReach = 0.06f, kBedOver = 0.07f, kBedUnder = 0.10f, kBedEdge = 0.025f;       // m beside, over and under the bed where a hand is at it
 static Q facing(V3 from, V3 to) {                      // yaw-only rotation whose +Z points from `to` back to `from`
     V3 d = from - to; d.y = 0; if (len(d) < 1e-4f) d = {0, 0, 1};
     d = norm(d); return axisAngle({0, 1, 0}, std::atan2(d.x, d.z));
@@ -106,9 +106,10 @@ Pose Interaction::platePose() const {                                 // on the 
     return {apply(model, V3{}) - rotate(model.rot, V3{0, 0, 0.002f}), model.rot, 1};
 }
 
-bool Interaction::atBed(V3 p) const {
+bool Interaction::atBed(V3 p, bool edgeOnly) const {
     if (!hasScene() || inWindow) return false;
     const V3 l = apply(inverse(model), p), a = sceneMin(), b = sceneMax(); const float mm = 1 / std::max(model.scale, 1e-9f), r = kBedReach * mm;
+    if (edgeOnly) { const float in = kBedEdge * mm; if (l.x > a.x + in && l.x < b.x - in && l.y > a.y + in && l.y < b.y - in) return false; }
     return l.x > a.x - r && l.x < b.x + r && l.y > a.y - r && l.y < b.y + r && l.z > a.z - kBedUnder * mm && l.z < a.z + kBedOver * mm;
 }
 
@@ -389,7 +390,7 @@ void Interaction::update(const HandInput in[2], float dt) {
             else { onViewport(2, o, d, 0); viewHand = -1; }
         }
         if (viewHand < 0 && pointerHand < 0) for (int i : {1, 0})
-            if (trig[i] && !prevTrig[i] && !target[i].panel && !target[i].badge && !target[i].bar && !target[i].keys && !holds(i) && !(hands[i].noGrip && !freeHands[i].near && atBed(hands[i].grip.pos))) {
+            if (trig[i] && !prevTrig[i] && !target[i].panel && !target[i].badge && !target[i].bar && !target[i].keys && !holds(i) && !(hands[i].noGrip && !freeHands[i].near && atBed(freeHands[i].at, true))) {
                 V3 o, d; modelRay(hands[i].aim, &o, &d); viewHand = i; viewHover = false;
                 if (target[i].elem.valid()) feel(hands, i, 0.3f);
                 onViewport(0, o, d, depthMm(i, hands[i].aim)); break;
@@ -461,7 +462,7 @@ void Interaction::update(const HandInput in[2], float dt) {
     HoldHand hh[2]; bool hot = false;
     for (int i = 0; i < 2; ++i) {
         const HandInput& h = hands[i]; hh[i].tracked = h.active; hh[i].grip = unscaled(h.grip); hh[i].closed = squeeze[i] && !gripPress[i];
-        hh[i].at = h.active && !h.poke && !freeHands[i].near && !target[i].bar && !holds(i) && pointerHand != i && viewHand != i && (atBed(h.grip.pos) || atBed(freeHands[i].at));
+        hh[i].at = h.active && !h.poke && !freeHands[i].near && !target[i].bar && !holds(i) && pointerHand != i && viewHand != i && (atBed(freeHands[i].at, h.noGrip) || (!h.noGrip && atBed(h.grip.pos)));
         hot = hot || hh[i].at;
     }
     if (hot && !bedHot) for (int i = 0; i < 2; ++i) if (hh[i].at) feel(hands, i, 0.15f);

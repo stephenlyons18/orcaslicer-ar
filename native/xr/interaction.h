@@ -201,7 +201,7 @@ private:
     void feel(const HandInput hands[2], int hand, float strength) { if (onHaptic && !hands[hand].hand) onHaptic(hand, strength, 0.012f); }
     GltfModel handModel[2], ctrlModel[2];
     BedHold bedHold; WindowHold windowHold; SteadyAim steadyAim[2]; Button gripButton[2]; V3 pinchAt[2];
-    bool atBed(V3 p) const;                   // world
+    bool atBed(V3 p, bool edgeOnly = false) const;      // world. edgeOnly: not over or under its middle (controllers whose trigger also works on the objects there)
     bool bedHot = false, barHot = false;      // a hand could take it now
     bool gripPress[2] = {false, false};       // this grip is an object's press
     float menuT[2] = {0, 0}; bool menuDone[2] = {false, false};
