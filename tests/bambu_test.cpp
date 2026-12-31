@@ -129,6 +129,59 @@ static void nozzles() {
     { const json j = n({{"device", {{"nozzle", {{"info", {{{"id", 0}, {"diameter", 0.4}, {"type", "N/A"}}}}}}}}}); CHECK(j[0]["type"] == "" && j[0]["flow"] == "", "%s", j.dump().c_str()); }
 }
 
+static void watching() {
+    const std::string x1c = "Bambu Lab X1 Carbon", p1s = "Bambu Lab P1S", a1 = "Bambu Lab A1", p2s = "Bambu Lab P2S", h2d = "Bambu Lab H2D";
+    const auto ids = [](const json& s, const std::string& m) { std::string r; for (const json& o : options(s, m)) r += (r.empty() ? "" : " ") + o["id"].get<std::string>() + (o["safety"] == true ? "!" : ""); return r; };
+    const auto one = [](const json& s, const std::string& m, const char* id) { for (const json& o : options(s, m)) if (o["id"] == id) return o; return json::object(); };
+    const auto ask = [](const char* id, bool on, int choice = -9) { json w = {{"act", "option"}, {"id", id}, {"on", on}}; if (choice != -9) w["choice"] = choice; return w; };
+    const auto sent = [](const json& w, const json& s, const std::string& m) { const Order o = order(w, s, 7, m); CHECK(o.why.empty() && o.then.empty(), "%s: %s", w.dump().c_str(), o.why.c_str()); return o.line.empty() ? json() : json::parse(o.line); };
+    const auto eye = [](const char* module, bool on, const char* level = nullptr) { json j = {{"command", "xcam_control_set"}, {"sequence_id", "7"}, {"module_name", module}, {"control", on}, {"enable", on}, {"print_halt", true}}; if (level) j["halt_print_sensitivity"] = level; return json{{"xcam", j}}; };
+    const auto print = [](json j) { j["command"] = "print_option"; j["sequence_id"] = "7"; return json{{"print", j}}; };
+
+    // which ones: by model, by what the printer reports, by its firmware
+    const json p1 = told({{"home_flag", (1 << 4) | (1 << 17)}, {"xcam", {{"buildplate_marker_detector", false}}}});
+    CHECK(ids(p1, p1s) == "plate recovery" && one(p1, p1s, "recovery")["on"] == true, "%s", ids(p1, p1s).c_str());
+    const json a = told({{"home_flag", (1 << 18) | (1 << 17) | (1 << 19)}}); CHECK(ids(a, a1) == "recovery sound tangle" && one(a, a1, "sound")["on"] == true && one(a, a1, "tangle")["on"] == false, "%s", ids(a, a1).c_str());
+    const json x = told({{"home_flag", 0}, {"xcam", {{"spaghetti_detector", true}, {"print_halt", true}, {"first_layer_inspector", true}, {"buildplate_marker_detector", true}}}});
+    CHECK(ids(x, x1c) == "ai plate first_layer recovery keep" && one(x, x1c, "ai")["choice"] == 1 && one(x, x1c, "ai")["on"] == true && one(x, x1c, "keep")["known"] == false, "%s", options(x, x1c).dump().c_str());
+    { json old = x; old["firmware"] = "01.00.09.00"; old["raw"]["xcam"].erase("buildplate_marker_detector"); CHECK(ids(old, x1c) == "first_layer keep", "an old firmware: %s", ids(old, x1c).c_str()); }
+    CHECK(ids(told(json::object()), "").empty() && ids(json::object(), p1s).empty(), "nothing is known");
+    // the newer reports
+    const auto hex = [](std::initializer_list<int> on) { std::string t(20, '0'); for (int b : on) { char& c = t[t.size() - 1 - b / 4]; const int v = (c <= '9' ? c - '0' : c - 'A' + 10) | 1 << b % 4; c = (char)(v < 10 ? '0' + v : 'A' + v - 10); } return t; };
+    const auto grown = [&](std::initializer_list<int> cfg, std::initializer_list<int> fun, std::initializer_list<int> fun2, json more = json::object()) { json j = {{"cfg", hex(cfg)}, {"fun", hex(fun)}, {"fun2", hex(fun2)}, {"aux", "0"}, {"stat", "0"}, {"home_flag", 0}}; j.update(more); return told(j); };
+    const json full = grown({12, 15, 14, 16, 19, 22, 20, 32, 39, 44, 36}, {8, 9, 12, 42, 43, 44, 45, 62}, {2, 4, 13, 14, 15}, {{"xcam", {{"cfg", 1 << 7 | 2 << 8 | 1 << 16 | 1 << 20}, {"buildplate_marker_detector", true}}}, {"device", {{"airduct", {{"parts", {{{"id", 48}}}}}}}}});
+    CHECK(ids(full, h2d) == "spaghetti pileup clump airprint plate align objects moved recovery keep sound tangle clump_mode air door snapshot", "%s", ids(full, h2d).c_str());
+    CHECK(ids(full, p2s) == "spaghetti pileup clump airprint plate align objects moved recovery keep sound tangle clump_mode air door! idle_heat! snapshot", "%s", ids(full, p2s).c_str());
+    CHECK(one(full, h2d, "spaghetti")["on"] == true && one(full, h2d, "spaghetti")["choice"] == 2 && one(full, h2d, "pileup")["on"] == false && one(full, h2d, "airprint")["on"] == true && one(full, h2d, "align")["on"] == true && one(full, h2d, "objects")["on"] == false
+        && one(full, h2d, "keep")["on"] == true && one(full, h2d, "tangle")["on"] == false && one(full, h2d, "clump_mode")["choice"] == 0 && one(full, h2d, "air")["choice"] == 0 && one(full, h2d, "door")["choice"] == 0 && one(full, h2d, "snapshot")["on"] == true && one(full, p2s, "idle_heat")["on"] == true, "%s", options(full, p2s).dump().c_str());
+    { const json s = grown({15, 14}, {}, {}); CHECK(one(s, h2d, "ai")["on"] == true && one(s, h2d, "ai")["choice"] == 1, "%s", options(s, h2d).dump().c_str()); }
+
+    // DevPrintOptions' commands, field by field
+    CHECK(sent(ask("ai", false), x, x1c) == eye("printing_monitor", false, "medium") && sent(ask("ai", true, 2), x, x1c) == eye("printing_monitor", true, "high"), "%s", sent(ask("ai", false), x, x1c).dump().c_str());
+    CHECK(sent(ask("spaghetti", true, 0), full, h2d) == eye("spaghetti_detector", true, "low") && sent(ask("pileup", true, 1), full, h2d) == eye("pileup_detector", true, "medium") && sent(ask("clump", true, 2), full, h2d) == eye("clump_detector", true, "high") && sent(ask("airprint", false), full, h2d) == eye("airprint_detector", false, "low"), "the detections");
+    CHECK(sent(ask("plate", false), x, x1c) == eye("buildplate_marker_detector", false) && sent(ask("first_layer", false), x, x1c) == eye("first_layer_inspector", false) && sent(ask("align", false), full, h2d) == eye("plate_offset_switch", false) && sent(ask("objects", true), full, h2d) == eye("fod_check", true) && sent(ask("moved", true), full, h2d) == eye("model_movement_check", true), "without a level");
+    CHECK(sent(ask("recovery", false), p1, p1s) == print({{"option", 0}, {"auto_recovery", false}}) && sent(ask("sound", false), a, a1) == print({{"sound_enable", false}}) && sent(ask("tangle", true), a, a1) == print({{"filament_tangle_detect", true}}), "print_option");
+    CHECK(sent(ask("clump_mode", true, 1), full, h2d) == print({{"nozzle_blob_detect_v2", 1}}) && sent(ask("clump_mode", true, 2), full, h2d) == print({{"nozzle_blob_detect_v2", 0}}) && sent(ask("air", true, 1), full, h2d) == print({{"air_purification", 2}}) && sent(ask("air", false), full, h2d) == print({{"air_purification", 0}}), "modes");
+    CHECK(sent(ask("keep", false), full, h2d) == json({{"system", {{"command", "print_cache_set"}, {"sequence_id", "7"}, {"config", false}}}}) && sent(ask("door", true, 1), full, h2d) == json({{"system", {{"command", "set_door_stat"}, {"sequence_id", "7"}, {"config", 2}}}}) && sent(ask("door", false), full, h2d)["system"]["config"] == 0, "system");
+    CHECK(sent(ask("idle_heat", false), full, p2s) == json({{"print", {{"command", "set_against_continued_heating_mode"}, {"sequence_id", "7"}, {"enable", false}}}}) && sent(ask("snapshot", false), full, h2d) == json({{"camera", {{"command", "ipcam_cap_pic_set"}, {"sequence_id", "7"}, {"control", "disable"}}}}), "heat and pictures");
+    CHECK(order(ask("keep", true), x, 7, x1c).why.empty() && order(ask("keep", false), x, 7, x1c).why.empty(), "how it stands is not told: both can be asked for");
+    // near misses
+    NO(ask("ai", true), json::object(), x1c, "not said yet"); NO(ask("ai", true, 1), x, x1c, "already"); NO(ask("sound", true), a, a1, "already"); NO(ask("ai", true, 3), x, x1c, "no such choice"); NO(ask("ai", true), p1, p1s, "does not offer"); NO(ask("sound", true), p1, p1s, "does not offer"); NO(ask("door", true), x, x1c, "does not offer");
+    NO(ask("nonsense", true), full, h2d, "does not offer"); NO(ask("clump_mode", false), full, h2d, "Unknown"); NO(ask("idle_heat", false), full, h2d, "does not offer"); NO(ask("idle_heat", true), grown({33}, {62}, {}), p2s, "heating maintenance"); { json w = ask("ai", true); w.erase("on"); NO(w, x, x1c, "not complete"); }
+    { json busy = full; busy["state"] = "RUNNING"; NO(ask("air", false), busy, h2d, "during a print"); CHECK(order(ask("spaghetti", false), busy, 7, h2d).why.empty(), "the others can, as on the desktop"); CHECK(one(busy, h2d, "clump_mode")["ask_choice"] == 1 && !one(full, h2d, "clump_mode").contains("ask"), "asks during a print"); }
+
+    // PrinterPartsDialog
+    const json look = {{"act", "nozzles"}}, idle = told(json::object());
+    CHECK(sent(look, idle, h2d) == json({{"print", {{"command", "refresh_nozzle"}, {"sequence_id", "7"}}}}), "refresh"); NO(look, idle, p1s, "cannot look"); NO(look, json::object(), h2d, "not said yet"); NO(look, told({{"gcode_state", "RUNNING"}}), h2d, "busy");
+    NO(look, told({{"device", {{"nozzle", {{"state", 1}}}}}}), h2d, "already");
+    // storage and versions, shown only
+    CHECK(told({{"home_flag", 768}})["storage"] == 3 && told({{"sdcard", false}})["storage"] == 0 && grown({}, {}, {}, {{"aux", "1000"}})["storage"] == 1 && !idle.contains("storage") && !idle.contains("film_room"), "the storage");
+    CHECK(told({{"device", {{"cam", {{"tl_external_free_kb", 2048}, {"tl_external_total_kb", 4096}}}}}})["film_room"] == json({{"external", {2048.0, 4096.0}}}), "the room for time-lapses");
+    Status s; s.report(R"({"print":{"command":"push_status","msg":0,"gcode_state":"IDLE","upgrade_state":{"new_ver_list":[{"name":"ota","cur_ver":"01.08.00.00","new_ver":"01.09.00.00"}]}}})");
+    s.report(R"({"info":{"command":"get_version","module":[{"name":"ota","sw_ver":"01.08.00.00","sn":"FAKESERIAL","flag":2},{"name":"mc","sw_ver":"1"},{"name":"n3f/0","product_name":"AMS 2 PRO","sw_ver":"02.00.00.00","sn":"FAKESERIAL"}]}})");
+    const json v = s.summary(); CHECK(v["modules"].size() == 2 && v["modules"][0]["new"] == "01.09.00.00" && v["modules"][0]["beta"] == true && v["modules"][1]["beta"] == false && v["modules"][1]["product"] == "AMS 2 PRO" && v.dump().find("FAKESERIAL") == std::string::npos, "%s", v["modules"].dump().c_str());
+}
+
 static void camera(const Printer& p, const std::string& roots, const std::string& picture, Control& tell) {
     std::ifstream f(picture, std::ios::binary); const std::string want((std::istreambuf_iterator<char>(f)), {});
     struct Seen { std::mutex m; std::condition_variable cv; int good = 0, bad = 0; std::vector<Error> said; };
@@ -158,6 +211,13 @@ static void windows(const Printer& p, Control& tell) {
     ask(petg, [](const json& s) { return s["trays"][0]["type"] == "PETG" && s["trays"][0]["color"] == "112233FF" && s["trays"][0]["temp_max"] == 260; }, "a slot");
     { json x = petg; x["slot"] = 254; x["type"] = "ABS"; ask(x, [](const json& s) { return s["spool"]["type"] == "ABS"; }, "the spool holder"); }
     ask({{"act", "slot_clear"}, {"slot", 0}}, [](const json& s) { return s["trays"][0]["type"] == ""; }, "clearing a slot");
+    const auto stands = [&](const json& s, const char* id) { for (const json& o : options(s, p1s)) if (o["id"] == id) return o["on"] == true ? 1 : 0; return -1; };
+    ask({{"act", "option"}, {"id", "recovery"}, {"on", true}}, [&](const json& s) { return stands(s, "recovery") == 1; }, "a print option");
+    ask({{"act", "option"}, {"id", "sound"}, {"on", false}}, [&](const json& s) { return stands(s, "sound") == 0; }, "another one");
+    CHECK(stands(now(), "plate") == -1, "a detection that this printer does not report"); tell(R"(report {"print":{"command":"push_status","msg":1,"xcam":{"buildplate_marker_detector":false}}})"); CHECK(w.until([&] { return stands(w.status.summary(), "plate") == 0; }), "and once it does");
+    ask({{"act", "option"}, {"id", "plate"}, {"on", true}}, [&](const json& s) { return stands(s, "plate") == 1; }, "a detection");
+    for (const json& x : {json{{"act", "option"}, {"id", "recovery"}, {"on", true}}, json{{"act", "option"}, {"id", "ai"}, {"on", true}}, json{{"act", "nozzles"}}}) { const Order o = order(x, now(), 800, p1s); CHECK(!o.why.empty() && o.line.empty() && o.then.empty(), "%s", x.dump().c_str()); }
+    { const json v = now(); CHECK(v["modules"].size() == 2 && v["storage"] == 1 && v["nozzles"][0]["type"] == "Stainless Steel" && v.dump().find("FAKE") == std::string::npos, "%s", v.dump().c_str()); }
     { json x = petg; x["slot"] = 1; const Order o = order(x, now(), 900, p1s); CHECK(o.why.find("empty") != std::string::npos && o.line.empty(), "an empty slot"); }
     // lost: what was asked for meanwhile is refused and does not arrive later
     const Order late = order(petg, now(), 902, p1s); tell("mute on"); tell("drop"); CHECK(w.comes(State::Waiting), "lost"); CHECK(!late.line.empty() && !give(*w.link, late), "to nobody");
@@ -166,7 +226,7 @@ static void windows(const Printer& p, Control& tell) {
 
 int main(int n, char** v) {
     if (n < 8) return 2;
-    controls(); slots(); nozzles();
+    controls(); slots(); nozzles(); watching();
     const int mqtt = std::atoi(v[1]), ftps = std::atoi(v[2]); Control tell(std::atoi(v[3])); const std::string ca = v[4], dir = v[5], host = "127.0.0.1";
     auto got = [&](const char* what) { return json::parse(tell(what)); };
 

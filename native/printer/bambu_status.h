@@ -68,6 +68,8 @@ public:
         // for the printer's windows (bambu_settings.h): the flags as they came
         json& raw = r["raw"] = json::object(); for (const char* k : {"cfg", "fun", "fun2", "aux", "stat"}) if (state.contains(k)) raw[k] = str(state, k);
         for (const char* k : {"flag3", "home_flag", "cali_version"}) if (state.contains(k)) raw[k] = (long long)num(state, k, -1);
+        for (const char* k : {"xcam", "support_build_plate_marker_detect", "support_auto_recovery_step_loss", "support_prompt_sound", "support_filament_tangle_detect", "support_refresh_nozzle"}) if (auto i = state.find(k); i != state.end() && (i->is_boolean() || i->is_object())) raw[k] = *i;
+        if (auto d = obj(obj(state, "device"), "airduct"); d.contains("parts") && d["parts"].is_array()) for (const json& x : d["parts"]) if (x.is_object() && ((int)num(x, "id", 0) >> 4 & 255) == 3) raw["exhaust"] = true;      // AIR_FUN::FAN_CHAMBER_0_IDX
         r["nozzles"] = nozzles(); if (const json z = obj(obj(state, "device"), "nozzle"); z.contains("state")) r["nozzle_reading"] = ((int)num(z, "state", 0) & 15) == 1;
         const auto flag = [&](const char* k, int bit) { return raw.contains(k) && bits(raw[k], bit) == 1; }; const bool np = raw.contains("cfg") && raw.contains("fun") && raw.contains("aux") && raw.contains("stat");
         r["nozzle_flows"] = np || raw.contains("flag3"); r["rack"] = np && flag("fun", 60); r["track_switch"] = flag("aux", 29);      // H2C's nozzle rack; the Filament Track Switch
@@ -89,6 +91,10 @@ public:
         if (state.contains("plate_idx")) r["plate"] = (int)num(state, "plate_idx", 0);
         r["kind"] = str(state, "print_type");
         if (auto m = info.find("module"); m != info.end() && m->is_array()) for (const json& x : *m) if (x.is_object() && str(x, "name") == "ota") r["firmware"] = str(x, "sw_ver");
+        // the storage: 0 none, 1 there, 2 faulty, 3 read only; and the room for time-lapses, where it is told (Orca's DevStorage)
+        if (np) r["storage"] = bits(raw["aux"], 12, 2); else if (state.contains("home_flag")) r["storage"] = (int)(home >> 8 & 3); else if (auto c = state.find("sdcard"); c != state.end() && c->is_boolean()) r["storage"] = c->get<bool>() ? 1 : 0;
+        const json cam = obj(obj(state, "device"), "cam"); for (const char* where : {"internal", "external"}) { const std::string f = std::string("tl_") + where + "_free_kb", t = std::string("tl_") + where + "_total_kb"; if (cam.contains(f)) r["film_room"][where] = {num(cam, f.c_str(), -1), num(cam, t.c_str(), -1)}; }
+        r["modules"] = modules();
         return r;
     }
     const json& lastAnswer() const { return answer; }
@@ -104,6 +110,19 @@ private:
         const auto i = o.find(k); if (i == o.end()) return none; if (i->is_number()) return i->get<double>();
         if (i->is_string()) { const std::string s = i->get<std::string>(); char* e = nullptr; const double v = std::strtod(s.c_str(), &e); return e != s.c_str() ? v : none; }
         return none;
+    }
+    /** The versions UpgradePanel shows: the printer, its AMS units and what is mounted on it. Serial numbers stay out. */
+    json modules() const {
+        json r = json::array(); const json up = obj(state, "upgrade_state"); const auto m = info.find("module"); if (m == info.end() || !m->is_array()) return r;
+        for (const json& x : *m) if (x.is_object()) {
+            const std::string name = str(x, "name"), product = str(x, "product_name"); const auto starts = [&](const char* s) { return name.rfind(s, 0) == 0; };
+            bool shown = name == "ota" || name == "ahb" || starts("ams/") || starts("ams_f1/") || starts("n3f/") || starts("n3s/");
+            for (const char* k : {"Air Pump", "Laser", "Cutting Module", "Rotary", "Extinguishing System", "Exhaust Fan", "Filament Buffer", "Filament Track"}) shown = shown || product.find(k) != std::string::npos;
+            if (!shown) continue;
+            std::string next; if (auto l = up.find("new_ver_list"); l != up.end() && l->is_array()) { for (const json& y : *l) if (y.is_object() && str(y, "name") == name) next = str(y, "new_ver"); } else if (name == "ota" && num(up, "new_version_state", 0) == 1) next = str(up, "ota_new_version_number");
+            r.push_back({{"name", name}, {"product", product}, {"version", str(x, "sw_ver")}, {"beta", ((int)num(x, "flag", 0) & 3) == 2}, {"new", next == str(x, "sw_ver") ? "" : next}});
+        }
+        return r;
     }
     /** The nozzles in use, not those in a rack: 0 the right or only one, 1 the left (Orca's DevNozzleSystemParser, the newer report and the older one). */
     json nozzles() const {

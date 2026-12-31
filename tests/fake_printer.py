@@ -9,7 +9,7 @@ PICTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "came
 FULL = {"print": {"command": "push_status", "msg": 0, "sequence_id": "1", "gcode_state": "IDLE", "mc_percent": 0, "nozzle_temper": 24.5, "nozzle_target_temper": 0, "bed_temper": 22,
                   "bed_target_temper": 0, "nozzle_diameter": "0.4", "nozzle_type": "stainless_steel", "wifi_signal": "-45dBm", "layer_num": 0, "total_layer_num": 0, "print_error": 0, "hms": [],
                   "cali_version": 0, "ams": {"tray_now": "255", "tray_exist_bits": "1", "ams": [{"id": "0", "humidity": "4", "tray": [{"id": "0", "tray_type": "PLA", "tray_info_idx": "GFA00", "tray_color": "00AE42FF", "remain": 80, "nozzle_temp_min": "190", "nozzle_temp_max": "230", "tag_uid": "0000000000000000"}, {"id": "1"}]}]},
-                  "cooling_fan_speed": "0", "big_fan1_speed": "0", "big_fan2_speed": "0", "lights_report": [{"node": "chamber_light", "mode": "on"}], "home_flag": 256, "spd_lvl": 2, "ams_status": 0,
+                  "cooling_fan_speed": "0", "big_fan1_speed": "0", "big_fan2_speed": "0", "lights_report": [{"node": "chamber_light", "mode": "on"}], "home_flag": 256 | 7 << 17, "spd_lvl": 2, "ams_status": 0,
                   "vt_tray": {"id": "254", "tray_type": "PETG", "tray_color": "FFFFFFFF"}}}
 
 
@@ -58,7 +58,7 @@ class Printer:
                 elif kind == 3:
                     n = b[0] << 8 | b[1]; assert b[2:2 + n].decode() == f"device/{SERIAL}/request", b; j = json.loads(b[2 + n:])
                     if j.get("pushing", {}).get("command") == "pushall": self.report(s, FULL)
-                    elif j.get("info", {}).get("command") == "get_version": self.report(s, {"info": {"command": "get_version", "module": [{"name": "ota", "sw_ver": "01.02.03.04"}]}})
+                    elif j.get("info", {}).get("command") == "get_version": self.report(s, {"info": {"command": "get_version", "module": [{"name": "ota", "sw_ver": "01.02.03.04", "sn": SERIAL}, {"name": "ams/0", "sw_ver": "00.00.06.49", "sn": "FAKEAMS0000001"}, {"name": "mc", "sw_ver": "00.00.31.80"}]}})
                     else:
                         self.got.append(j); r = self.reacts(j)
                         if r and self.live: self.report(s, {"print": {"command": "push_status", "msg": 1, **r}})
@@ -70,13 +70,18 @@ class Printer:
     def reacts(self, j):
         """What a printer reports after a command of the Device tab."""
         p = j.get("print", {})
+        if p.get("command") == "print_option":
+            for k, bit in (("auto_recovery", 4), ("sound_enable", 17), ("filament_tangle_detect", 20)):
+                if k in p: self.state["home_flag"] = self.state["home_flag"] & ~(1 << bit) | p[k] << bit
+            return {"home_flag": self.state["home_flag"]}
+        if "xcam" in j: x = self.state.setdefault("xcam", {}); x[j["xcam"]["module_name"]] = j["xcam"]["control"]; return {"xcam": x}
         if p.get("command") == "ams_filament_setting":
             t = {k: p[k] for k in ("tray_info_idx", "tray_type", "tray_color")} | {k: str(p[k]) for k in ("nozzle_temp_min", "nozzle_temp_max")}
             if p["ams_id"] == 255: self.state["vt_tray"].update(t); return {"vt_tray": self.state["vt_tray"]}
             self.state["ams"]["ams"][p["ams_id"]]["tray"][p["slot_id"]].update(t); return {"ams": {"ams": self.state["ams"]["ams"]}}
         g = j.get("print", {}).get("param", "") if j.get("print", {}).get("command") == "gcode_line" else ""; m = re.match(r"M10([46]) (?:P(\d) )?S(\d+)|M(140) S(\d+)", g)
         if "led_mode" in j.get("system", {}): return {"lights_report": [{"node": "chamber_light", "mode": j["system"]["led_mode"]}]}
-        if g.startswith("G28"): return {"home_flag": 263}
+        if g.startswith("G28"): self.state["home_flag"] |= 7; return {"home_flag": self.state["home_flag"]}
         if m and m[4]: return {"bed_target_temper": int(m[5]), "bed_temper": int(m[5])}
         if m and m[1] == "4": return {"nozzle_target_temper": int(m[3]), "nozzle_temper": int(m[3])}
         if m: return {{"1": "cooling_fan_speed", "2": "big_fan1_speed", "3": "big_fan2_speed"}[m[2]]: str(-(-int(m[3]) * 15 // 255))}

@@ -53,7 +53,9 @@ FN(void, connect)(JNIEnv* e, jclass c, jstring host, jstring serial, jstring cod
     gLink.reset(); const std::string who = text(e, serial);
     gLink = std::make_unique<bambu::Link>(printer(e, host, serial, code, pins),
         [call, status, who](bambu::State s, const bambu::Error& x) { if (s != bambu::State::Connected) { status->clear(); seen(who, json::object()); } call(gState, [&](JNIEnv*) { return (jint)s; }, [&](JNIEnv* t) { return bytes(t, told(x)); }); },
-        [call, status, who](const std::string& r) { if (status->report(r)) { seen(who, status->summary()); call(gReport, [&](JNIEnv* t) { return bytes(t, status->summary()); }); } });
+        [call, status, who](const std::string& r) { if (status->report(r)) {
+            json s = status->summary(); seen(who, s); const std::string model = bambu::modelOf(who);
+            s["options"] = bambu::options(s, model); s["refreshes_nozzles"] = bambu::refreshesNozzles(s, model); call(gReport, [&](JNIEnv* t) { return bytes(t, s); }); } });
 }
 FN(void, disconnect)(JNIEnv*, jclass) { std::unique_ptr<bambu::Link> old; { std::lock_guard<std::mutex> l(gLock); old = std::move(gLink); } }
 /** What the printer with this serial can do, for the panel: the same table that refuses. */
