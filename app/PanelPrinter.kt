@@ -64,11 +64,12 @@ object Bambu {
     @JvmStatic private external fun order(serial: String, what: ByteArray): ByteArray
     fun order(p: SavedPrinter, act: String, job: JSONObject = JSONObject()): String = JSONObject(String(order(p.serial, JSONObject(job.toString()).put("act", act).toString().toByteArray()))).optString("text")
 
-    @JvmStatic external fun camera(host: String, serial: String, code: String, pins: Array<String>, roots: ByteArray)
+    @JvmStatic external fun camera(host: String, serial: String, code: String, pins: Array<String>, roots: ByteArray, video: Boolean)
     @JvmStatic external fun cameraOff()
     @JvmStatic private external fun abilities(serial: String): ByteArray
     fun can(p: SavedPrinter) = JSONObject(String(abilities(p.serial)))
     @Keep @JvmStatic fun onPicture(jpeg: ByteArray) = PrinterCamera.picture(jpeg)
+    @Keep @JvmStatic fun onVideo(h264: ByteArray, w: Int, h: Int): Boolean = PrinterCamera.video(h264, w, h)
     @Keep @JvmStatic fun onCamera(error: ByteArray) = PrinterCamera.state(JSONObject(String(error)).optString("text"))
 
     enum class State { Off, Connecting, Connected, Waiting, Failed }
