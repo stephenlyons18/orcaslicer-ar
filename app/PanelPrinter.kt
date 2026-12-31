@@ -75,6 +75,8 @@ object Bambu {
     var state by mutableStateOf(State.Off); private set
     var problem by mutableStateOf(""); private set
     var status by mutableStateOf<JSONObject?>(null); private set
+    /** the printer profile the connected printer was saved for */
+    @Volatile var profile = ""
 
     @Keep @JvmStatic fun onState(s: Int, error: ByteArray) {
         Log.i("orca-ar", "printer ${State.entries[s]}")            // never its address, number or code
@@ -182,7 +184,7 @@ fun PrinterPanel(app: AppState, profile: String) {
     // connected while its profile is chosen, also with another tab open (AppState outlives this screen)
     LaunchedEffect(profile, saved, again) {
         val code = p?.let { store.code(profile) }
-        withContext(Dispatchers.IO) { if (p != null && code != null) Bambu.connect(p.host, p.serial, code, p.pins.toTypedArray()) else Bambu.disconnect() }
+        Bambu.profile = profile; withContext(Dispatchers.IO) { if (p != null && code != null) Bambu.connect(p.host, p.serial, code, p.pins.toTypedArray()) else Bambu.disconnect() }
     }
     val sending: @Composable ColumnScope.() -> Unit = {
         Sending.running?.let { j ->
