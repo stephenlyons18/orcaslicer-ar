@@ -584,7 +584,7 @@ def boolean(s):
     opened = s.changed(before, box) > 0.1; check(opened == (not button), f"a press resting on the object {'opens' if opened else 'does not open'} its menu")      # only where no button does it
     if button: s.click("R", button); time.sleep(0.8)
     s.face()
-    drag_panel(s, (0.29, 0.93), (0.29, 0.33)); s.panel_shot(f"{s.out}/{s.headset}-object-menu.png", step=2); s.tap(0.29, 0.416); time.sleep(1); s.tap(0.44, 0.597); s.wait(lambda: s.selected()[0] == a[3], 8, "a ball beside the cube"); ball = s.selected(); time.sleep(0.6); s.tap(0.8, 0.8); time.sleep(0.4);      # (Orca may tell that it now shows the object's settings)
+    drag_panel(s, (0.29, 0.93), (0.29, 0.33)); s.panel_shot(f"{s.out}/{s.headset}-object-menu.png", step=2); time.sleep(0.5); s.choose("Add Part", "Sphere"); s.wait(lambda: s.selected()[0] == a[3], 8, "a ball beside the cube"); ball = s.selected(); time.sleep(0.6); s.tap(0.8, 0.8); time.sleep(0.4);      # (Orca may tell that it now shows the object's settings)
     s.controllers(); look(s)
     tap_at(s, (118, 118, 25.6)); s.becomes(a[:3] + ball[3:], 0.05, "the whole object"); tool(s, "Mesh boolean"); s.controllers(); s.face(); s.tap(0.47, 0.22); time.sleep(0.4)
     look(s); tap_at(s, (120, 120, 25.6)); tap_at(s, (middle(ball)[0], 128, ball[5] - 0.1)); s.shot(f"{s.out}/{s.headset}-boolean.png", step=1)
@@ -883,7 +883,8 @@ def two_nozzles(s):
         # by hand: both filaments from the left nozzle
         s.choose("Prepare", "Filament grouping"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-grouping.png", step=2); s.choose("Filament-Saving Mode", "Custom Mode"); time.sleep(0.4); s.panel_shot(f"{s.out}/{s.headset}-grouping-hand.png", step=2)
         nozzles = lambda: re.findall(r"^; filament_map = (\S+)", exported(s) and s.adb("shell", f"cat /sdcard/Android/media/{s.PACKAGE}/Models/*.gcode"), re.M)[-1]
-        row = [t for t in s.texts() if t[4].startswith("1. ") or t[4].startswith("1 ")][-1]; row = (row[1] + row[3]) / 2; s.tap(*min((((t[0] + t[2]) / 2, (t[1] + t[3]) / 2) for t in s.texts() if t[4] == "Left"), key=lambda q: abs(q[1] - row))); time.sleep(0.4); s.choose("OK"); time.sleep(0.6); s.choose("Slice plate"); s.wait(lambda: prints() == 2, 120, "the print with the new grouping"); check(nozzles() == "1,1", f"grouped by hand: {nozzles()}")
+        row = [t for t in s.texts() if t[4].startswith("1. ") or t[4].startswith("1 ")][-1]; row = (row[1] + row[3]) / 2; s.tap(*min((((t[0] + t[2]) / 2, (t[1] + t[3]) / 2) for t in s.texts() if t[4] == "Left"), key=lambda q: abs(q[1] - row))); time.sleep(0.4); s.choose("OK"); time.sleep(0.6); n = s.log().count("slicing ended"); s.choose("Slice plate"); s.panel_shot(f"{s.out}/{s.headset}-grouping-slice.png", step=2)
+        s.wait(lambda: s.log().count("slicing ended") > n, 60, "the slice with the new grouping"); time.sleep(1); check(nozzles() == "1,1", f"grouped by hand: {nozzles()}")
     finally: s.other = {}; s.start(); cube(s)
 
 
@@ -1033,7 +1034,7 @@ def asked(s):
 
 def gcode(s):
     """A G-code file from elsewhere is shown, and exported again as it is."""
-    k = s.log().count("a print of"); s.controllers(); s.face(); s.tap(0.805, 0.081); s.wait(lambda: s.log().count("a print of") > k, 60, "the print"); time.sleep(0.5); check(exported(s), "no G-code"); m = f"/sdcard/Android/media/{s.PACKAGE}/Models"
+    s.start(); cube(s); k = s.log().count("a print of"); s.controllers(); s.face(); s.tap(0.805, 0.081); s.wait(lambda: s.log().count("a print of") > k, 60, "the print"); time.sleep(0.5); check(exported(s), "no G-code"); m = f"/sdcard/Android/media/{s.PACKAGE}/Models"
     text = base64.b64decode(s.adb("shell", f"base64 {m}/*.gcode")); s.start(); k = s.log().count("a print of"); bring(s, "from-elsewhere.gcode", text); s.wait(lambda: s.log().count("a print of") > k, 60, "the file's print"); s.panel_shot(f"{s.out}/{s.headset}-gcode.png", step=2)
     s.adb("shell", f"rm -f {m}/*"); check(exported(s), "it is not exported"); name = s.adb("shell", "ls", m).strip(); check(name == "from-elsewhere.gcode", f"its name: {name}")
     check(base64.b64decode(s.adb("shell", f"base64 {m}/*.gcode")) == text, "the exported file is not the one that was opened"); s.start(); cube(s)
@@ -1084,8 +1085,10 @@ def main():
                 try: s.shot(f"{o.out}/{headset}-{f.__name__}-failed.png", step=2)
                 except Exception: pass
                 if crash or "went away" in why: break
-                try: s.controllers(); s.head(); s.frames(3); s.menu()       # a fair start for the next one
-                except Exception: break
+                try:                                                        # a fair start for the next one: the app new, a cube on the plate if there was one
+                    s.other = {}; s.start()
+                    if f in todo and cube in todo[:todo.index(f)]: cube(s)
+                except Exception as e: print(f"FAIL {headset:8} cannot go on after {f.__name__}: {e}"); break
         s.close()
     print(f"{failed} failed"); sys.exit(bool(failed))
 
