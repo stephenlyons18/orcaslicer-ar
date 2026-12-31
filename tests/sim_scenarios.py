@@ -775,6 +775,23 @@ def frame(s):
     s.controllers(); s.face(); s.choose("#check_on"); s.start(); cube(s)
 
 
+def unframe(s):
+    """"Deselect" beside "Select multiple objects": the frame, drawn in red, takes objects out of the selection. In the window's own view a drag beside the objects frames too."""
+    a = everything(s); rest_on(s, (60, 60, 0)); s.choose("Add Primitive", "Cylinder"); s.wait(lambda: s.selected()[5] > 0 and s.selected() != a, 8, "the cylinder"); s.controllers(); s.face(); s.choose("#toolbar_arrange", "Arrange"); time.sleep(2); b = everything(s)
+    s.choose("#check_off", "Deselect"); wide = 0 if b[3] - b[0] > b[4] - b[1] else 1; far = [b[3] + 12, b[4] + 12, 0]; far[wide] = b[wide] + 8; look(s)
+    ray_drag(s, (b[0] - 12, b[1] - 12, 0), tuple(far)); s.wait(lambda: s.selected() != b, 5, "one object taken out"); c = s.selected(); check(c[5] > 0 and c[wide] > b[wide] + 20, f"not the other one is left: {c} of {b}")
+    s.controllers(); s.face(); s.badge(3); s.wait(lambda: "editing in the window" in s.log(), 5, "the window editing"); time.sleep(1.5)
+    def drag(p, q, picture=None):
+        s.aim("R", s.window(*p)); s.frames(4); s.press("R", "trigger")
+        for i in range(1, 15): s.aim("R", s.window(p[0] + (q[0] - p[0]) * i / 14, p[1] + (q[1] - p[1]) * i / 14)); s.frames(1)
+        s.frames(3)
+        if picture: s.panel_shot(f"{s.out}/{s.headset}-{picture}.png", step=2)
+        s.release("R", "trigger"); time.sleep(0.8)
+    s.choose("Select"); drag((0.45, 0.30), (0.90, 0.85), "window-frame"); s.wait(lambda: s.selected() == b, 5, "both objects, framed in the window")
+    s.choose("Deselect"); drag((0.90, 0.85), (0.45, 0.30), "window-unframe"); s.wait(lambda: not any(s.selected()), 5, "nothing left selected")
+    s.choose("#check_on"); check(not s.has("Deselect"), "the choice stays"); s.badge(3); s.wait(lambda: s.log().rfind("editing in the room") > s.log().rfind("editing in the window"), 5, "the room editing"); s.start(); cube(s)
+
+
 def solid(x, y, z):
     """A block as an STL, and as an OBJ."""
     v = [(a, b, c) for a in (0, x) for b in (0, y) for c in (0, z)]
@@ -1132,7 +1149,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, presets, filaments, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, warnings, ams, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, unframe, presets, filaments, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, warnings, ams, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
 
 
 def main():

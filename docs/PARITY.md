@@ -100,14 +100,14 @@ engine's command, nobody has pressed it. A real keyboard's shortcuts work as on 
 | Scale to the build volume | panel, only in Open Speed Dial | no |
 | Settings of one object, part or height range; copy and paste them; the parameter table | panel | no |
 | Object list: parts, instances, filament, printable | panel | no |
-| Select several objects | panel: "Select multiple" in the toolbar, then tap them | no |
+| Select several objects | panel: "Select multiple objects" in the toolbar, then tap them; "Deselect" beside it takes them out | no |
 | Cut to the clipboard, delete all, deselect all | panel | no |
 | Duplicate a plate; its name, bed type, print order, spiral vase and filament order | panel | no |
 | Tools of the brushes: circle, sphere, triangle, height range, fill, gap fill, on overhangs only, erase all | panel; the scenarios use only the tool that is set at the start | no |
 | Rename an object or a part | panel, from its menu | sim (an object) |
 | Options of arrange (distance, rotation, several materials, Y axis) | panel: the arrange button opens them, at the bed too. Orient has none on the desktop either | sim |
 | Select the objects of a plate, or of all plates | panel, from the plate's menu | no |
-| Rectangle selection | native: "Select multiple objects" on, then a pull over the empty bed draws a frame, by hand or controller; **missing:** in the window's 3D view, and with Alt to deselect | sim |
+| Rectangle selection | native: "Select multiple objects" on, then a pull over the empty bed or, in the window's 3D view, a drag beside the objects draws a frame, by hand or controller; "Deselect" there: it takes out. With a real keyboard Shift + drag in the window, as on the desktop | bed: sim; taking out and the window: scenario written, not run |
 | Search in the object list: plates, objects, parts | panel | sim |
 | The plate's menu: delete, fix, reload, arrange or orient everything on it, delete the plate | panel; at the bed: a press that rests on the empty plate | sim: select, arrange and delete all; the other entries no |
 
