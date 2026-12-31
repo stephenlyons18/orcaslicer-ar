@@ -39,7 +39,7 @@ internal fun SlotDialog(app: AppState, p: SavedPrinter, profile: String, id: Int
     LaunchedEffect(id) {
         val unit = if (id >= 253) id + 1 else if (id >= 128) id else id / 4
         try {
-            list = (app.engine.call("filaments.for_slot", jobj("model" to profile, "nozzle" to (s.optString("nozzle_diameter").toDoubleOrNull() ?: 0.0), "user" to s.optBoolean("user_presets"), "ams" to unit, "slot" to if (id < 128) id % 4 else 0,
+            list = (app.engine.call("filaments.for_slot", jobj("model" to profile, "nozzle" to (mine?.optDouble("diameter")?.takeIf { it > 0 } ?: s.optString("nozzle_diameter").toDoubleOrNull() ?: 0.0), "user" to s.optBoolean("user_presets"), "ams" to unit, "slot" to if (id < 128) id % 4 else 0,
                 "extruder" to extruder, "extruders" to Bambu.can(p).optInt("nozzles", 1), "flow" to mine?.optString("flow").orEmpty(), "rack" to s.optBoolean("rack"), "switch" to s.optBoolean("track_switch"))) as? JSONArray).all()
         } catch (e: Exception) { failed = e.message ?: "The filaments cannot be read." }
     }
