@@ -1029,6 +1029,17 @@ def filaments(s):
     s.choose("#delete_filament"); s.wait(lambda: names() == one, 5, "one filament again"); check(not s.has("#delete_filament"), "the last one could be removed")
 
 
+def create_filament(s):
+    """The wizard's "Create New" filament asks what the desktop asks: without a type it refuses; the one it makes can be chosen for the print."""
+    clean = lambda: s.adb("shell", f"find /data/data/{s.PACKAGE}/files/OrcaSlicer/user -name 'mine ABS*' -delete"); clean(); s.controllers(); s.face()
+    s.choose("Bambu PLA*"); time.sleep(0.8); s.choose("Add/Remove filament"); time.sleep(4); s.tap(0.60, 0.163); time.sleep(1); s.panel_shot(f"{s.out}/{s.headset}-custom-filaments.png", step=2)       # the wizard is a web page: its "Custom Filaments", then the green "Create New"
+    at = s.green((0.18, 0.18, 0.5, 0.35)); check(at, 'no "Create New" in the wizard'); s.tap(*at); s.wait(lambda: s.has("Create Filament"), 10, "the dialog")
+    s.choose("Can't find vendor I want"); time.sleep(0.5); typed(s, (0.55, s.find("Vendor")[1]), LETTERS, "mine"); typed(s, (0.55, s.find("Serial")[1]), LETTERS, "test")
+    s.choose("Create"); s.wait(lambda: s.has("Filament type is not selected*"), 5, "the refusal without a type"); s.choose("OK", "Select Type", "ABS"); time.sleep(0.8); s.choose("Select Filament Preset", "Bambu ABS"); time.sleep(0.8); s.choose("Bambu Lab A1 0.4 nozzle"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-create-filament.png", step=2)
+    s.choose("Create"); s.wait(lambda: s.has("Filament Created Successfully"), 15, "the new filament"); s.choose("OK", "Bambu PLA*"); time.sleep(0.8); s.choose("mine ABS test*"); time.sleep(1); check(s.has("mine ABS test*") and not s.has("Bambu PLA*"), f"it is not the project's filament: {[t[4] for t in s.texts()]}")
+    clean(); s.start(); cube(s)
+
+
 def configs(s):
     """A process preset from the desktop's file is imported, and can be chosen."""
     put(s, "mine.json", json.dumps({"type": "process", "name": "Mine 0.12", "from": "User", "inherits": "0.20mm Standard @BBL A1", "layer_height": "0.12", "print_settings_id": "Mine 0.12", "version": "2.3.0.0"}).encode()); s.choose("File", "Import", "Import Configs"); time.sleep(1); s.tap(0.45, 0.264); time.sleep(0.4); s.tap(0.81, 0.83); time.sleep(1.5)
@@ -1046,12 +1057,27 @@ def warnings(s):
 
 
 def ams(s):
-    """What the printer has loaded becomes the project's filaments, after a look at the list. Without a connected printer it says so."""
+    """What the printer has loaded becomes the filaments of an empty project, after a look at the list. Without a connected printer it says so."""
     with FakePrinter(s, "03900A000000001") as p:
-        s.start(); s.choose("#ams_fila_sync"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-ams-none.png", step=2); check(not s.has("Sync filaments with AMS"), "a list without a printer")
+        s.start(); s.choose("#ams_fila_sync"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-ams-none.png", step=2); check(not s.has("Synchronize now"), "a list without a printer")
         s.controllers(); s.face(); s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); s.tap(0.27, 0.334); time.sleep(1.5); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer")
-        s.choose("Prepare", "#ams_fila_sync"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-ams.png", step=2); check(s.has("*AMS A1: PLA") and s.has("*Spool holder: PETG"), "both spools"); s.choose("Sync"); time.sleep(1.5); s.panel_shot(f"{s.out}/{s.headset}-ams-after.png", step=2)
+        s.choose("Prepare", "#ams_fila_sync"); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-ams.png", step=2); check(s.has("*AMS A1: PLA") and s.has("*Ext spool: PETG") and not s.has("Mapping"), "both spools, and nothing to map in an empty project")
+        s.choose("Synchronize now"); s.wait(lambda: s.has("*unknown or incompatible filaments*"), 10, "the word about the spool without a number"); s.choose("OK"); time.sleep(1.5); s.panel_shot(f"{s.out}/{s.headset}-ams-after.png", step=2)
         check(s.has("Bambu PLA*") and s.has("*PETG*") and s.has("2") and not s.has("*(PLA)*"), f"the project's two filaments: {[t[4] for t in s.texts()]}"); check(not json.loads(p("got")), "something was sent to the printer")
+    s.start(); cube(s)
+
+
+def ams_map(s):
+    """A project with an object can keep its list: its filament gets the spool of its type, first only the colour, which the print then has; then the other spool joins it. A cancel changes nothing."""
+    names = lambda: [t[4] for t in s.texts() if t[0] < 0.3 and 0.45 < t[1] < 0.55 and re.match("Bambu|Generic", t[4])]
+    with FakePrinter(s, "03900A000000001") as p:
+        s.controllers(); s.face(); s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); s.tap(0.27, 0.334); time.sleep(1.5); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer")
+        s.choose("Prepare"); one = names(); s.choose("#ams_fila_sync"); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-ams-map.png", step=2); check(s.has("Mapping") and s.has("Overwriting") and s.has("AMS A1: PLA") and not s.has("Ext spool*"), "the spool of its type is proposed"); s.choose("Cancel"); time.sleep(0.5); check(names() == one, "changed by a cancel")
+        s.choose("#ams_fila_sync", "Color only", "Synchronize now"); time.sleep(1.5)
+        if s.has("*unknown or incompatible filaments*"): s.choose("OK")
+        check(names() == one, f"not only the colour: {names()}"); k = s.log().count("slicing ended"); s.choose("Slice plate"); s.wait(lambda: s.log().count("slicing ended") > k, 60, "the slice"); time.sleep(0.6); check(exported(s), "no G-code"); check("; filament_colour = #00AE42" in s.adb("shell", f"cat /sdcard/Android/media/{s.PACKAGE}/Models/*.gcode"), "the print has not the spool's colour")
+        s.choose("Prepare", "#ams_fila_sync", "Filament & Color", "Synchronize now"); s.wait(lambda: s.has("*unknown or incompatible filaments*"), 10, "the word about the spool without a number"); s.choose("OK"); s.wait(lambda: len(names()) == 2, 10, "the unused spool in the list"); s.panel_shot(f"{s.out}/{s.headset}-ams-mapped.png", step=2)
+        check(names()[0] == one[0] and "PETG" in names()[1], f"the filaments: {names()}"); check(not json.loads(p("got")), "something was sent to the printer")
     s.start(); cube(s)
 
 
@@ -1149,7 +1175,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, unframe, presets, filaments, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, warnings, ams, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, unframe, presets, filaments, create_filament, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, warnings, ams, ams_map, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
 
 
 def main():

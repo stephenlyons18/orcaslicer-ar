@@ -137,10 +137,10 @@ engine's command, nobody has pressed it. A real keyboard's shortcuts work as on 
 | Flushing volumes, purge mode | panel | no |
 | Colours of a textured model when it is imported | panel | no |
 | Preferences, language | panel; what belongs to a mouse, a window or the desktop's system is left out | no |
-| Create a filament of your own | panel: the wizard's button opens the filament settings, saved there under a new name; **missing:** the desktop's guided dialog | no |
+| Create a filament of your own | panel: the wizard's "Create New" opens the desktop's dialog: vendor, type, serial, from another filament or from a preset for each printer; **missing:** the list of them in the wizard, with its edit button | scenario written, not run |
 | Compare presets | panel: ticked differences go from the left preset into the right one; a value for several nozzles goes as a whole | sim (a process preset) |
 | Which nozzle prints which filament (filament grouping) | panel, on Bambu printers with two nozzles: the slicer chooses, or by hand | sim |
-| Take over the filaments of the printer's AMS | panel: replaces the project's filaments; **missing:** matching them one by one, colours only | sim, with a simulated printer |
+| Take over the filaments of the printer's AMS | panel: matched one by one to the spools of their type, or the list replaced; with their type or only the colours; unused spools join, same ones are merged. No undo, as on the desktop | list replaced: sim before this change, with a simulated printer; now: scenarios written, not run |
 
 ### Files, accounts and help
 
