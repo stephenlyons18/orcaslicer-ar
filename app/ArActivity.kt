@@ -58,6 +58,7 @@ class ArActivity : ComponentActivity() {
     private external fun nativeView(surface: Surface?, width: Int, height: Int)
     private external fun nativeRedraw()
     private external fun nativeEdit(inWindow: Boolean)
+    private external fun nativeMulti(on: Boolean)
     private external fun nativeKeyboard(layout: Int)
     private external fun nativeTools(at: FloatArray, names: String)
 
@@ -142,6 +143,7 @@ class ArActivity : ComponentActivity() {
                             LaunchedEffect(app.settled, given, app.menuDialog) {          // after the question about an unsaved project: what is restored comes first
                                 if (app.settled && given > 0 && app.menuDialog == null) { val uris = app.pendingOpen.toList(); app.pendingOpen.clear(); given = 0; app.importUris(owner, uris) }
                             }
+                            LaunchedEffect(app.multiSelect) { nativeMulti(app.multiSelect) }
                             LaunchedEffect(app.slicing, app.sliceEvent, app.tab) {
                                 val failed = app.tab == MainTab.Preview && app.sliceResults[app.project.optInt("current_plate")]?.optString("state") == "error"
                                 nativeStatus(if (app.slicing) "${tr("Slicing")} ${app.sliceEvent?.optInt("percent") ?: 0} %" else if (failed) "Not sliced: the window says why" else "")
@@ -260,6 +262,7 @@ class ArActivity : ComponentActivity() {
             }
             // grabbing an unselected object selects it first; with a tool open a press belongs to that tool
             3 -> if (hit?.optBoolean("hit") == true && app.gizmo in MOVABLE) to.onPick(hit, false)
+            4 -> hit?.let { app.projectCall("selection.rectangle", it) }
         }
     }
 
