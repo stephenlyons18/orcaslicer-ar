@@ -169,8 +169,8 @@ int main(int n, char** v) {
         CHECK(c["use_ams"] == true && c["ams_mapping"] == json({5, -1, 0}), "%s", c.dump().c_str());
         const json h = json::parse(start(feeds({{true, "PETG", Feed::Holder}}), 8))["print"]; CHECK(h["use_ams"] == false && h["ams_mapping"] == json::array({-1}), "%s", h.dump().c_str());
         // slots are numbered as Orca does it, and nothing else is accepted
-        { Status t; t.report(R"({"print":{"command":"push_status","msg":0,"gcode_state":"IDLE","ams":{"ams":[{"id":"1","tray":[{"id":"2","tray_type":"PLA"}]},{"id":"129","tray":[{"id":"0","tray_type":"ABS"}]}]}}})");
-          const json u = t.summary()["trays"]; CHECK(u.size() == 2 && u[0]["id"] == 6 && u[1]["id"] == 129, "%s", u.dump().c_str()); }
+        { Status t; t.report(R"({"print":{"command":"push_status","msg":0,"gcode_state":"IDLE","ams":{"ams":[{"id":"1","tray":[{"id":"2","tray_type":"PLA","tray_info_idx":"GFA00"}]},{"id":"129","tray":[{"id":"0","tray_type":"ABS"}]}]}}})");
+          const json u = t.summary()["trays"]; CHECK(u.size() == 2 && u[0]["id"] == 6 && u[0]["filament"] == "GFA00" && u[1]["filament"] == "" && u[1]["id"] == 129, "%s", u.dump().c_str()); }
         { json odd = idle; odd["trays"].push_back({{"id", 512}, {"type", "PLA"}}); says(feeds({{true, "PLA", 512}}), odd, "no spool"); odd["trays"].push_back({{"id", 128}, {"type", "PLA"}}); says(feeds({{true, "PLA", 128}}), odd, nullptr); }
         // a refused command is told, until the next one is taken
         { Status t; t.report(R"({"print":{"command":"push_status","msg":0,"gcode_state":"IDLE"}})"); CHECK(!t.summary().contains("refused"), "nothing was refused yet");

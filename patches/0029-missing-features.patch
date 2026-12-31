@@ -1,0 +1,681 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+index 284ba93..bb8b5ff 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+@@ -84,8 +84,16 @@ class AppState(ctx: Context) {
+     var printerPanel: (@androidx.compose.runtime.Composable () -> Unit)? = null
+     var sendToPrinter: (() -> Unit)? = null
+     var printOnPrinter: (() -> Unit)? = null
++    /** the spools the printer reports (AMS and spool holder), for "Sync filaments with AMS" */
++    var spools: (() -> JSONArray)? = null
++    fun syncAms() {
++        val t = spools?.invoke() ?: JSONArray()
++        if (t.length() == 0) toast = tr("The printer reports no filament. Connect to it on the Device tab first.") else menuDialog = jobj("ui" to "sync_ams", "trays" to t)
++    }
+     /** The current plate's slice is of the plate as it is now (MainFrame::get_enable_print_status) */
+     val canExport get() = project.optInt("current_plate").let { p -> sliceResults[p]?.optString("state") == "done" && project.optJSONArray("plates")?.optJSONObject(p)?.optBoolean("sliced") == true }
++    /** a G-code file was opened: it can be exported again as it is */
++    val canExportGcode get() = canExport || project.optBoolean("only_gcode")
+     /** the 3D view's overlay anchors (plate labels), refreshed after each frame */
+     var overlay by mutableStateOf(JSONObject())
+ 
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ContextMenu.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ContextMenu.kt
+index e9df7b8..9a7a465 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ContextMenu.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ContextMenu.kt
+@@ -13,6 +13,7 @@ import androidx.compose.material3.*
+ import androidx.compose.runtime.*
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.unit.DpOffset
+ import androidx.compose.ui.unit.dp
+ import org.json.JSONArray
+@@ -87,6 +88,7 @@ fun handleMenuResult(app: AppState, r: JSONObject, id: String) {
+         "import" -> app.openImporter()
+         "objects_mode" -> app.objectsMode = true
+         "object_table" -> app.objectTable = true
++        "reload_all" -> app.appContext?.let { app.reloadFromDisk(it, all = true) }
+         "reload" -> app.appContext?.let { app.reloadFromDisk(it) }
+         "load_part" -> app.appContext?.let { app.loadPart(it, r.optString("type")) }
+         "replace" -> app.appContext?.let { app.replaceVolume(it) }
+@@ -152,6 +154,48 @@ fun MenuDialogs(app: AppState) {
+                 OutlinedTextField(text, { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
+             }
+         }
++        // GLCanvas3D::_render_arrange_menu
++        "arrange" -> {
++            var o by remember { mutableStateOf<JSONObject?>(null) }
++            fun set(vararg v: Pair<String, Any?>) = app.call("arrange.options", jobj(*v)) { if (it is JSONObject) o = it }
++            LaunchedEffect(Unit) { set() }
++            val s = o ?: return
++            DeskDialog(tr("Arrange options"), onDismiss = close, ok = { close(); app.projectCall("arrange") }, okLabel = tr("Arrange"),
++                cancelLabel = tr("Reset"), cancel = { set("reset" to true) }) {
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    Text(tr("Spacing"), Modifier.width(90.dp), style = deskText(13))
++                    ValueSlider(s.optDouble("distance").toFloat(), 0f, 100f, "%.2f mm", Modifier.weight(1f)) { set("distance" to it) }
++                }
++                Text(tr("0 means auto spacing."), style = deskText(12, color = desk().textDim))
++                @Composable fun check(label: String, key: String, enabled: Boolean = true) = Row(verticalAlignment = Alignment.CenterVertically) {
++                    DeskCheck(s.optBoolean(key), enabled) { set(key to it) }; Text(tr(label), style = deskText(13, color = if (enabled) desk().text else desk().textDisabled))
++                }
++                check("Auto rotate for arrangement", "rotate")
++                check("Allow multiple materials on same plate", "materials")
++                if (s.optBoolean("can_avoid")) check("Avoid extrusion calibration region", "avoid")
++                check("Align to Y axis", "align_y", !s.optBoolean("rotate"))
++            }
++        }
++        // SyncAmsInfoDialog, overwriting
++        "sync_ams" -> {
++            val t = d.optJSONArray("trays") ?: JSONArray()
++            DeskDialog(tr("Sync filaments with AMS"), onDismiss = close, okLabel = tr("Sync"), ok = {
++                close(); app.call("filaments.sync_ams", jobj("trays" to t)) { r ->
++                    (r as? JSONObject)?.let { j ->
++                        j.optJSONObject("presets")?.let { app.presets = it }; j.optJSONObject("project")?.let { app.project = it }; app.redraw()
++                        app.toast = j.optString("notice").ifEmpty { tr("The filaments of the printer are in the project.") }
++                    }
++                }
++            }) {
++                Text(tr("The filaments of the project are replaced by those of the printer:"), style = deskText(13))
++                for (i in 0 until t.length()) t.getJSONObject(i).let { x ->
++                    Row(verticalAlignment = Alignment.CenterVertically) {
++                        Box(Modifier.size(18.dp).background(parseColor("#" + x.optString("color").take(6)) ?: Color.White, RoundedCornerShape(3.dp)).border(1.dp, desk().border, RoundedCornerShape(3.dp)))
++                        Spacer(Modifier.width(8.dp)); Text("${i + 1}  ${x.optString("name")}: ${x.optString("type")}", style = deskText(13))
++                    }
++                }
++            }
++        }
+         "rename" -> {
+             val sel = app.project.optJSONArray("selection")?.optJSONObject(0) ?: run { close(); return }
+             val o = app.project.optJSONArray("objects")?.optJSONObject(sel.optInt("obj")) ?: run { close(); return }
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ObjectList.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ObjectList.kt
+index 08b326d..d8767ee 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ObjectList.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ObjectList.kt
+@@ -9,12 +9,14 @@ import androidx.compose.foundation.combinedClickable
+ import androidx.compose.foundation.layout.*
+ import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.text.BasicTextField
+ import androidx.compose.foundation.verticalScroll
+ import androidx.compose.material3.*
+ import androidx.compose.runtime.*
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.SolidColor
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.Dp
+ import androidx.compose.ui.unit.dp
+@@ -51,8 +53,13 @@ fun ObjectList(app: AppState) {
+     val selected = remember(sel.toString()) { (0 until sel.length()).map { sel.getJSONObject(it) } }
+     val expanded = remember { mutableStateMapOf<String, Boolean>() }
+     var menu by remember { mutableStateOf(false) }
++    var search by remember { mutableStateOf("") }
+     val c = desk()
+     Column(Modifier.fillMaxSize()) {
++        // Sidebar's search bar over the list (SearchObjectDialog)
++        BasicTextField(search, { search = it }, Modifier.fillMaxWidth().padding(6.dp).background(c.field, RoundedCornerShape(4.dp)).border(1.dp, c.border, RoundedCornerShape(4.dp))
++            .padding(horizontal = 8.dp, vertical = 7.dp), singleLine = true, textStyle = deskText(13), cursorBrush = SolidColor(c.accent),
++            decorationBox = { inner -> Box { if (search.isEmpty()) Text(tr("Search plate, object and part."), style = deskText(13, color = c.textDim)); inner() } })
+         // header (wxDataViewCtrl columns)
+         Row(Modifier.fillMaxWidth().background(c.header).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+             Text(tr("Name"), Modifier.weight(1f), style = deskText(13, color = c.textDim))
+@@ -62,6 +69,7 @@ fun ObjectList(app: AppState) {
+         }
+         HorizontalDivider(color = c.border)
+         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
++            if (search.isNotBlank()) { Found(app, objs, plates, search.trim()); return@Column }
+             val byPlate = (0 until objs.length()).groupBy { i ->
+                 objs.getJSONObject(i).optJSONArray("instances")?.optJSONObject(0)?.optInt("plate", -1) ?: -1
+             }
+@@ -83,6 +91,27 @@ fun ObjectList(app: AppState) {
+     if (menu) Box { OrcaContextMenu(app) { menu = false } }
+ }
+ 
++/** ObjectDataViewModel::search_object: the plates, objects and parts whose name holds the text; a tap selects */
++@Composable
++private fun Found(app: AppState, objs: JSONArray, plates: JSONArray, text: String) {
++    fun has(name: String) = name.contains(text, ignoreCase = true)
++    var none = true
++    for (p in 0 until plates.length()) {
++        val name = "Plate ${p + 1}" + (plates.getJSONObject(p).optString("name").takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: "")
++        if (has(name)) { none = false; TreeRow(0, false, false, name, null, p == app.project.optInt("current_plate"), onClick = { app.projectCall("plate.select", jobj("plate" to p)) }) }
++    }
++    fun select(obj: Int, vol: Int) = app.projectCall("selection.set", jobj("items" to JSONArray().put(jobj("obj" to obj, "inst" to -1, "vol" to vol))))
++    for (i in 0 until objs.length()) {
++        val o = objs.getJSONObject(i); val vols = o.optJSONArray("volumes") ?: JSONArray()
++        if (has(o.optString("name"))) { none = false; TreeRow(0, false, false, o.optString("name"), null, false, onClick = { select(i, -1) }) }
++        if (vols.length() > 1) for (v in 0 until vols.length()) {
++            val vo = vols.getJSONObject(v)
++            if (has(vo.optString("name"))) { none = false; TreeRow(1, false, false, vo.optString("name"), volumeIcon(vo), false, onClick = { select(i, v) }) }
++        }
++    }
++    if (none) Text(tr("No results"), Modifier.padding(12.dp), style = deskText(13, color = desk().textDim))
++}
++
+ @Composable
+ private fun ObjectRows(app: AppState, i: Int, o: JSONObject, selected: List<JSONObject>, expanded: MutableMap<String, Boolean>, openMenu: () -> Unit) {
+     val vols = o.optJSONArray("volumes") ?: JSONArray()
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt
+index ebf3517..120d681 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt
+@@ -317,7 +317,7 @@ private fun MainToolbar(app: AppState, modifier: Modifier) {
+         ToolIcon("toolbar_open", "Add") { app.openImporter() }
+         ToolIcon("toolbar_add_plate", "Add plate") { app.projectCall("plate.add") }
+         ToolIcon("toolbar_orient", "Auto orient") { app.projectCall("orient") }
+-        ToolIcon("toolbar_arrange", "Arrange all objects") { app.projectCall("arrange") }
++        ToolIcon("toolbar_arrange", "Arrange all objects", app.hasObjects) { app.menuDialog = jobj("ui" to "arrange") }
+         ToolIcon(if (app.multiSelect) "check_on" else "check_off", "Select multiple objects", selected = app.multiSelect) { app.multiSelect = !app.multiSelect }
+         Separator()
+         ToolIcon("instance_add", "Add instance", hasSel) { app.projectCall("objects.instances", jobj("delta" to 1)) }
+@@ -788,6 +788,11 @@ private fun BoxScope.PreviewOverlay(app: AppState) {
+                 }
+             }
+             if (legendOpen) LegendSections(app, legend.optJSONArray("sections") ?: JSONArray())
++            // the desktop's "All Plates" thumbnail: once two plates are sliced
++            val sliced = app.project.optJSONArray("plates")?.let { a -> (0 until a.length()).count { a.getJSONObject(it).optBoolean("sliced") } } ?: 0
++            var all by remember { mutableStateOf<JSONObject?>(null) }
++            if (legendOpen && sliced > 1) { Spacer(Modifier.height(8.dp)); PanelButton(tr("Statistics of All Plates")) { app.call("preview.all_plates") { all = it as? JSONObject } } }
++            all?.let { a -> DeskDialog(a.optString("title"), onDismiss = { all = null }, ok = { all = null }, cancelLabel = null) { LegendSections(app, a.optJSONArray("sections") ?: JSONArray()) } }
+         }
+         if (gcodeWindow) BoxWithConstraints(Modifier.weight(1f)) {
+             // GCodeWindow: as many lines as fit between the legend and the bottom
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/Sidebar.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/Sidebar.kt
+index 995dd10..5f9a1d3 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/Sidebar.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/Sidebar.kt
+@@ -37,6 +37,7 @@ fun Sidebar(app: AppState, modifier: Modifier = Modifier) {
+     val c = desk()
+     val process = rememberParams(app, "print")
+     // the Search key (Sidebar::can_search): the process settings' search
++    var comparing by remember { mutableStateOf(false) }
+     LaunchedEffect(app.settingsSearch) { if (app.settingsSearch > 0) process.searching = true }
+     // Sidebar's scrolled panel: on a short screen the whole column scrolls and the settings keep a usable height
+     BoxWithConstraints(modifier.background(c.panel)) {
+@@ -55,8 +56,10 @@ fun Sidebar(app: AppState, modifier: Modifier = Modifier) {
+         SectionTitle("process", "Process") {
+             DeskSwitch("Global", "Objects", app.objectsMode) { app.objectsMode = it }
+             Spacer(Modifier.width(4.dp))
++            BoxedIcon("compare", tr("Compare presets")) { comparing = true }
+             ModeSwitch(process)
+         }
++        if (comparing) org.orcaport.mobile.settings.ComparePresetsDialog(app, "print") { comparing = false }
+         if (app.objectsMode) {
+             Column(if (short) fill else Modifier.weight(1f)) {
+                 Box(Modifier.weight(0.45f)) { ObjectList(app) }
+@@ -175,6 +178,12 @@ private fun FilamentSection(app: AppState, st: JSONObject) {
+         // update_filaments_counter: shown while folded or when the list is longer than the preferred count
+         if (folded || physical.size > preferred) Text("(${physical.size})", style = deskText(15))
+         Spacer(Modifier.weight(0.01f))
++        // FilamentGroupPopup / FilamentMapDialog: which nozzle prints which filament
++        var grouping by remember { mutableStateOf<JSONObject?>(null) }
++        if (st.optInt("extruders") == 2 && st.optBoolean("bbl")) Text(tr("Filament grouping"), Modifier.padding(end = 4.dp).clip(RoundedCornerShape(12.dp)).background(OrcaColors.accent)
++            .clickable { app.call("plate.filament_map") { if (it is JSONObject && it.optBoolean("available")) grouping = it } }.padding(horizontal = 8.dp, vertical = 5.dp),
++            style = deskText(12, color = Color.White))
++        grouping?.let { g -> FilamentMapDialog(app, g, fil) { grouping = null } }
+         // Sidebar::enable_purge_mode_btn (TabPrinter::update)
+         var purge by remember { mutableStateOf<JSONObject?>(null) }
+         if (area.optBoolean("purge_mode")) Text(tr("Purge mode"), Modifier.padding(end = 4.dp).clip(RoundedCornerShape(12.dp)).background(OrcaColors.accent)
+@@ -190,6 +199,7 @@ private fun FilamentSection(app: AppState, st: JSONObject) {
+             BoxedIcon("delete_filament", tr("Remove last filament")) { app.call("filaments.delete") { result(it) } }
+         }
+         if (semm) BoxedIcon("add_filament", tr("Add one filament"), enabled = !area.optBoolean("at_limit")) { app.call("filaments.add") { result(it) } }
++        if (app.spools != null && app.presets.optBoolean("bbl")) BoxedIcon("ams_fila_sync", tr("Synchronize filament list from AMS")) { app.syncAms() }
+         BoxedIcon("settings", tr("Set filaments to use")) { app.wizard = "filaments" }
+     }
+     if (folded) return
+@@ -407,6 +417,27 @@ private fun ObjectLayersPanel(app: AppState, obj: Int, modifier: Modifier) {
+     }
+ }
+ 
++/** FilamentMapDialog: the slicer groups the filaments so that the least is flushed, or each one is given to a nozzle by hand */
++@Composable
++private fun FilamentMapDialog(app: AppState, g: JSONObject, fil: JSONArray, onClose: () -> Unit) {
++    var manual by remember { mutableStateOf(g.optBoolean("manual")) }
++    val map = remember { mutableStateListOf<Int>().apply { g.optJSONArray("map")?.let { a -> for (i in 0 until a.length()) add(a.getInt(i)) } } }
++    DeskDialog(tr("Filament grouping"), onDismiss = onClose, ok = {
++        onClose(); app.call("plate.filament_map", if (manual) jobj("map" to JSONArray(map.toList())) else jobj("auto" to true)) { r -> (r as? JSONObject)?.optJSONObject("project")?.let { app.project = it } }
++    }) {
++        DeskChoice(listOf(tr("Filament-Saving Mode"), tr("Custom Mode")), if (manual) 1 else 0, Modifier.fillMaxWidth()) { manual = it == 1 }
++        if (!manual) Text(tr("Generates filament grouping for the left and right nozzles based on the most filament-saving principles to minimize waste."), style = deskText(12, color = desk().textDim))
++        else for (i in map.indices) {
++            val f = fil.optJSONObject(i) ?: continue
++            Row(verticalAlignment = Alignment.CenterVertically) {
++                Box(Modifier.size(18.dp).background(org.orcaport.mobile.settings.parseColor(f.optString("color")) ?: Color.White, RoundedCornerShape(3.dp)).border(1.dp, desk().border, RoundedCornerShape(3.dp)))
++                Spacer(Modifier.width(8.dp)); Text("${i + 1}  ${f.optString("label")}", Modifier.weight(1f), style = deskText(13), maxLines = 1, overflow = TextOverflow.Ellipsis)
++                DeskSwitch(tr("Left"), tr("Right"), map[i] == 2) { map[i] = if (it) 2 else 1 }
++            }
++        }
++    }
++}
++
+ /** PurgeModeDialog: two cards (Standard, Fast / Prime Saving), Confirm stores the project's prime_volume_mode */
+ @Composable
+ private fun PurgeModeDialog(app: AppState, p: JSONObject, onClose: () -> Unit) {
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/TextureDisplacementPanel.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/TextureDisplacementPanel.kt
+index adb986e..c0043f7 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/TextureDisplacementPanel.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/TextureDisplacementPanel.kt
+@@ -516,7 +516,7 @@ private fun Labeled(label: String, content: @Composable () -> Unit) = Row(vertic
+ 
+ /** a slider sending its value when the finger lifts; `log` for the ranges ImGui shows logarithmically (ImGuiLogSlider) */
+ @Composable
+-private fun ValueSlider(value: Float, min: Float, max: Float, format: String, modifier: Modifier = Modifier, log: Boolean = false, enabled: Boolean = true,
++internal fun ValueSlider(value: Float, min: Float, max: Float, format: String, modifier: Modifier = Modifier, log: Boolean = false, enabled: Boolean = true,
+                         onChange: (Float) -> Unit) {
+     fun toPos(v: Float) = if (log) ((Math.log(v.toDouble()) - Math.log(min.toDouble())) / (Math.log(max.toDouble()) - Math.log(min.toDouble()))).toFloat() else (v - min) / (max - min)
+     fun fromPos(p: Float) = if (log) Math.exp(Math.log(min.toDouble()) + p * (Math.log(max.toDouble()) - Math.log(min.toDouble()))).toFloat() else min + p * (max - min)
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
+index 46b76d0..a7714d8 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
+@@ -222,7 +222,7 @@ private fun FileMenu(app: AppState, open: Boolean, onDismiss: () -> Unit) {
+             MenuItem(tr("Export all plate sliced file"), enabled = app.canExport) {
+                 close(); onDismiss(); app.export("project.export_sliced", jobj("all" to true), "$base.gcode.3mf", "Sliced file exported")
+             }
+-            MenuItem(tr("Export G-code"), enabled = app.canExport) { close(); onDismiss(); app.exportGcode() }
++            MenuItem(tr("Export G-code"), enabled = app.canExportGcode) { close(); onDismiss(); app.exportGcode() }
+             MenuItem(tr("Export Preset Bundle")) { close(); onDismiss(); app.exportBundle = true }
+             MenuItem(tr("Export toolpaths as OBJ"), enabled = app.canExport) {
+                 close(); onDismiss(); app.exportToFolder("preview.export_obj", JSONObject(), "Toolpaths exported", "$base.obj")
+@@ -261,6 +261,7 @@ private fun MainMenu(app: AppState, open: Boolean, onDismiss: () -> Unit) {
+             MenuItem(tr("Duplicate Current Plate"), enabled = prepare) { close(); onDismiss(); app.projectCall("plate.duplicate") }
+             HorizontalDivider()
+             MenuItem(tr("Select All"), keys = app.keyOf("select_all"), enabled = prepare) { close(); onDismiss(); app.projectCall("selection.all") }
++            MenuItem(tr("Select All Plates"), enabled = prepare && app.hasObjects) { close(); onDismiss(); app.projectCall("selection.all", jobj("all_plates" to true)) }
+             MenuItem(tr("Deselect All"), enabled = prepare) { close(); onDismiss(); app.projectCall("selection.set", jobj("items" to org.json.JSONArray())) }
+         }
+         // viewMenu (add_common_view_menu_items + the camera, window and scene toggles)
+diff --git a/mobile/core/src/Arrange.cpp b/mobile/core/src/Arrange.cpp
+index e67e731..f30fe2e 100644
+--- a/mobile/core/src/Arrange.cpp
++++ b/mobile/core/src/Arrange.cpp
+@@ -27,6 +27,43 @@ static constexpr int MAX_PLATES = 36;   // PartPlateList::MAX_PLATES_COUNT
+ static void notify(const std::string &text) { Host::event("toast", {{"text", text}}); }
+ 
+ // GLCanvas3D::ArrangeSettings, kept in the app config ("arrange" section, as the desktop's arrange dialog does)
++// load_arrange_settings / _render_arrange_menu: the distance and the rotation are kept apart for printing by object
++static bool by_object() { return Core::get().full_config().opt_enum<PrintSequence>("print_sequence") == PrintSequence::ByObject; }
++static std::string arrange_key(const std::string &k)
++{
++    return k == "min_object_distance" || k == "enable_rotation" ? k + (by_object() ? "_fff_seq_print" : "_fff") : k;
++}
++static bool align_y_default()   // the canvas sets it for a printer that moves its bed (Plater::priv::on_config_change)
++{
++    auto *s = Core::get().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnum<PrinterStructure>>("printer_structure");
++    return s && s->value == PrinterStructure::psI3;
++}
++static bool can_scan_first_layer()
++{
++    auto *op = Core::get().preset_bundle->printers.get_edited_preset().config.option("scan_first_layer");
++    return Core::get().preset_bundle->is_bbl_vendor() && op && op->getBool();
++}
++static json arrange_options(const json &a)
++{
++    AppConfig &c = *Core::get().app_config;
++    static const char *keys[] = {"min_object_distance", "enable_rotation", "allow_multi_materials_on_same_plate", "avoid_extrusion_cali_region"};
++    if (a.value("reset", false)) for (auto *k : keys) c.erase("arrange", arrange_key(k));
++    if (a.contains("distance")) c.set("arrange", arrange_key(keys[0]), float_to_string_decimal_point(std::max(0., a["distance"].get<double>())));
++    if (a.contains("rotate")) c.set("arrange", arrange_key(keys[1]), a["rotate"].get<bool>() ? "1" : "0");
++    if (a.contains("materials")) c.set("arrange", keys[2], a["materials"].get<bool>() ? "1" : "0");
++    if (a.contains("avoid")) c.set("arrange", keys[3], a["avoid"].get<bool>() ? "1" : "0");
++    // not kept in the settings: it starts anew with each printer, as on the desktop
++    static std::pair<std::string, bool> align;
++    const std::string printer = Core::get().preset_bundle->printers.get_selected_preset_name();
++    if (align.first != printer || a.value("reset", false)) align = {printer, align_y_default()};
++    if (a.contains("align_y")) align.second = a["align_y"].get<bool>();
++    auto get = [&](const char *k, bool def) { const std::string v = c.get("arrange", arrange_key(k)); return v.empty() ? def : v == "1" || v == "true"; };
++    const std::string d = c.get("arrange", arrange_key(keys[0]));
++    const bool rotate = get(keys[1], false);
++    return {{"distance", d.empty() ? 0. : string_to_double_decimal_point(d)}, {"rotate", rotate}, {"materials", get(keys[2], true)},
++            {"avoid", can_scan_first_layer() && get(keys[3], true)}, {"can_avoid", can_scan_first_layer()}, {"align_y", !rotate && align.second}};
++}
++
+ static ArrangeParams init_arrange_params(const DynamicPrintConfig &full, bool only_plate, int plate)
+ {
+     Core &core = Core::get();
+@@ -34,7 +71,7 @@ static ArrangeParams init_arrange_params(const DynamicPrintConfig &full, bool on
+     ArrangeParams params;
+     PrintConfig pc;
+     pc.apply(full, true);
+-    auto get = [&](const char *k, const char *def) { std::string v = core.app_config->get("arrange", k); return v.empty() ? std::string(def) : v; };
++    const json o = arrange_options(json::object());
+     // Print::object_skirt_offset of the plate's print (zero until it has been applied once)
+     double object_skirt_offset = 0;
+     if (PlateSlice *ps = Slicer::get().slice(only_plate ? plate : p.current_plate); ps && ps->print && !ps->print->objects().empty())
+@@ -44,14 +81,14 @@ static ArrangeParams init_arrange_params(const DynamicPrintConfig &full, bool on
+     params.clearance_radius = pc.extruder_clearance_radius.value + object_skirt_offset * 2;
+     params.object_skirt_offset = object_skirt_offset;
+     params.printable_height = pc.printable_height.value;
+-    params.allow_rotations = get("enable_rotation", "0") == "1";
++    params.allow_rotations = o["rotate"];
+     params.nozzle_height = pc.nozzle_height.value;
+     params.align_center = pc.best_object_pos.value;
+-    params.allow_multi_materials_on_same_plate = get("allow_multi_materials_on_same_plate", "1") == "1";
+-    params.avoid_extrusion_cali_region = get("avoid_extrusion_cali_region", "1") == "1";
++    params.allow_multi_materials_on_same_plate = o["materials"];
++    params.avoid_extrusion_cali_region = o["avoid"];
+     params.is_seq_print = pc.print_sequence.value == PrintSequence::ByObject;
+-    params.min_obj_distance = scaled(std::stod(get("min_object_distance", "0")));
+-    params.align_to_y_axis = get("align_to_y_axis", "0") == "1";
++    params.min_obj_distance = scaled(o["distance"].get<double>());
++    params.align_to_y_axis = o["align_y"];
+     if (only_plate) {
+         const Plate &pl = p.plates[plate];
+         if (pl.config.has("print_sequence")) {
+@@ -444,6 +481,7 @@ static json fill_bed(const json &a)
+ 
+ static Commands reg({
+     {"arrange", arrange},
++    {"arrange.options", arrange_options},
+     {"fill_bed", fill_bed},
+     {"orient", orient},
+     {"object.center", center},
+diff --git a/mobile/core/src/Filaments.cpp b/mobile/core/src/Filaments.cpp
+index 7c5676f..f893b80 100644
+--- a/mobile/core/src/Filaments.cpp
++++ b/mobile/core/src/Filaments.cpp
+@@ -1391,6 +1391,45 @@ void filaments_refresh_mixed()
+ 
+ static Commands reg({
+     // the sidebar's "+" (Sidebar::add_filament: a physical slot before the mixed ones) and "-" (delete_filament: the last)
++    // Sidebar::sync_ams_list, "overwriting": the project's filaments become those of the printer's spools. The app hands over
++    // what the printer reports: {"id": slot (4 to an AMS, 128.. an AMS HT, 254 the spool holder), "filament", "type", "color"}
++    {"filaments.sync_ams", [](const json &a) -> json {
++         PresetBundle &b = *Core::get().preset_bundle;
++         b.filament_ams_list.clear();
++         for (const json &t : a.at("trays")) {
++             const int id = t.at("id").get<int>();
++             const std::string type = t.value("type", std::string());
++             if (type.empty()) continue;
++             std::string colour = t.value("color", std::string());
++             colour = "#" + (colour.size() >= 6 ? colour.substr(0, 6) : std::string("FFFFFF"));
++             const int ams = id >= 128 ? id : id / 4, slot = id >= 128 ? 0 : id % 4;
++             DynamicPrintConfig c;
++             c.set_key_value("filament_id", new ConfigOptionStrings{t.value("filament", std::string()).empty() ? std::string("unknown") : t["filament"].get<std::string>()});
++             c.set_key_value("ams_id", new ConfigOptionStrings{std::to_string(ams)});
++             c.set_key_value("slot_id", new ConfigOptionStrings{std::to_string(slot)});
++             c.set_key_value("filament_type", new ConfigOptionStrings{type});
++             c.set_key_value("tray_name", new ConfigOptionStrings{t.value("name", std::string())});
++             c.set_key_value("filament_colour", new ConfigOptionStrings{colour});
++             c.set_key_value("filament_multi_colour", new ConfigOptionStrings{colour});
++             c.set_key_value("filament_colour_type", new ConfigOptionStrings{"1"});
++             c.set_key_value("filament_exist", new ConfigOptionBools{true});
++             c.set_key_value("filament_changed", new ConfigOptionBool{true});
++             b.filament_ams_list.emplace(0x10000 + id, std::move(c));
++         }
++         std::vector<std::pair<DynamicPrintConfig *, std::string>> unknowns;
++         std::map<int, AMSMapInfo> maps;
++         MergeFilamentInfo merge;
++         const unsigned n = b.filament_ams_list.empty() ? 0 : b.sync_ams_list(unknowns, false, maps, false, merge, false);
++         std::string detail;
++         for (auto &[c, why] : unknowns) detail += "\n- " + c->opt_string("tray_name", 0u) + " (" + c->opt_string("filament_type", 0u) + ") " + _u8L(why);
++         if (n == 0) return {{"notice", _u8L("There are no compatible filaments, and sync is not performed.") + detail}};
++         json st = with_sidebar([&](FlSidebar &s) {
++             s.GetParent()->on_filament_count_change(n);
++             if (Core::get().app_config->get("auto_calculate_flush") != "disabled") s.auto_calc_flushing_volumes(-1);
++         });
++         if (!detail.empty()) st["notice"] = _u8L("There are some unknown or incompatible filaments mapped to generic preset.") + detail;
++         return st;
++     }},
+     {"filaments.add", [](const json &) { return with_sidebar([](FlSidebar &s) { s.add_filament(); }); }},
+     {"filaments.delete", [](const json &a) {
+          return with_sidebar([&](FlSidebar &s) { s.delete_filament(a.contains("index") ? a["index"].get<size_t>() : size_t(-1), a.value("replace", -1)); });
+diff --git a/mobile/core/src/Menu.cpp b/mobile/core/src/Menu.cpp
+index 18853ae..24fcd28 100644
+--- a/mobile/core/src/Menu.cpp
++++ b/mobile/core/src/Menu.cpp
+@@ -351,10 +351,30 @@ json default_menu()   // create_default_menu
+     return m.items;
+ }
+ 
++json plate_menu()   // create_plate_menu, with "Show Labels" of the default menu: in a room there is no place beside the plates to ask for that one
++{
++    Plater &p = Plater::get();
++    const bool here = !p.plates[p.current_plate].instances.empty(), any = !p.model().objects.empty();
++    Menu m;
++    m.item(_u8L("Select All"), "plate_select", here);
++    m.item(_u8L("Select All Plates"), "plates_select", any);
++    m.item(_u8L("Delete All"), "plate_clear", here);
++    m.item(_u8L("Arrange"), "plate_arrange", here);
++    m.item(_u8L("Reload All"), "plate_reload", here);
++    m.item(_u8L("Fix All"), "plate_fix", here);
++    m.item(_u8L("Fix All Plates"), "plates_fix", any);
++    m.item(_u8L("Auto Rotate"), "plate_orient", here);
++    m.item(_u8L("Delete Plate"), "plate_delete", p.plates.size() > 1);
++    m.sep();
++    for (auto &i : default_menu()) m.items.push_back(i);
++    return m.items;
++}
++
+ json object_menu(const Sel &s)   // create_extra_object_menu + object_menu()
+ {
+     ModelObject *mo = object(s.obj());
+     Menu m;
++    m.item(_u8L("Rename"), "rename", mo != nullptr, "F2");   // a double click on the name in the desktop's list
+     instance_manipulation(m, s);
+     m.sep();
+     m.item(mo && mo->instances.size() > 1 ? _u8L("Set as Individual Objects") : _u8L("Set as An Individual Object"), "instance_to_object",
+@@ -424,6 +444,7 @@ json part_menu(const Sel &s)   // create_bbl_part_menu + part_menu() (text / svg
+         change_filament(m, s);
+         return m.items;
+     }
++    m.item(_u8L("Rename"), "rename", true, "F2");
+     m.item(_u8L("Delete"), "delete", true, "Backspace");
+     m.item(_u8L("Fix Model"), "fix");
+     m.item(_u8L("Simplify Model"), "simplify");
+@@ -495,7 +516,7 @@ json multi_menu(const Sel &s)   // multi_selection_menu
+ json build(const json &)
+ {
+     Sel s = selection();
+-    if (s.objs.empty()) return {{"kind", "default"}, {"items", default_menu()}};
++    if (s.objs.empty()) return {{"kind", "plate"}, {"items", plate_menu()}};
+     if (s.objs.size() == 1 && s.vols.empty()) return {{"kind", "object"}, {"items", object_menu(s)}};
+     if (s.objs.size() == 1 && s.vols.size() == 1) return {{"kind", "part"}, {"items", part_menu(s)}};
+     return {{"kind", "multi"}, {"items", multi_menu(s)}};
+@@ -644,10 +665,9 @@ json instance_to_object()
+ }
+ 
+ // ObjectList::fix_through_cgal: ModelVolume::repair with progress, then a summary
+-json fix(const json &)
++json fix(Sel s)
+ {
+     Plater &p = Plater::get();
+-    Sel s = selection();
+     std::vector<std::pair<ModelObject *, std::vector<ModelVolume *>>> work;
+     if (s.vols.empty()) for (int o : s.objs) work.push_back({object(o), object(o)->volumes});
+     else for (auto &[o, v] : s.vols) work.push_back({object(o), {object(o)->volumes[v]}});
+@@ -952,7 +972,25 @@ json run(const json &a)
+         if (a.value("arrange", true)) st = core.call("arrange", {{"plate", p.current_plate}});
+         return st;
+     }
+-    if (id == "fix") return fix(a);
++    if (id == "fix") return fix(s);
++    if (id == "plate_fix" || id == "plates_fix") {   // ObjectList::fix_all_through_cgal
++        std::set<int> objs;
++        if (id == "plates_fix") for (int o = 0; o < int(p.model().objects.size()); ++o) objs.insert(o);
++        else for (auto &[o, i] : p.plates[p.current_plate].instances) objs.insert(o);
++        Sel all;
++        all.objs.assign(objs.begin(), objs.end());
++        return fix(all);
++    }
++    if (id == "plate_select") return core.call("selection.all", json::object());
++    if (id == "plates_select") return core.call("selection.all", {{"all_plates", true}});
++    if (id == "plate_clear") {
++        core.call("selection.all", json::object());
++        return core.call("selection.delete", json::object());
++    }
++    if (id == "plate_arrange") return core.call("arrange", {{"plate", p.current_plate}});
++    if (id == "plate_orient") return core.call("orient", {{"plate", p.current_plate}});
++    if (id == "plate_delete") return core.call("plate.delete", {{"plate", p.current_plate}});
++    if (id == "plate_reload") return {{"ui", "reload_all"}};
+     if (id == "smooth") return smooth(a);
+     if (id == "center") return core.call("object.center", {{"obj", s.objs.empty() ? -1 : s.objs.front()}});
+     if (id == "drop") return drop();
+diff --git a/mobile/core/src/Presets.cpp b/mobile/core/src/Presets.cpp
+index 5d31566..b0a2947 100644
+--- a/mobile/core/src/Presets.cpp
++++ b/mobile/core/src/Presets.cpp
+@@ -1,6 +1,7 @@
+ // Preset commands: listing, selection, editing, saving and deleting printer / filament / process presets.
+ // The logic follows the desktop Tab (slic3r/GUI/Tab.cpp: select_preset, may_discard_current_dirty_preset, save_preset,
+ // delete_preset) and SavePresetDialog; the function names below match the upstream ones they mirror.
++#include <set>
+ #include <boost/algorithm/string.hpp>
+ #include <boost/filesystem.hpp>
+ #include <boost/format.hpp>
+@@ -261,6 +262,28 @@ void presets_changed()
+     schedule_auto_reslice_if_needed();
+ }
+ 
++// DiffPresetDialog::update_tree: the options in which two presets of a kind differ. Left is the first of "a vs b"
++static json diff_presets(const json &a)
++{
++    PresetCollection &presets = collection(preset_type(str_arg(a, "type")));
++    const Preset *l = presets.find_preset(str_arg(a, "left")), *r = presets.find_preset(str_arg(a, "right"));
++    if (!l || !r) return {{"options", json::array()}, {"notice", _u8L("One of the presets does not exist")}};
++    const bool deep = presets.type() == Preset::TYPE_PRINTER || presets.type() == Preset::TYPE_FILAMENT;
++    auto count = [](const Preset *p) { auto *o = p->config.option<ConfigOptionStrings>("extruder_colour"); return o ? o->values.size() : size_t(0); };
++    const bool turned = presets.type() == Preset::TYPE_PRINTER && count(l) < count(r);
++    json options = json::array();
++    std::set<std::string> done;
++    for (const std::string &key : turned ? presets.dirty_options(r, l, deep) : presets.dirty_options(l, r, deep)) {
++        const std::string base = key.substr(0, key.find('#'));
++        const ConfigOptionDef *def = l->config.def()->get(base);
++        // names and ids, which the desktop's list of settings does not hold either
++        if (!def || def->label.empty() || !done.insert(base).second) continue;
++        auto value = [&](const Preset *p) { return p->config.has(base) ? p->config.opt_serialize(base) : std::string(); };
++        options.push_back({{"key", base}, {"label", translate(def->full_label.empty() ? def->label : def->full_label)}, {"category", translate(def->category)}, {"old", value(l)}, {"new", value(r)}});
++    }
++    return {{"options", options}};
++}
++
+ // Tab::may_discard_current_dirty_preset: asks the user what to do with unsaved changes (UnsavedChangesDialog).
+ // Returns false when cancelled.
+ static bool may_discard_current_dirty_preset(PresetCollection &presets, const std::string &new_name, bool no_transfer)
+@@ -586,6 +609,7 @@ static json filament_color(const json &a)
+ static Commands reg({
+     {"presets.filament_count", filament_count},
+     {"presets.filament_color", filament_color},
++    {"presets.diff", diff_presets},
+     {"presets.list", list_presets},
+     {"presets.state", [](const json &) { return presets_state(); }},
+     {"presets.select", select_preset},
+diff --git a/mobile/core/src/Preview.cpp b/mobile/core/src/Preview.cpp
+index c8f60b4..4ae36d4 100644
+--- a/mobile/core/src/Preview.cpp
++++ b/mobile/core/src/Preview.cpp
+@@ -860,7 +860,60 @@ void Preview::apply(const json &a)
+ } // namespace orca
+ 
+ namespace orca {
++// GCodeViewer::render_all_plates_stats: what all sliced plates take together, as sections of the legend
++static json all_plates_stats(const json &)
++{
++    Plater &p = Plater::get();
++    const bool inches = Core::get().app_config->get("use_inches") == "1";
++    enum { Model, Support, Flushed, Tower, Parts };
++    std::map<size_t, std::array<double, Parts>> volumes;
++    std::vector<float> diameters, densities;
++    double time = 0, cost = 0;
++    int plates = 0;
++    std::lock_guard<std::mutex> l(Slicer::get().result_mutex);
++    for (int i = 0; i < int(p.plates.size()); ++i) {
++        PlateSlice *ps = Slicer::get().slice(i);
++        if (!p.plates[i].slice_valid || !ps || !ps->valid || !ps->print) continue;
++        const PrintEstimatedStatistics &st = ps->result.print_statistics;
++        const std::map<size_t, double> *part[Parts] = {&st.model_volumes_per_extruder, &st.support_volumes_per_extruder, &st.flush_per_filament, &st.wipe_tower_volumes_per_extruder};
++        for (int k = 0; k < Parts; ++k) for (auto &[e, v] : *part[k]) volumes[e][k] += v;
++        if (ps->result.filament_diameters.size() > diameters.size()) { diameters = ps->result.filament_diameters; densities = ps->result.filament_densities; }
++        time += st.modes[0].time;
++        cost += ps->print->print_statistics().total_cost;
++        ++plates;
++    }
++    bool shown[Parts] = {};
++    for (auto &[e, v] : volumes) for (int k = 0; k < Parts; ++k) shown[k] |= v[k] > 0;
++    const bool more = shown[Support] || shown[Flushed] || shown[Tower];
++    auto cell = [&](double volume, size_t e) {
++        const double dia = e < diameters.size() ? diameters[e] : 1.75, den = e < densities.size() ? densities[e] : 1.24;
++        char buf[64];
++        ::sprintf(buf, inches ? "%.2f in\n" : "%.2f m\n", (inches ? 1.0 / 25.4 : 0.001) * volume / (PI * sqr(0.5 * dia)));
++        return buf + format_compact_weight(volume * den * 0.001, inches);
++    };
++    const std::string names[Parts] = {_u8L("Model"), _u8L("Support"), _u8L("Flushed"), _u8L("Tower")};
++    json headers = {_u8L("Filament")}, rows = json::array();
++    for (int k = 0; k < Parts; ++k) if (shown[k]) headers.push_back(names[k]);
++    if (more) headers.push_back(_u8L("Total"));
++    auto *fc = Core::get().full_config().option<ConfigOptionStrings>("filament_colour");
++    for (auto &[e, v] : volumes) {
++        json cols = {std::to_string(e + 1)};
++        double sum = 0;
++        for (int k = 0; k < Parts; ++k) if (shown[k]) { cols.push_back(cell(v[k], e)); sum += v[k]; }
++        if (more) cols.push_back(cell(sum, e));
++        ColorRGB c;
++        if (fc && e < fc->values.size()) decode_color(fc->values[e], c);
++        rows.push_back({{"color", {int(c.r_uchar()), int(c.g_uchar()), int(c.b_uchar())}}, {"cols", cols}});
++    }
++    char money[64];
++    ::sprintf(money, "%.2f", cost);
++    json pairs = json::array({json::array({_u8L("Total time") + ":", short_time(get_time_dhms(float(time)))}), json::array({_u8L("Total cost") + ":", money})});
++    return {{"title", _u8L("Statistics of All Plates")}, {"plates", plates}, {"time", time}, {"cost", cost},
++            {"sections", json::array({{{"headers", headers}}, {{"rows", rows}}, {{"title", _u8L("Total estimation")}}, {{"pairs", pairs}}})}};
++}
++
+ static Commands reg({
++    {"preview.all_plates", all_plates_stats},
+     {"preview.gcode_lines", [](const json &a) { return Preview::get().gcode_lines(a.value("count", 20)); }},
+ });
+ namespace {
+diff --git a/mobile/core/src/Slicer.cpp b/mobile/core/src/Slicer.cpp
+index 5ed6f57..dca8ccb 100644
+--- a/mobile/core/src/Slicer.cpp
++++ b/mobile/core/src/Slicer.cpp
+@@ -406,6 +406,7 @@ static json gcode_name(const json &a)
+ {
+     int plate = a.value("plate", Plater::get().current_plate);
+     PlateSlice *ps = Slicer::get().slice(plate);
++    if (Plater::get().only_gcode) return Plater::get().project_name + ".gcode";   // an opened G-code keeps its name
+     if (!ps || !ps->print) return "plate.gcode";
+     try {
+         return fs::path(ps->print->output_filename()).filename().string();
+@@ -414,7 +415,38 @@ static json gcode_name(const json &a)
+     }
+ }
+ 
++// FilamentMapDialog of the plate, on Bambu printers with two nozzles (try_pop_up_before_slice)
++static json filament_map(const json &a)
++{
++    Plater &p = Plater::get();
++    PresetBundle &b = *Core::get().preset_bundle;
++    const int plate = a.value("plate", p.current_plate);
++    const size_t n = b.filament_presets.size();
++    if (!b.is_bbl_vendor() || b.get_printer_extruder_count() != 2) return {{"available", false}};
++    if (a.contains("map") || a.contains("auto")) {
++        json c = {{"filament_volume_map", nullptr}, {"filament_nozzle_map", nullptr}};   // they follow the map
++        if (a.value("auto", false)) { c["filament_map_mode"] = "Auto For Flush"; c["filament_map"] = nullptr; }
++        else {
++            std::string map;
++            for (const json &v : a["map"]) map += (map.empty() ? "" : ",") + std::to_string(v.get<int>() == 2 ? 2 : 1);
++            c["filament_map_mode"] = "Manual";
++            c["filament_map"] = map;
++        }
++        Core::get().call("plate.set", {{"plate", plate}, {"config", c}});
++        Slicer::get().invalidate(plate);
++    }
++    const DynamicPrintConfig &c = p.plates.at(plate).config;
++    const auto *own = c.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode");
++    const auto *all = b.project_config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode");
++    const FilamentMapMode mode = own && own->value != FilamentMapMode::fmmDefault ? own->value : all ? all->value : FilamentMapMode::fmmAutoForFlush;
++    std::vector<int> maps = plate_ints(plate, "filament_map");
++    if (maps.empty()) maps = b.project_config.option<ConfigOptionInts>("filament_map", true)->values;
++    maps.resize(n, 1);
++    return {{"available", true}, {"manual", mode >= FilamentMapMode::fmmManual}, {"map", maps}, {"project", p.state()}};
++}
++
+ static Commands reg({
++    {"plate.filament_map", filament_map},
+     {"slice.start", slice},
+     {"slice.preview_shown", [](const json &a) -> json { g_preview_shown = a.value("shown", false); slice_for_preview(); return nullptr; }},
+     {"slice.cancel", slice_cancel},
