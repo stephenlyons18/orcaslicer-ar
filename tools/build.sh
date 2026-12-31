@@ -57,8 +57,10 @@ keystore() {
     -alias orcadebug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=OrcaSlicer AR debug"
 }
 stage_app() {   # the headset activity and manifest, into the engine app's arm64 flavour
-  local f=mobile/app/app/src/arm64; mkdir -p "$f/java/org/orcaport/mobile/ar"
-  cp "$AR_REPO/app/AndroidManifest.xml" "$f/"; cp "$AR_REPO/app/ArActivity.kt" "$AR_REPO/app/PanelKeyboard.kt" "$AR_REPO/app/PanelFiles.kt" "$AR_REPO/app/PanelPrinter.kt" "$AR_REPO/app/PanelPrint.kt" "$f/java/org/orcaport/mobile/ar/"
+  local f=mobile/app/app/src/arm64 k; local j=$f/java/org/orcaport/mobile/ar; mkdir -p "$j"
+  rm -f "${j:?}"/*.kt      # our copies only; else a file that is missing here still builds on the computer that had it
+  cp "$AR_REPO/app/AndroidManifest.xml" "$f/"
+  for k in "$AR_REPO"/app/*.kt; do [ "${k##*/}" = PanelWindows.kt ] || cp "$k" "$j/"; done
   local m=mobile/app/app/src/main/java/org/orcaport/mobile/ar; mkdir -p "$m"; cp "$AR_REPO/app/PanelWindows.kt" "$m/"   # used by all of the app's screens
 }
 headset_lib() {   # <liborcacore.so>: the OpenXR part, next to the engine's libraries in the APK
