@@ -46,6 +46,10 @@ public:
             for (const json& x : *t) if (x.is_object()) r["trays"].push_back(tray(x, slot((int)num(unit, "id", 0), (int)num(x, "id", 0))));
         }
         if (auto v = state.find("vt_tray"); v != state.end() && v->is_object()) r["spool"] = tray(*v, 254);
+        // the camera, as Orca's DeviceManager reads it: "local" pictures, "rtsps" or "rtsp" a video, "disabled" or "none"; left out if nothing is said
+        const json cam = obj(state, "ipcam"); if (cam.contains("ipcam_dev")) r["has_camera"] = str(cam, "ipcam_dev") == "1";
+        if (const json l = obj(cam, "liveview"); l.contains("local")) r["liveview"] = str(l, "local");
+        if (cam.contains("rtsp_url")) { const std::string u = str(cam, "rtsp_url"); r["liveview"] = u.empty() ? "none" : u == "disable" ? "disabled" : u.compare(0, 5, "rtsps") == 0 ? "rtsps" : "rtsp"; }      // never the address itself
         // the control part of the panel. Fans come as 0..15 (Orca: DevFan)
         for (auto [from, to] : {std::pair{"cooling_fan_speed", "fan_part"}, {"big_fan1_speed", "fan_aux"}, {"big_fan2_speed", "fan_chamber"}})
             if (state.contains(from)) r[to] = (int)std::lround(std::floor(num(state, from, 0) / 1.5) * 10);

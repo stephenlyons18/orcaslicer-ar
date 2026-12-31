@@ -14,7 +14,7 @@
 
 namespace bambu {
 
-enum class Why { None, Unreachable, NotAPrinter, WrongPrinter, WrongCode, Lost, Refused, Full, Cancelled, File };
+enum class Why { None, Unreachable, NotAPrinter, WrongPrinter, WrongCode, Lost, Refused, Full, Cancelled, File, Unsupported };
 struct Error { Why why = Why::None; std::string text; explicit operator bool() const { return why != Why::None; } };
 
 /** Who answered: the certificate's name is the serial number. `genuine`: Bambu Lab's own root signed it. */
@@ -23,7 +23,7 @@ struct Identity { std::string serial; std::vector<std::string> pins; bool genuin
 struct Printer {
     std::string host, serial, code;
     std::vector<std::string> pins;               // SHA-256 of the certificates it may show, as hex
-    int mqtt = 8883, ftps = 990, camera = 6000;
+    int mqtt = 8883, ftps = 990, camera = 6000, video = 322;
 };
 
 /** Asks both services for their certificates. Sends nothing secret. roots: Bambu's root certificates (PEM), may be missing. */
@@ -52,19 +52,23 @@ private:
     std::thread thread;
 };
 
-/** The camera of a P1 or A1: a JPEG picture every now and then, on a thread of its own (the callbacks too). The others stream video (RTSP): not here.
+/** The camera, on a thread of its own (the callbacks too). A P1 or A1 sends a JPEG picture every now and then, an X1, P2S or H2 a video (H.264 over RTSP): bambu::cameraOf says which.
  *  roots: Bambu's root certificates. The access code goes only to the known printer: a pinned certificate, or one that Bambu signed for this serial. */
 class Camera {
 public:
     using OnPicture = std::function<void(const std::string& jpeg)>;
+    /** One picture of the video, with start codes. width, height: only with one that needs no other. False: it cannot be decoded. */
+    using OnVideo = std::function<bool(const std::string& h264, int width, int height)>;
     using OnState = std::function<void(const Error&)>;      // none: it sends pictures; else why not (it tries again, except after a refusal)
-    Camera(Printer p, std::string roots, OnPicture picture, OnState state);
+    /** video: not empty for a printer that sends one */
+    Camera(Printer p, std::string roots, OnPicture picture, OnState state, OnVideo video = nullptr);
     ~Camera();
     Camera(const Camera&) = delete;
 private:
     void run();
-    Error session();
-    Printer p; std::string roots; OnPicture onPicture; OnState onState;
+    Error pictures();
+    Error stream();
+    Printer p; std::string roots; OnPicture onPicture; OnState onState; OnVideo onVideo;
     std::atomic<bool> stop{false}; int wake[2] = {-1, -1}; bool seen = false; std::thread thread;
 };
 

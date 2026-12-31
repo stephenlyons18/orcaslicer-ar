@@ -1,7 +1,9 @@
-// The Bambu client against tests/fake_printer.py: usage bambu_test <mqtt port> <ftps port> <control port> <ca.pem> <folder> <camera port> <picture>
+// The Bambu client against tests/fake_printer.py: usage bambu_test <mqtt port> <ftps port> <control port> <ca.pem> <folder> <camera port> <picture> <video port> <clip>
 #include "../native/printer/bambu.h"
 #include "../native/printer/bambu_status.h"
 #include "../native/printer/bambu_commands.h"
+#include "../native/printer/rtsp.h"
+#include <algorithm>
 #include <arpa/inet.h>
 #include <chrono>
 #include <cstdio>
@@ -69,6 +71,11 @@ static void controls() {
     // what the panel shows of a report
     Status s; s.report(R"({"print":{"command":"push_status","msg":0,"gcode_state":"IDLE","cooling_fan_speed":"15","big_fan1_speed":"8","lights_report":[{"node":"chamber_light","mode":"on"}],"home_flag":261,"ams_status":256,"fun":"4100001000","ams":{"ams":[{"id":"0","humidity":"4","temp":"24.5","tray":[{"id":"0","tray_type":"PLA","nozzle_temp_min":"190","nozzle_temp_max":"230"}]}]}}})");
     const json j = s.summary(); CHECK(j["fan_part"] == 100 && j["fan_aux"] == 50 && !j.contains("fan_chamber") && j["light"] == true && j["homed"] == 5 && j["changing"] == true, "%s", j.dump().c_str());
+    // which camera
+    auto cam = [&](const char* ipcam, const std::string& model, const char* line, const char* part) { Status t; t.report(std::string(R"({"print":{"command":"push_status","msg":0,"gcode_state":"IDLE")") + ipcam + "}}"); const Reply r = cameraOf(t.summary(), model); CHECK(r.line == line && r.why.find(part) != std::string::npos && r.why.empty() != r.line.empty(), "%s %s: '%s' '%s'", ipcam, model.c_str(), r.line.c_str(), r.why.c_str()); CHECK(t.summary().dump().find("10.0.0") == std::string::npos, "the camera's address is told"); };
+    const std::string x1 = "Bambu Lab X1 Carbon"; cam("", p1s, "pictures", ""); cam(R"(,"ipcam":{"ipcam_dev":"1"})", a1, "pictures", ""); cam(R"(,"ipcam":{"liveview":{"local":"local"}})", "", "pictures", ""); cam(R"(,"ipcam":{"ipcam_dev":"0"})", p1s, "", "malfunctioning");
+    cam(R"(,"ipcam":{"ipcam_dev":"1","rtsp_url":"rtsps://10.0.0.9:322/streaming/live/1"})", x1, "video", ""); cam(R"(,"ipcam":{"liveview":{"local":"rtsps","remote":"tutk"}})", "", "video", ""); cam(R"(,"ipcam":{"rtsp_url":"disable"})", "", "", "LAN Only Liveview is off"); cam(R"(,"ipcam":{"liveview":{"local":"disabled"}})", x1, "", "LAN Only Liveview is off");
+    cam(R"(,"ipcam":{"rtsp_url":"rtsp://10.0.0.9/streaming/live/1"})", x1, "", "without encryption"); cam("", x1, "", "update the printer firmware"); cam(R"(,"ipcam":{"rtsp_url":""})", x1, "", "update the printer firmware"); cam(R"(,"ipcam":[1])", x1, "", "update"); CHECK(cameraOf(json::object(), x1).line.empty() && cameraOf(json::object(), x1).why.empty(), "nothing is known yet");
     CHECK(j["json_move"] == true && j["json_home"] == true && j["json_bed"] == false && j["trays"][0]["temp_max"] == 230 && j["ams"][0]["humidity"] == 4, "%s", j.dump().c_str());
 }
 
@@ -87,8 +94,52 @@ static void camera(const Printer& p, const std::string& roots, const std::string
     q = p; q.camera = 1; run(q, "", [](Seen& s) { return !s.said.empty() && s.said[0].why == Why::Unreachable; });
 }
 
+/** The pictures of a file with start codes, as the client gives them: 4 bytes before each part, a new picture at each first slice. */
+static std::vector<std::string> picturesOf(const std::string& file) {
+    std::ifstream f(file, std::ios::binary); const std::string d((std::istreambuf_iterator<char>(f)), {}); std::vector<std::string> r; bool sliced = true;
+    for (size_t at = d.find(std::string("\0\0\1", 3)); at != std::string::npos;) {
+        const size_t e = d.find(std::string("\0\0\1", 3), at + 3); std::string n = d.substr(at + 3, e == std::string::npos ? e : e - at - 3); if (e != std::string::npos && n.back() == 0) n.pop_back();
+        const int kind = n[0] & 31; const bool slice = kind == 1 || kind == 5;
+        if (sliced && (!slice || (n[1] & 128))) { r.push_back(""); sliced = false; }
+        sliced |= slice; r.back() += rtsp::mark() + n; at = e;
+    }
+    return r;
+}
+
+static void video(const Printer& p, const std::string& roots, const std::string& clip, Control& tell) {
+    const auto want = picturesOf(clip); CHECK(want.size() == 20, "%zu pictures in the clip", want.size());
+    struct Seen { std::mutex m; std::condition_variable cv; std::vector<int> got; int odd = 0, alone = 0, jpegs = 0; std::vector<Error> said; bool can = true; };
+    auto run = [&](const Printer& q, const std::string& r, auto done, bool can = true, int ms = 8000) { auto s = std::make_shared<Seen>(); s->can = can;
+        { Camera c(q, r, [s](const std::string&) { ++s->jpegs; }, [s](const Error& e) { std::lock_guard<std::mutex> l(s->m); s->said.push_back(e); s->cv.notify_all(); }, [s, &want](const std::string& h, int w, int t) {
+              std::lock_guard<std::mutex> l(s->m); const auto i = std::find(want.begin(), want.end(), h); s->got.push_back(i == want.end() ? -1 : (int)(i - want.begin()));
+              if (w || t) { ++s->alone; if (w != 640 || t != 360) ++s->odd; } s->cv.notify_all(); return s->can; });
+          std::unique_lock<std::mutex> l(s->m); const bool ok = s->cv.wait_for(l, std::chrono::milliseconds(ms), [&] { return done(*s); }); l.unlock();
+          CHECK(ok, "the video: %zu pictures, %zu states, the last '%s'", s->got.size(), s->said.size(), s->said.empty() ? "" : s->said.back().text.c_str()); }
+        CHECK(!s->odd && !s->jpegs, "a wrong size, or a JPEG"); return s; };
+    auto asked = [&] { std::string r; for (const json& q : json::parse(tell("asked"))) { const std::string l = q[0]; r += l.substr(0, l.find(' ')) + " "; } return r; };
+    tell("reset");
+    { const auto s = run(p, "", [](Seen& s) { return s.got.size() >= 45; }); bool whole = s->got[0] == 0 && s->said.size() == 1 && !s->said[0] && s->alone >= 4; for (size_t i = 1; i < s->got.size(); ++i) whole &= s->got[i] == (s->got[i - 1] + 1) % 20; CHECK(whole, "not every picture, in order, as it was sent");
+      for (int i = 0; i < 100 && asked().find("TEARDOWN") == std::string::npos; ++i) usleep(20000);
+      const std::string a = asked(); CHECK(a == "OPTIONS DESCRIBE DESCRIBE SETUP PLAY TEARDOWN " || a == "OPTIONS DESCRIBE DESCRIBE SETUP PLAY GET_PARAMETER TEARDOWN " || a == "OPTIONS DESCRIBE DESCRIBE SETUP PLAY GET_PARAMETER GET_PARAMETER TEARDOWN ", "asked for: %s", a.c_str());
+      CHECK(tell("asked").find(p.code) == std::string::npos, "the code is readable in a request"); }
+    { const auto s = run(p, "", [](Seen& s) { return s.got.size() >= 90; }, true, 20000); CHECK(s->said.size() == 1, "it was interrupted: nobody told the camera that we are still there"); }
+    tell("reset"); tell("basic on"); run(p, "", [](Seen& s) { return s.got.size() >= 3; });
+    tell("reset"); tell("holes on"); { const auto s = run(p, "", [](Seen& s) { return s.got.size() >= 5; }, true, 20000); CHECK(std::count(s->got.begin(), s->got.end(), -1) == 0, "a damaged picture"); for (size_t i = 1; i < s->got.size(); ++i) CHECK(s->got[i] == (s->got[i - 1] + 1) % 20 || s->got[i] % 10 == 0, "%d after %d", s->got[i], s->got[i - 1]); }
+    // the certificate comes first, then the question who we are
+    tell("reset"); Printer q = p; q.pins = {"00"}; run(q, roots, [](Seen& s) { return !s.got.empty(); }); tell("reset");
+    run(q, "", [](Seen& s) { return !s.said.empty() && s.said[0].why == Why::WrongPrinter; }); CHECK(asked().empty(), "a stranger was asked: %s", asked().c_str());
+    q = p; q.code = "wrong"; { const auto s = run(q, "", [](Seen& s) { return !s.said.empty(); }); CHECK(s->said[0].why == Why::WrongCode && s->got.empty(), "%s", s->said[0].text.c_str()); CHECK(asked() == "OPTIONS DESCRIBE DESCRIBE ", "a wrong code is tried again: %s", asked().c_str()); }
+    tell("reset"); tell("dark on"); run(p, "", [](Seen& s) { return !s.said.empty() && s.said[0].text.find("LAN Only Liveview") != std::string::npos && s.got.empty(); }); q = p; q.video = 1; run(q, "", [](Seen& s) { return !s.said.empty() && s.said[0].why == Why::Unreachable; });
+    tell("reset"); tell("h265 on"); run(p, "", [](Seen& s) { return !s.said.empty() && s.said[0].why == Why::Unsupported && s.said[0].text.find("H265") != std::string::npos; });
+    tell("reset"); { const auto s = run(p, "", [](Seen& s) { return !s.said.empty() && s.said.back().why == Why::Unsupported; }, false); CHECK(s->got.size() == 1, "it goes on although nothing can decode it"); }
+    // dropped: says so, and comes back by itself with a picture that needs no other
+    tell("reset"); { bool cut = false; size_t before = 0; const auto s = run(p, "", [&](Seen& s) { if (!cut && s.got.size() >= 3) { cut = true; tell("drop_video"); } if (!before && s.said.size() > 1) before = s.got.size(); return s.said.size() >= 3 && s.got.size() > before + 2; }, true, 12000);
+      CHECK(s->said.size() >= 3 && s->said[1].why == Why::Lost && !s->said[2] && s->got[before] == 0, "%s", s->said.size() > 1 ? s->said[1].text.c_str() : ""); }
+    { tell("reset"); const auto t = std::chrono::steady_clock::now(); { Camera c(p, "", nullptr, [](const Error&) {}, [](const std::string&, int, int) { return true; }); usleep(400000); } CHECK(std::chrono::steady_clock::now() - t < std::chrono::seconds(1), "leaving takes long"); }
+}
+
 int main(int n, char** v) {
-    if (n < 8) return 2;
+    if (n < 10) return 2;
     controls();
     const int mqtt = std::atoi(v[1]), ftps = std::atoi(v[2]); Control tell(std::atoi(v[3])); const std::string ca = v[4], dir = v[5], host = "127.0.0.1";
     auto got = [&](const char* what) { return json::parse(tell(what)); };
@@ -192,6 +243,6 @@ int main(int n, char** v) {
         CHECK(possible(Act::Pause, "RUNNING") && !possible(Act::Pause, "PAUSE") && !possible(Act::Pause, "IDLE") && possible(Act::Resume, "PAUSE") && !possible(Act::Resume, "RUNNING"), "pause and resume");
         CHECK(possible(Act::Stop, "PREPARE") && possible(Act::Stop, "PAUSE") && !possible(Act::Stop, "IDLE") && !possible(Act::Stop, "FINISH") && !possible(Act::Stop, ""), "stop");
     }
-    tell("reset"); { Printer p = good; p.camera = std::atoi(v[6]); camera(p, ca, v[7], tell); }
+    tell("reset"); { Printer p = good; p.camera = std::atoi(v[6]); camera(p, ca, v[7], tell); p.video = std::atoi(v[8]); video(p, ca, v[9], tell); }
     std::printf("%d checks, %d failed\n", checks, failed); return failed != 0;
 }
