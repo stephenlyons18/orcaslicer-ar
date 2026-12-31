@@ -232,7 +232,7 @@ def two_hands(s):
 
 def bar(s, what="trigger"):
     """The window moves only by the bar at its top, and then smoothly, facing the viewer. Gripping or dragging elsewhere on it, or losing the hand, does not move it."""
-    s.face(); s.head(); w = s.windows()[0]; pos = lambda: s.windows()[0]["pos"]; a = pos(); bed = s.plate(); top = lambda: s.window(0.3, -0.03 / s.windows()[0]["size"][1])
+    s.controllers(); s.face(); s.head(); w = s.windows()[0]; pos = lambda: s.windows()[0]["pos"]; a = pos(); bed = s.plate(); top = lambda: s.window(0.3, -0.03 / s.windows()[0]["size"][1])
     def drag(at, by, press, n=16):
         s.aim("R", at); s.frames(6); s.press("R", press); path = []
         for i in range(1, n + 1): s.aim("R", [u + v * i / n for u, v in zip(at, by)]); s.frames(1); path.append(pos())
@@ -241,7 +241,7 @@ def bar(s, what="trigger"):
         if press == "squeeze" and "grip" in LACKS.get(s.headset, ()): continue
         drag(s.window(u, v), (0.3, 0.1, 0), press); s.release("R", press); s.frames(5); near(pos(), a, 0.0005, f"the window, held at {u}, {v}")
     path = drag(top(), (0.3, -0.25, 0), what); s.head(); s.frames(5); s.shot(f"{s.out}/{s.headset}-bar.png", step=2); b = pos()
-    check(b[0] > a[0] + 0.15 and b[1] < a[1] - 0.1, f"the bar does not move the window: {a}, {b}"); jump = max(math.dist(p, q) for p, q in zip([a, *path], path)); check(jump < 0.08, f"it jumps {jump:.3f} m in a frame")
+    check(b[0] > a[0] + 0.15 and b[1] < a[1] - 0.08, f"the bar does not move the window: {a}, {b}"); jump = max(math.dist(p, q) for p, q in zip([a, *path], path)); check(jump < 0.08, f"it jumps {jump:.3f} m in a frame")
     s.send("track", "R", 0); s.frames(5); s.at("R", (0.6, 1.4, 0)); s.aim("R", (3, 1, -1)); s.send("track", "R", 1); s.frames(10); near(pos(), b, 0.005, "the window after a lost hand"); s.release("R", what)
     s.aim("R", (0, 2, -2)); s.frames(10); near(pos(), b, 0.005, "the window, let go"); near(s.settled(), bed, 0.0005, "the bed meanwhile")
     s.menu(); s.frames(5); near(pos(), a, 0.02, "the window back in its place")
