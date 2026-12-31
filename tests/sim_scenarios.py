@@ -1002,6 +1002,49 @@ def skip(s):
     s.start(); cube(s)
 
 
+def linked(s):
+    """The printer's address and code typed in, and its first report."""
+    s.controllers(); s.face(); s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); s.tap(0.27, 0.334); time.sleep(1.5); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer"); time.sleep(0.5)
+
+
+def beside(s, name, gap=0.022):
+    """Presses the check box to the left of a text."""
+    t = [t for t in s.texts() if s.called(t, name)][-1]; s.controllers(); s.face(); s.tap(t[0] - gap, (t[1] + t[3]) / 2); time.sleep(0.8)
+
+
+def silent(s): log = s.adb("logcat", "-d"); check("12345678" not in log and "03900A" not in log and "09400A" not in log and "FAKEAMS" not in log, "the code or a serial number is in the log")
+
+
+def settings(s):
+    """What the desktop's windows set on the printer: a slot of the AMS, and a print option; each sent once, when it is confirmed. Its nozzle, storage and versions are only shown."""
+    with FakePrinter(s, "03900A000000001") as p:
+        p("live on"); s.start(); linked(s); sent = lambda: [next(iter(j.values())) for j in json.loads(p("got"))]; shot = lambda name: s.panel_shot(f"{s.out}/{s.headset}-{name}.png", step=2)
+        s.choose("A1"); s.choose("Edit"); s.wait(lambda: s.has("AMS Materials Setting*") and s.has("*°C"), 15, "the slot's window"); shot("slot"); s.choose("Close"); check(not sent(), f"sent without a confirmation: {sent()}")
+        s.choose("Edit", "Reset"); shot("slot-reset"); s.choose("Cancel", "Close"); check(not sent(), "cleared after a cancel"); s.choose("Edit"); time.sleep(1); s.choose("Confirm"); s.wait(lambda: len(sent()) == 1, 5, "the slot"); j = sent()[0]; check(j["command"] == "ams_filament_setting" and (j["ams_id"], j["slot_id"], j["tray_id"]) == (0, 0, 0) and j["tray_type"] == "PLA", f"the slot: {j}")
+        s.choose("Printer Parts"); shot("parts"); check(s.has("Stainless Steel") and s.has("0.4 mm") and s.has("Please change the nozzle settings on the printer.") and not s.has("Refresh"), "the nozzle"); s.choose("Close")
+        s.choose("Print Options"); shot("options"); check(s.has("Auto-recover from step loss") and s.has("Allow Prompt Sound") and s.has("Filament Tangle Detection") and not s.has("*paghetti*"), f"only what this printer has: {[t[4] for t in s.texts()]}"); beside(s, "Auto-recover from step loss"); s.wait(lambda: len(sent()) == 2, 5, "the option"); j = sent()[1]; check(j["command"] == "print_option" and j["auto_recovery"] is True and j["option"] == 1, f"the option: {j}"); shot("options-after"); s.choose("Close")
+        s.choose("Storage"); shot("storage"); check(s.has("The files on it cannot be listed*"), "what is not possible is not told"); s.choose("Close"); s.choose("Firmware"); shot("firmware"); check(s.has("01.02.03.04") and s.has("AMS-1") and s.has("Updates are made on the printer's screen*") and not s.has("*FAKEAMS*"), "the versions"); s.choose("Close")
+        says(p, "RUNNING"); s.choose("A1"); s.choose("Edit"); time.sleep(1); s.choose("Confirm"); time.sleep(0.8); check(len(sent()) == 2, f"more than was asked for: {sent()[2:]}"); silent(s)
+    s.start(); cube(s)
+
+
+def print_two_nozzles(s):
+    """A plate for two nozzles is started on such a printer: each filament only from what leads to its nozzle. With another nozzle than the sliced one nothing is sent."""
+    f = "Bambu PLA Basic @BBL H2D"; machine = "Bambu Lab H2D 0.4 nozzle"; unit = lambda i, info: {"id": str(i), "info": info, "tray": [{"id": "0", "tray_type": "PLA", "tray_color": "0000FFFF" if i else "FF0000FF"}]}
+    has = lambda left: {"cfg": "0", "fun": "0", "aux": "0", "stat": "0", "ams": {"tray_exist_bits": "11", "ams": [unit(0, "3"), unit(1, "103")]}, "device": {"nozzle": {"state": 0, "info": [{"id": 0, "diameter": 0.4, "type": "HS01", "stat": 0}, {"id": 1, "diameter": left, "type": "HS01", "stat": 0}]}}}
+    s.other = {"models": [{"vendor": "BBL", "model": "Bambu Lab H2D", "nozzle_diameter": "0.4"}], "filaments": [f], "presets": {"machine": machine, "filaments": [f, f]},
+               "orca_presets": [{"machine": machine, "filament": f, "filament_01": f, "process": "0.20mm Standard @BBL H2D", "filament_colors": "#FF0000,#0000FF"}]}
+    try:
+        with FakePrinter(s, "09400A000000001") as p:
+            s.start(); bring(s, "block.stl", solid(30, 20, 10)[0]); s.wait(lambda: s.selected()[5] > 0, 20, "the block"); linked(s); says(p, "IDLE", **has(0.6)); sent = lambda: [j["print"] for j in json.loads(p("got")) if "print" in j]
+            k = s.log().count("a print of"); s.choose("Slice plate"); s.wait(lambda: s.log().count("a print of") > k, 120, "the print"); s.controllers(); s.face(); s.tap(0.965, 0.081); time.sleep(1); beside(s, "*is on the bed, and it is empty"); s.panel_shot(f"{s.out}/{s.headset}-two-refused.png", step=2)
+            side = "Left" if s.has("*, Left Nozzle") else "Right"; check(s.has("left 0.4 mm*"), "which nozzles it was sliced for")
+            if side == "Left": check(s.has("*sliced for a 0.4 mm left nozzle*"), "the other nozzle is not told"); s.choose("Print now"); time.sleep(1); check(not sent() and not json.loads(p("files")), "sent for the wrong nozzle")
+            says(p, "IDLE", **has(0.4)); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-two-print.png", step=2); check(s.has("AMS B1: PLA" if side == "Left" else "AMS A1: PLA"), "the spool that leads there"); s.choose("Print now"); s.wait(sent, 40, "the start"); j = sent()[0]
+            unit_id = 1 if side == "Left" else 0; check(j["command"] == "project_file" and j["ams_mapping"][0] == unit_id * 4 and j["ams_mapping2"][0] == {"ams_id": unit_id, "slot_id": 0} and j["ams_mapping2"][1:] == [{"ams_id": 255, "slot_id": 255}] and j["use_ams"] is True, f"the start: {j}"); time.sleep(2); check(len(sent()) == 1, "started twice"); silent(s)
+    finally: s.other = {}; s.start(); cube(s)
+
+
 def presets(s):
     """A changed setting is marked, counts for the print, can be taken back, or saved as a preset of one's own: that one is chosen, listed, and deleted again."""
     field = lambda: (lambda y: min((t for t in s.texts() if re.fullmatch(r"\d+\.\d+", t[4]) and 0.19 < t[0] < 0.3), key=lambda t: abs((t[1] + t[3]) / 2 - y)))(s.find("Layer height")[1]); height = lambda: field()[4]; own = "0.20mm Standard @BBL A1 - Copy"
@@ -1147,7 +1190,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, presets, filaments, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, skip, warnings, ams, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, presets, filaments, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, skip, settings, print_two_nozzles, warnings, ams, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
 
 
 def main():

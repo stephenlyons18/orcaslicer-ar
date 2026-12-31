@@ -22,8 +22,8 @@ app on a real printer. Every merge to `dev` publishes the APK as `dev-build`.
 3. The printer's controls and camera (B27), **only with the user at the printer**: light first, then a fan, then homing.
 4. Waiting for the user's word: skipping objects during a print (B30, pull request 21), and whether to port the engine to OrcaSlicer 2.5.5
    ourselves or wait for orcaslicer-android (B20: it changes the G-code; what is left to do is on the card).
-5. Other headsets (B15): what remains needs the headsets, or new permissions. The PC build (B16) is not started. Two nozzles (B32) needs
-   someone with such a printer.
+5. Other headsets (B15): what remains needs the headsets, or new permissions. The PC build (B16) is not started. A start on a
+   printer with two nozzles (B32) is written, and needs someone with such a printer.
    `docs/PARITY.md` has the state of every feature.
 
 ## Only a headset can tell
