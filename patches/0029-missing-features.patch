@@ -89,14 +89,16 @@ index e9df7b8..9a7a465 100644
              val sel = app.project.optJSONArray("selection")?.optJSONObject(0) ?: run { close(); return }
              val o = app.project.optJSONArray("objects")?.optJSONObject(sel.optInt("obj")) ?: run { close(); return }
 diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ObjectList.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ObjectList.kt
-index 08b326d..d8767ee 100644
+index 08b326d..08f543a 100644
 --- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ObjectList.kt
 +++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ObjectList.kt
-@@ -9,12 +9,14 @@ import androidx.compose.foundation.combinedClickable
+@@ -9,12 +9,18 @@ import androidx.compose.foundation.combinedClickable
  import androidx.compose.foundation.layout.*
  import androidx.compose.foundation.rememberScrollState
  import androidx.compose.foundation.shape.RoundedCornerShape
 +import androidx.compose.foundation.text.BasicTextField
++import androidx.compose.foundation.text.KeyboardActions
++import androidx.compose.foundation.text.KeyboardOptions
  import androidx.compose.foundation.verticalScroll
  import androidx.compose.material3.*
  import androidx.compose.runtime.*
@@ -104,10 +106,12 @@ index 08b326d..d8767ee 100644
  import androidx.compose.ui.Modifier
  import androidx.compose.ui.graphics.Color
 +import androidx.compose.ui.graphics.SolidColor
++import androidx.compose.ui.platform.LocalFocusManager
++import androidx.compose.ui.text.input.ImeAction
  import androidx.compose.ui.text.style.TextOverflow
  import androidx.compose.ui.unit.Dp
  import androidx.compose.ui.unit.dp
-@@ -51,8 +53,13 @@ fun ObjectList(app: AppState) {
+@@ -51,8 +57,14 @@ fun ObjectList(app: AppState) {
      val selected = remember(sel.toString()) { (0 until sel.length()).map { sel.getJSONObject(it) } }
      val expanded = remember { mutableStateMapOf<String, Boolean>() }
      var menu by remember { mutableStateOf(false) }
@@ -115,13 +119,14 @@ index 08b326d..d8767ee 100644
      val c = desk()
      Column(Modifier.fillMaxSize()) {
 +        // Sidebar's search bar over the list (SearchObjectDialog)
++        val focus = LocalFocusManager.current
 +        BasicTextField(search, { search = it }, Modifier.fillMaxWidth().padding(6.dp).background(c.field, RoundedCornerShape(4.dp)).border(1.dp, c.border, RoundedCornerShape(4.dp))
-+            .padding(horizontal = 8.dp, vertical = 7.dp), singleLine = true, textStyle = deskText(13), cursorBrush = SolidColor(c.accent),
++            .padding(horizontal = 8.dp, vertical = 7.dp), singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }), textStyle = deskText(13), cursorBrush = SolidColor(c.accent),
 +            decorationBox = { inner -> Box { if (search.isEmpty()) Text(tr("Search plate, object and part."), style = deskText(13, color = c.textDim)); inner() } })
          // header (wxDataViewCtrl columns)
          Row(Modifier.fillMaxWidth().background(c.header).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
              Text(tr("Name"), Modifier.weight(1f), style = deskText(13, color = c.textDim))
-@@ -62,6 +69,7 @@ fun ObjectList(app: AppState) {
+@@ -62,6 +74,7 @@ fun ObjectList(app: AppState) {
          }
          HorizontalDivider(color = c.border)
          Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -129,7 +134,7 @@ index 08b326d..d8767ee 100644
              val byPlate = (0 until objs.length()).groupBy { i ->
                  objs.getJSONObject(i).optJSONArray("instances")?.optJSONObject(0)?.optInt("plate", -1) ?: -1
              }
-@@ -83,6 +91,27 @@ fun ObjectList(app: AppState) {
+@@ -83,6 +96,27 @@ fun ObjectList(app: AppState) {
      if (menu) Box { OrcaContextMenu(app) { menu = false } }
  }
  
@@ -267,19 +272,118 @@ index adb986e..c0043f7 100644
                          onChange: (Float) -> Unit) {
      fun toPos(v: Float) = if (log) ((Math.log(v.toDouble()) - Math.log(min.toDouble())) / (Math.log(max.toDouble()) - Math.log(min.toDouble()))).toFloat() else (v - min) / (max - min)
      fun fromPos(p: Float) = if (log) Math.exp(Math.log(min.toDouble()) + p * (Math.log(max.toDouble()) - Math.log(min.toDouble()))).toFloat() else min + p * (max - min)
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/settings/ComparePresets.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/ComparePresets.kt
+new file mode 100644
+index 0000000..843e4d4
+--- /dev/null
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/ComparePresets.kt
+@@ -0,0 +1,70 @@
++package org.orcaport.mobile.settings
++
++import androidx.compose.foundation.background
++import androidx.compose.foundation.border
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material3.*
++import androidx.compose.runtime.*
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import org.json.JSONArray
++import org.json.JSONObject
++import org.orcaport.mobile.AppState
++import org.orcaport.mobile.engine.jobj
++import org.orcaport.mobile.prepare.DeskDialog
++import org.orcaport.mobile.ui.*
++
++private val KINDS = listOf("printer" to "Printer", "filament" to "Filament", "print" to "Process")
++
++/** DiffPresetDialog: two presets of a kind side by side, and the settings in which they differ. */
++@Composable
++fun ComparePresetsDialog(app: AppState, first: String, onDismiss: () -> Unit) {
++    var kind by remember { mutableStateOf(first) }
++    var all by remember { mutableStateOf(false) }
++    var names by remember { mutableStateOf(listOf<String>()) }
++    var left by remember { mutableStateOf("") }
++    var right by remember { mutableStateOf("") }
++    var diff by remember { mutableStateOf<JSONObject?>(null) }
++    val c = desk()
++    LaunchedEffect(kind, all) {
++        val current = app.presets.optJSONObject(kind)?.optString("name").orEmpty()
++        app.call("presets.list", jobj("type" to kind, "all" to all)) { r ->
++            val a = r as? JSONArray ?: JSONArray()
++            names = (0 until a.length()).map { a.getJSONObject(it).optString("name") }
++            if (left !in names) left = current.takeIf { it in names } ?: names.firstOrNull().orEmpty()
++            if (right !in names) right = names.firstOrNull { it != left } ?: left
++        }
++    }
++    LaunchedEffect(kind, left, right) {
++        diff = null
++        if (left.isNotEmpty() && right.isNotEmpty()) app.call("presets.diff", jobj("type" to kind, "left" to left, "right" to right)) { diff = it as? JSONObject }
++    }
++    DeskDialog(tr("Compare presets"), onDismiss = onDismiss, ok = onDismiss, cancelLabel = null) {
++        DeskChoice(KINDS.map { tr(it.second) }, KINDS.indexOfFirst { it.first == kind }, Modifier.width(180.dp)) { kind = KINDS[it].first }
++        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++            DeskChoice(names, names.indexOf(left), Modifier.weight(1f)) { left = names[it] }
++            DeskChoice(names, names.indexOf(right), Modifier.weight(1f)) { right = names[it] }
++        }
++        Row(verticalAlignment = Alignment.CenterVertically) { DeskCheck(all) { all = it }; Text(tr("Show all presets (including incompatible)"), style = deskText(13)) }
++        val o = diff?.optJSONArray("options") ?: return@DeskDialog
++        val rows = (0 until o.length()).map { o.getJSONObject(it) }.sortedBy { it.optString("category") }
++        val notice = diff?.optString("notice").orEmpty()
++        if (rows.isEmpty()) Text(notice.ifEmpty { tr("Presets are the same") }, style = deskText(13, color = c.textDim))
++        else LazyColumn(Modifier.heightIn(max = 380.dp).fillMaxWidth().border(1.dp, c.border, RoundedCornerShape(4.dp))) {
++            items(rows) { r ->
++                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp)) {
++                    Text(listOf(r.optString("category"), r.optString("label")).filter { it.isNotEmpty() }.joinToString(": "), style = deskText(13, FontWeight.Bold))
++                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                        Text(r.optString("old"), Modifier.weight(1f), style = deskText(12), maxLines = 4)
++                        Text(r.optString("new"), Modifier.weight(1f).background(c.selection.copy(alpha = 0.4f)), style = deskText(12), maxLines = 4)
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
+index a00dda6..2c909b7 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
+@@ -83,12 +83,13 @@ fun TabBar(app: AppState, compact: Boolean, onSlice: (all: Boolean) -> Unit, onE
+         Spacer(Modifier.width(10.dp))
+         // MainFrame::available_print_actions (device.state): Print (send to the print host), the sliced file, the G-code
+         val actions = app.device.optJSONArray("actions")
+-        val menu = if (actions != null && actions.length() > 0) List(actions.length()) { i ->
++        val opened = app.project.optBoolean("only_gcode")          // an opened G-code file: it can only be exported again
++        val menu = if (!opened && actions != null && actions.length() > 0) List(actions.length()) { i ->
+             val a = actions.getJSONObject(i)
+             a.optString("label") to when (a.optString("key")) { "bambu_print" -> "bambu_print"; "bambu_send" -> "bambu"; "send_gcode" -> "send"; "export_sliced_file" -> "plate_3mf"; else -> "gcode" }
+         } else listOf(tr("Export G-code file") to "gcode")
+         val current = menu.firstOrNull { it.first == app.exportAction } ?: menu.first()
+-        SplitButton(current.first, enabled = app.canExport, modifier = bm, fill = narrow,
++        SplitButton(current.first, enabled = app.canExportGcode, modifier = bm, fill = narrow,
+             menu = menu.map { (label, what) -> label to { app.exportAction = label; onExport(what) } }) { onExport(current.second) }
+     }
+     BoxWithConstraints(Modifier.fillMaxWidth().background(FrameColors.tabbar)) {
 diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
-index 46b76d0..a7714d8 100644
+index 46b76d0..fabd0a8 100644
 --- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
 +++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
-@@ -222,7 +222,7 @@ private fun FileMenu(app: AppState, open: Boolean, onDismiss: () -> Unit) {
+@@ -222,9 +222,9 @@ private fun FileMenu(app: AppState, open: Boolean, onDismiss: () -> Unit) {
              MenuItem(tr("Export all plate sliced file"), enabled = app.canExport) {
                  close(); onDismiss(); app.export("project.export_sliced", jobj("all" to true), "$base.gcode.3mf", "Sliced file exported")
              }
 -            MenuItem(tr("Export G-code"), enabled = app.canExport) { close(); onDismiss(); app.exportGcode() }
 +            MenuItem(tr("Export G-code"), enabled = app.canExportGcode) { close(); onDismiss(); app.exportGcode() }
              MenuItem(tr("Export Preset Bundle")) { close(); onDismiss(); app.exportBundle = true }
-             MenuItem(tr("Export toolpaths as OBJ"), enabled = app.canExport) {
+-            MenuItem(tr("Export toolpaths as OBJ"), enabled = app.canExport) {
++            MenuItem(tr("Export toolpaths as OBJ"), enabled = app.canExportGcode) {
                  close(); onDismiss(); app.exportToFolder("preview.export_obj", JSONObject(), "Toolpaths exported", "$base.obj")
+             }
+         }
 @@ -261,6 +261,7 @@ private fun MainMenu(app: AppState, open: Boolean, onDismiss: () -> Unit) {
              MenuItem(tr("Duplicate Current Plate"), enabled = prepare) { close(); onDismiss(); app.projectCall("plate.duplicate") }
              HorizontalDivider()
@@ -374,11 +478,29 @@ index e67e731..f30fe2e 100644
      {"orient", orient},
      {"object.center", center},
 diff --git a/mobile/core/src/Filaments.cpp b/mobile/core/src/Filaments.cpp
-index 7c5676f..f893b80 100644
+index 7c5676f..6a7460d 100644
 --- a/mobile/core/src/Filaments.cpp
 +++ b/mobile/core/src/Filaments.cpp
-@@ -1391,6 +1391,45 @@ void filaments_refresh_mixed()
+@@ -1389,8 +1389,64 @@ void filaments_refresh_mixed()
+     wxGetApp().m_plater = nullptr;
+ }
  
++// BBLPrinterAgent::to_orca_filament_id: the printer's number of a filament ("GFA00") -> Orca's; one without a row stays as it is
++static std::string to_orca_filament_id(const std::string &id)
++{
++    static const std::map<std::string, std::string> map = [] {
++        std::map<std::string, std::string> m;
++        try {
++            std::ifstream file(resources_dir() + "/printers/bambu_filament_ids.json");
++            const json    doc = json::parse(file);
++            for (const auto &[orca, row] : doc.at("filaments").items()) m.emplace(row.at("bambu_id").get<std::string>(), orca);
++        } catch (const std::exception &e) { BOOST_LOG_TRIVIAL(error) << "Bambu filament id map: " << e.what(); }
++        return m;
++    }();
++    const auto it = map.find(id);
++    return it != map.end() ? it->second : id;
++}
++
  static Commands reg({
      // the sidebar's "+" (Sidebar::add_filament: a physical slot before the mixed ones) and "-" (delete_filament: the last)
 +    // Sidebar::sync_ams_list, "overwriting": the project's filaments become those of the printer's spools. The app hands over
@@ -394,7 +516,8 @@ index 7c5676f..f893b80 100644
 +             colour = "#" + (colour.size() >= 6 ? colour.substr(0, 6) : std::string("FFFFFF"));
 +             const int ams = id >= 128 ? id : id / 4, slot = id >= 128 ? 0 : id % 4;
 +             DynamicPrintConfig c;
-+             c.set_key_value("filament_id", new ConfigOptionStrings{t.value("filament", std::string()).empty() ? std::string("unknown") : t["filament"].get<std::string>()});
++             const std::string filament = t.value("filament", std::string());
++             c.set_key_value("filament_id", new ConfigOptionStrings{filament.empty() ? std::string("unknown") : to_orca_filament_id(filament)});
 +             c.set_key_value("ams_id", new ConfigOptionStrings{std::to_string(ams)});
 +             c.set_key_value("slot_id", new ConfigOptionStrings{std::to_string(slot)});
 +             c.set_key_value("filament_type", new ConfigOptionStrings{type});

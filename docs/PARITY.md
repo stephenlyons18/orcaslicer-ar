@@ -68,7 +68,7 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | An object over the edge of the plate | the plate is not sliced, and the window says why | sim |
 | Several colours, a prime tower, a printer with two nozzles | panel, and the brush on the object | sim: sliced and exported on A1, X1 Carbon and H2D; the H2D's G-code was not compared with the desktop |
 | Several plates: slice all, export each | panel; the plate by ray | sim, once by hand |
-| An opened G-code file | shown on the plate, exported again as it is; **missing:** sending it to a printer | sim, once by hand |
+| An opened G-code file | shown on the plate, exported again as it is; **missing:** sending it to a printer | sim |
 | G-code preview, layer slider | native: the print stands on the plate; hold it to put its top layer there, by ray or by hand, layer by layer with the stick; the window's slider follows | sim |
 | The headset's own models of its controllers, when no camera shows the real ones | native, where the headset offers them; else our Touch models, or a dot | sim |
 | Calibration prints | panel | no |
@@ -103,12 +103,12 @@ engine's command, nobody has pressed it. A real keyboard's shortcuts work as on 
 | Cut to the clipboard, delete all, deselect all | panel | no |
 | Duplicate a plate; its name, bed type, print order, spiral vase and filament order | panel | no |
 | Tools of the brushes: circle, sphere, triangle, height range, fill, gap fill, on overhangs only, erase all | panel; the scenarios use only the tool that is set at the start | no |
-| Rename an object or a part | panel, from its menu | no |
-| Options of arrange (distance, rotation, several materials, Y axis) | panel: the arrange button opens them, at the bed too. Orient has none on the desktop either | no |
+| Rename an object or a part | panel, from its menu | sim (an object) |
+| Options of arrange (distance, rotation, several materials, Y axis) | panel: the arrange button opens them, at the bed too. Orient has none on the desktop either | sim |
 | Select the objects of a plate, or of all plates | panel, from the plate's menu | no |
 | Rectangle selection | **missing** | |
-| Search in the object list: plates, objects, parts | panel | no |
-| The plate's menu: delete, fix, reload, arrange or orient everything on it, delete the plate | panel; at the bed: a press that rests on the empty plate | no |
+| Search in the object list: plates, objects, parts | panel | sim |
+| The plate's menu: delete, fix, reload, arrange or orient everything on it, delete the plate | panel; at the bed: a press that rests on the empty plate | sim: select, arrange and delete all; the other entries no |
 
 ### View and preview
 
@@ -122,7 +122,7 @@ engine's command, nobody has pressed it. A real keyboard's shortcuts work as on 
 | Moves within a layer, one layer only, go to a layer, G-code window, tool position | panel | no |
 | Pause, filament change or own G-code at a layer | panel: a press that rests on the layer slider; the plate is sliced again | no |
 | Export the toolpaths as OBJ | panel | no |
-| Statistics of all plates | panel: a button in the legend once two plates are sliced | no |
+| Statistics of all plates | panel: a button in the legend once two plates are sliced | sim |
 
 ### Settings and filaments
 
@@ -137,9 +137,9 @@ engine's command, nobody has pressed it. A real keyboard's shortcuts work as on 
 | Colours of a textured model when it is imported | panel | no |
 | Preferences, language | panel; what belongs to a mouse, a window or the desktop's system is left out | no |
 | Create a filament of your own | panel: the wizard's button opens the filament settings, saved there under a new name; **missing:** the desktop's guided dialog | no |
-| Compare presets | panel; **missing:** moving the differences from one to the other | no |
-| Which nozzle prints which filament (filament grouping) | panel, on Bambu printers with two nozzles: the slicer chooses, or by hand | no |
-| Take over the filaments of the printer's AMS | panel: replaces the project's filaments; **missing:** matching them one by one, colours only | no |
+| Compare presets | panel; **missing:** moving the differences from one to the other | sim |
+| Which nozzle prints which filament (filament grouping) | panel, on Bambu printers with two nozzles: the slicer chooses, or by hand | sim |
+| Take over the filaments of the printer's AMS | panel: replaces the project's filaments; **missing:** matching them one by one, colours only | sim, with a simulated printer |
 
 ### Files, accounts and help
 

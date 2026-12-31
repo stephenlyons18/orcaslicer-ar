@@ -8,7 +8,7 @@ CODE, DIR, DATA, SERIAL = "12345678", sys.argv[1], int((sys.argv + ["0"])[2]), s
 PICTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "camera.jpg")
 FULL = {"print": {"command": "push_status", "msg": 0, "sequence_id": "1", "gcode_state": "IDLE", "mc_percent": 0, "nozzle_temper": 24.5, "nozzle_target_temper": 0, "bed_temper": 22,
                   "bed_target_temper": 0, "nozzle_diameter": "0.4", "wifi_signal": "-45dBm", "layer_num": 0, "total_layer_num": 0, "print_error": 0, "hms": [],
-                  "ams": {"tray_now": "255", "ams": [{"id": "0", "humidity": "4", "tray": [{"id": "0", "tray_type": "PLA", "tray_color": "00AE42FF", "remain": 80, "nozzle_temp_min": "190", "nozzle_temp_max": "230"}, {"id": "1"}]}]},
+                  "ams": {"tray_now": "255", "ams": [{"id": "0", "humidity": "4", "tray": [{"id": "0", "tray_type": "PLA", "tray_info_idx": "GFA00", "tray_color": "00AE42FF", "remain": 80, "nozzle_temp_min": "190", "nozzle_temp_max": "230"}, {"id": "1"}]}]},
                   "cooling_fan_speed": "0", "big_fan1_speed": "0", "big_fan2_speed": "0", "lights_report": [{"node": "chamber_light", "mode": "on"}], "home_flag": 256, "spd_lvl": 2, "ams_status": 0,
                   "vt_tray": {"id": "254", "tray_type": "PETG", "tray_color": "FFFFFFFF"}}}
 

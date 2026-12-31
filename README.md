@@ -26,6 +26,7 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | Headset differences: 15 controller profiles, bare hands, passthrough by layer or blend mode, or none | host-tested; three kinds of headset simulated |
 | Headset app: passthrough, plate in the room, hands, controllers, floating panel, first-run wizard | works on the simulated headset |
 | The selected printer's bed: its own model as a solid body, true size, with the build volume outlined | works on the simulated headset |
+| Picking an object up off the bed, by hand or controller, near or from afar: hold it in the air, turn it, make it larger or smaller with two hands, put it down | works on the simulated headset |
 | Cutting and painting in your hands: hold the cut plane, paint with a fingertip, the controller's tip or its ray | works on the simulated headset |
 | Edit in the room or in the normal view in the window, switched at any time | works on the simulated headset |
 | The whole 3D toolbar at the front edge of the bed, by fingertip or ray, with undo and the open tool's options | works on the simulated headset |

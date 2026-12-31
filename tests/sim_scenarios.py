@@ -13,6 +13,7 @@ from sim import Sim, rotate
 HEADSETS = ("quest3s", "blend", "vr")     # Meta passthrough; standard blending and core controllers; no view of the room
 NEEDS = {"grab_trigger": "only a trigger", "hands": "hands", "object_hand": "hands", "lift_hand": "hands", "paint_hand": "hands", "typing": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "grip", "tracking_loss": "grip", "system_menu": "grip", "device_models": "models"}
 LACKS = {"vr": {"hands", "grip", "models"}, "quest3s": {"models", "only a trigger"}, "blend": {"only a trigger"}}         # vr: its controllers have a trigger and a menu button, nothing else. models: the headset's own ones
+CONTEXT = {"blend": "secondary/click"}   # the button that opens the menu of an object there
 MENU = {"blend": "primary/click"}         # the button that is "menu" there
 FLOOR = {"vr": 1.6}                       # without a floor level the app counts heights from the head at the start
 # in the order of the app's list; the bed's model from front to back in mm (its STL file, across the middle)
@@ -93,6 +94,25 @@ class App(Sim):
             if k == b: break
             x -= 16
         w = self.windows()[0]; self.aim("R", self.window(1 - (width - (x + buttons[b] / 2) / 2000) / w["size"][0], 1 + (0.018 + 0.03) / w["size"][1])); self.frames(4); self.click("R"); self.frames(4)
+
+    def texts(self):
+        """What stands in the window, as the app lists it (ArActivity.dump): (left, top, right, bottom, text). An icon is called "#name". The latest dialog or menu comes last."""
+        return [(*map(float, m[:4]), m[4]) for m in re.findall(r"^ui (\S+) (\S+) (\S+) (\S+) (.*?)\r?$", self.adb("shell", "dumpsys", "activity", ACTIVITY, "ui"), re.M)]
+
+    def find(self, name, among=-1, seconds=5):
+        """The middle of what bears this name, or a name that begins, ends or goes on so (with an * there). Of several the last one: a dialog lies over the rest."""
+        def look():
+            hits = [t for t in self.texts() if self.called(t, name)]
+            return hits and -len(hits) <= among < len(hits) and hits[among]
+        l, t, r, b, _ = self.wait(look, seconds, f'"{name}" in the window'); return (l + r) / 2, (t + b) / 2
+
+    @staticmethod
+    def called(t, name): return name[1:-1] in t[4] if name[0] + name[-1] == "**" else t[4].startswith(name[:-1]) if name.endswith("*") else t[4].endswith(name[1:]) if name.startswith("*") else t[4] == name
+    def has(self, name): return any(self.called(t, name) for t in self.texts())
+    def choose(self, *names):
+        """Presses buttons and menu lines by their names, one after the other."""
+        self.controllers(); self.face()
+        for n in names: self.tap(*self.find(n)); time.sleep(0.5)
 
     def edge(self, x=0.1, z=0.115):
         """A place at the bed's front edge, off its middle."""
@@ -251,11 +271,14 @@ def middle(b): return [(b[i] + b[i + 3]) / 2 for i in range(3)]
 def shifted(b, x, y): return [b[0] + x, b[1] + y, b[2], b[3] + x, b[4] + y, b[5]]
 
 
+def rest_on(s, p):
+    """A press that rests at a place on the bed: the menu of what is there."""
+    s.controllers(); s.head(); s.at("R", (0.2, 1.5, -0.3)); s.aim("R", s.room(p)); s.frames(4); s.press("R", "trigger"); time.sleep(1.2); s.release("R", "trigger"); time.sleep(0.6)
+
+
 def cube(s):
     """A cube, selected, in the middle of an empty plate: from the menu a long press on the plate opens."""
-    s.controllers(); s.head()
-    s.at("R", (0.2, 1.5, -0.3)); s.aim("R", s.room((60, 60, 0))); s.frames(4); s.press("R", "trigger"); time.sleep(1.2); s.release("R", "trigger"); time.sleep(0.6)
-    s.face(); s.tap(0.27, 0.33); time.sleep(0.8); s.tap(0.415, 0.33); s.head(); s.wait(lambda: s.selected()[5] > 0, 8, "the cube"); near(s.selected(), (115.2, 115.2, 0, 140.8, 140.8, 25.6), 0.1, "the cube")
+    rest_on(s, (60, 60, 0)); s.choose("Add Primitive", "Cube"); s.head(); s.wait(lambda: s.selected()[5] > 0, 8, "the cube"); near(s.selected(), (115.2, 115.2, 0, 140.8, 140.8, 25.6), 0.1, "the cube")
 
 
 def object_move(s, put=lambda s, p: s.at("R", p), what="trigger"):
@@ -432,12 +455,16 @@ def toolbar_work(s):
     """The buttons that work on objects, pressed at the bed: copies, arrange, split. What cannot be split says so there, and is answered there."""
     s.controllers(); s.head(0, 1.6, 0, 0, -0.6); s.frames(10); a = s.selected(); size = lambda i: s.selected()[i + 3] - s.selected()[i]
     def ray(name): q = tools_at(s)[name]; s.at("R", (q[0] + 0.03, q[1] + 0.2, q[2] + 0.2)); s.aim("R", q); s.frames(6); s.click("R"); s.frames(4); time.sleep(1)
-    ray("Add instance"); s.wait(lambda: abs(size(0) - 52.2) < 0.1, 5, "two copies"); two = s.selected(); ray("Arrange all objects"); s.wait(lambda: s.selected() != two and abs(size(1) - 53.2) < 1, 8, "both copies arranged")
+    def press(name):
+        """A button of the dialog that stands at the bed: the last window, a cut-out from the middle of the panel."""
+        s.wait(lambda: "dialog" in tools_at(s), 5, "a dialog at the bed"); x, y = s.find(name); w = s.windows()[-1]["px"]; q = s.window(0.5 + (x - 0.5) * 2560 / w[0], 0.5 + (y - 0.5) * 1600 / w[1], -1)
+        s.at("R", (q[0] + 0.03, q[1] + 0.2, q[2] + 0.2)); s.aim("R", q); s.frames(6); s.click("R"); s.frames(4)
+    ray("Add instance"); s.wait(lambda: abs(size(0) - 52.2) < 0.1, 5, "two copies"); two = s.selected(); ray("Arrange all objects"); press("Arrange"); s.wait(lambda: s.selected() != two and abs(size(1) - 53.2) < 1, 8, "both copies arranged")
     ray("Remove instance"); s.wait(lambda: abs(size(0) - 25.6) < 0.1 and size(1) < 26, 5, "one copy less")
     for _ in range(3): ray("Undo")
     s.becomes(a, 0.01, "the object after three undos")
     ray("Split to objects"); s.wait(lambda: "dialog" in tools_at(s), 5, "the message that a cube has only one part"); s.frames(10); s.shot(f"{s.out}/{s.headset}-toolbar-message.png", step=1)
-    x, y, z = tools_at(s)["dialog"]; ok = (x + 0.13, y - 0.026, z + 0.031); s.at("R", (ok[0] + 0.03, ok[1] + 0.2, ok[2] + 0.2)); s.aim("R", ok); s.frames(6); s.click("R"); s.wait(lambda: "dialog" not in tools_at(s), 5, "the message closing with its OK at the bed")
+    press("OK"); s.wait(lambda: "dialog" not in tools_at(s), 5, "the message closing with its OK at the bed")
     check(s.selected() == a, "the message changed the object")
 
 
@@ -675,6 +702,53 @@ def plates(s):
     s.undo(); s.undo(); near(everything(s), a, 0.01, "the cube after undoing both")
 
 
+def object_menu(s, p):
+    """The menu of what the ray meets there: the second button, or a press that rests where the controller has none."""
+    if s.headset == "vr": return rest_on(s, p)
+    s.controllers(); s.head(); s.at("R", (0.2, 1.5, -0.3)); s.aim("R", s.room(p)); s.frames(6); s.click("R", CONTEXT.get(s.headset, "b/click")); time.sleep(0.8)
+
+
+def plate_menu(s):
+    """A press that rests on the empty plate opens the plate's own menu: everything on it at once. Arranging has the desktop's options."""
+    a = everything(s); menu = lambda *what: (tap_away(s), rest_on(s, (40, 40, 0)), s.choose(*what), time.sleep(0.8)); shot = lambda n: s.panel_shot(f"{s.out}/{s.headset}-{n}.png", step=2)
+    menu(); shot("plate-menu"); s.choose("Select All"); s.becomes(a, 0.01, "all of the plate selected")
+    s.choose("#instance_add"); s.wait(lambda: max(size(everything(s))[:2]) > 26, 5, "two copies"); two = size(everything(s))
+    def gap(b): return round(max(size(b)[:2]) - 51.2, 1)
+    s.choose("#toolbar_arrange"); shot("arrange"); s.choose("Reset", "Arrange"); time.sleep(1.5); b = everything(s); near([gap(b)], [2], 0.7, f"the desktop's own distance between two objects: {b}")
+    menu("Arrange"); time.sleep(0.8); near(size(everything(s)), size(b), 0.01, "arranged once more, with the same options"); menu("Delete All"); check(everything(s)[5] == 0, "something is left on the plate"); s.undo(); near(size(everything(s)), size(b), 0.01, "both back after one undo")
+    [s.undo() for _ in range(3)]; near(everything(s), a, 0.01, "one cube after three more"); check(two[2] == 25.6, "the copies' height")
+
+
+def tap_away(s):
+    """Nothing selected."""
+    look(s); tap_at(s, (20, 236, 0)); s.controllers()
+
+
+def names(s):
+    """An object gets another name; the list finds it by a part of the name, and shows only that."""
+    object_menu(s, middle(s.selected())[:2] + [25.6]); s.choose("Rename"); s.panel_shot(f"{s.out}/{s.headset}-rename.png", step=2); typed(s, s.find("Cube"), LETTERS, "tower"); s.choose("OK"); time.sleep(0.5)
+    tower = lambda: [t[4] for t in s.texts() if "tower" in t[4].lower()]; check(tower(), "it is not called tower")
+    s.choose("Objects"); s.wait(lambda: s.has("Plate 1"), 5, "the list"); typed(s, s.find("Search*"), LETTERS, "ow"); check(not s.has("Plate 1") and tower(), "the search does not show just the object"); s.panel_shot(f"{s.out}/{s.headset}-search.png", step=2)
+    typed(s, s.find("ow"), LETTERS, "xx"); check(s.has("No results"), "found something that is not there"); typed(s, s.find("owxx"), LETTERS, ["BACK"] * 4); s.choose("Global"); s.undo(); check(not tower(), f"the name after undo: {tower()}")
+
+
+ON_PLATE = "Statistics of All Plates"
+
+
+def all_plates(s):
+    """Two plates, both sliced: their statistics together."""
+    a = everything(s); s.choose("#toolbar_add_plate"); time.sleep(1.2); rest_on(s, (60, 60, 0)); s.choose("Add Primitive", "Cube"); s.wait(lambda: s.selected()[5] > 0, 8, "the second cube"); n = s.log().count("a print of")
+    s.controllers(); s.face(); s.tap(*s.find("#sidebutton_dropdown", 0)); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-slice-menu.png", step=2); s.choose("Slice all"); s.wait(lambda: s.has(ON_PLATE), 90, "the button for all plates"); check(s.log().count("a print of") > n, "nothing was sliced")
+    s.choose(ON_PLATE); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-all-plates.png", step=2); check(s.has("Total cost:") and s.has("*13.17g"), "two cubes of 6.58 g together"); s.choose("OK", "Prepare")
+    s.undo(); s.undo(); near(everything(s), a, 0.01, "one plate again")
+
+
+def compare(s):
+    """Two process presets side by side: only what differs."""
+    s.choose("#compare"); time.sleep(1); s.panel_shot(f"{s.out}/{s.headset}-compare.png", step=2); left = [t[0] for t in s.texts() if t[4] in ("0.2", "0.08")]
+    check(s.has("Quality: Layer height") and s.has("0.08") and not s.has("Quality: Seam position") and left, "the two layer heights"); s.choose("OK"); check(not s.has("Compare presets"), "it stays open")
+
+
 def solid(x, y, z):
     """A block as an STL, and as an OBJ."""
     v = [(a, b, c) for a in (0, x) for b in (0, y) for c in (0, z)]
@@ -806,6 +880,10 @@ def two_nozzles(s):
         e = exported(s); check(e and all(abs(i - j) < 0.5 for i, j in zip(e, b)), f"the exported print is at {e}, the block at {b}"); n = s.log().count("slicing ended")
         g = s.adb("shell", f"cat /sdcard/Android/media/{s.PACKAGE}/Models/*.gcode"); check({"T0", "T1"} <= set(re.findall(r"^T\d+", g, re.M)) and "FEATURE: Prime tower" in g, "both filaments and the tower are in it")
         s.tap(0.13, 0.081); time.sleep(1); s.tap(0.225, 0.081); time.sleep(4); check(s.log().count("slicing ended") == n, "it was sliced again without a change")
+        # by hand: both filaments from the left nozzle
+        s.choose("Prepare", "Filament grouping"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-grouping.png", step=2); s.choose("Filament-Saving Mode", "Custom Mode"); time.sleep(0.4); s.panel_shot(f"{s.out}/{s.headset}-grouping-hand.png", step=2)
+        nozzles = lambda: re.findall(r"^; filament_map = (\S+)", exported(s) and s.adb("shell", f"cat /sdcard/Android/media/{s.PACKAGE}/Models/*.gcode"), re.M)[-1]
+        row = [t for t in s.texts() if t[4].startswith("1. ") or t[4].startswith("1 ")][-1]; row = (row[1] + row[3]) / 2; s.tap(*min((((t[0] + t[2]) / 2, (t[1] + t[3]) / 2) for t in s.texts() if t[4] == "Left"), key=lambda q: abs(q[1] - row))); time.sleep(0.4); s.choose("OK"); time.sleep(0.6); s.choose("Slice plate"); s.wait(lambda: prints() == 2, 120, "the print with the new grouping"); check(nozzles() == "1,1", f"grouped by hand: {nozzles()}")
     finally: s.other = {}; s.start(); cube(s)
 
 
@@ -872,6 +950,16 @@ def control(s):
         says(p, "RUNNING"); s.panel_shot(f"{s.out}/{s.headset}-device-printing.png", step=1)
         for at in (HOME, X10, FEED, LOAD): press(*at)
         now(7, "moved during a print"); check("12345678" not in (log := s.adb("logcat", "-d")) and "03900A" not in log, "the code or the serial number is in the log")
+    s.start(); cube(s)
+
+
+def ams(s):
+    """What the printer has loaded becomes the project's filaments, after a look at the list. Without a connected printer it says so."""
+    with FakePrinter(s, "03900A000000001") as p:
+        s.start(); s.choose("#ams_fila_sync"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-ams-none.png", step=2); check(not s.has("Sync filaments with AMS"), "a list without a printer")
+        s.controllers(); s.face(); s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); s.tap(0.27, 0.334); time.sleep(1.5); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer")
+        s.choose("Prepare", "#ams_fila_sync"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-ams.png", step=2); check(s.has("*AMS A1: PLA") and s.has("*Spool holder: PETG"), "both spools"); s.choose("Sync"); time.sleep(1.5); s.panel_shot(f"{s.out}/{s.headset}-ams-after.png", step=2)
+        check(s.has("Bambu PLA*") and s.has("*PETG*") and s.has("2") and not s.has("*(PLA)*"), f"the project's two filaments: {[t[4] for t in s.texts()]}"); check(not json.loads(p("got")), "something was sent to the printer")
     s.start(); cube(s)
 
 
@@ -943,6 +1031,14 @@ def asked(s):
     p = s.picture_of((0.33, 0.42, 0.55, 0.47)); return sum(v > 225 for v in p) > len(p) * 0.8
 
 
+def gcode(s):
+    """A G-code file from elsewhere is shown, and exported again as it is."""
+    k = s.log().count("a print of"); s.controllers(); s.face(); s.tap(0.805, 0.081); s.wait(lambda: s.log().count("a print of") > k, 60, "the print"); time.sleep(0.5); check(exported(s), "no G-code"); m = f"/sdcard/Android/media/{s.PACKAGE}/Models"
+    text = base64.b64decode(s.adb("shell", f"base64 {m}/*.gcode")); s.start(); k = s.log().count("a print of"); bring(s, "from-elsewhere.gcode", text); s.wait(lambda: s.log().count("a print of") > k, 60, "the file's print"); s.panel_shot(f"{s.out}/{s.headset}-gcode.png", step=2)
+    s.adb("shell", f"rm -f {m}/*"); check(exported(s), "it is not exported"); name = s.adb("shell", "ls", m).strip(); check(name == "from-elsewhere.gcode", f"its name: {name}")
+    check(base64.b64decode(s.adb("shell", f"base64 {m}/*.gcode")) == text, "the exported file is not the one that was opened"); s.start(); cube(s)
+
+
 def quit_from_menu(s):
     """Work that was not saved outlives the app being ended from the system's menu, also after an undo."""
     # after an undo, something that was never on the plate before it: a change, for a project just opened or saved has nothing to restore
@@ -961,7 +1057,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, svg, slicing, cancel, outdated, two_nozzles, printer, control, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, svg, slicing, cancel, outdated, two_nozzles, printer, control, ams, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
 
 
 def main():

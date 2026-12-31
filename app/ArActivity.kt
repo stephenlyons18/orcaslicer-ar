@@ -22,6 +22,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
@@ -155,6 +158,18 @@ class ArActivity : ComponentActivity() {
             window!!.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             show()
         }
+    }
+
+    /** "dumpsys activity <this activity> ui": what stands in the window and where (0..1), for the tests in tests/sim_scenarios.py. Android lets only its shell ask. */
+    override fun dump(prefix: String, fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
+        if (args?.contains("ui") != true) return super.dump(prefix, fd, writer, args)
+        fun compose(v: android.view.View?): androidx.compose.ui.node.RootForTest? = v as? androidx.compose.ui.node.RootForTest ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { compose(g.getChildAt(it)) } }
+        fun list(n: SemanticsNode) {
+            val c = n.config; val text = (c.getOrNull(SemanticsProperties.Text)?.map { it.text }.orEmpty() + listOfNotNull(c.getOrNull(SemanticsProperties.EditableText)?.text) + c.getOrNull(SemanticsProperties.ContentDescription).orEmpty() + listOfNotNull(c.getOrNull(SemanticsProperties.TestTag)?.let { "#$it" })).joinToString(" ").replace('\n', ' ')
+            val b = n.boundsInRoot; if (text.isNotEmpty() && b.width > 0 && b.height > 0) writer.println("ui %.4f %.4f %.4f %.4f %s".format(java.util.Locale.ROOT, b.left / WIDTH, b.top / HEIGHT, b.right / WIDTH, b.bottom / HEIGHT, text))
+            n.children.forEach(::list)
+        }
+        compose(presentation?.window?.decorView)?.let { list(it.semanticsOwner.unmergedRootSemanticsNode) }
     }
 
     // ---- called by the render thread
