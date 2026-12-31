@@ -830,8 +830,8 @@ def files(s):
     stl, obj = solid(30, 20, 10); put(s, "x", b""); file_menu(s, "new"); time.sleep(1); s.panel_shot(f"{s.out}/{s.headset}-files-new.png", step=2)
     s.tap(0.62, 0.626); time.sleep(1.5); check(everything(s)[5] == 0, "a new project is not empty")          # "Would you like to save?" No
     bring(s, "block.stl", stl); near(size(s.selected()), (30, 20, 10), 0.01, "the STL's size"); bring(s, "part.obj", obj); near(size(s.selected()), (30, 20, 10), 0.01, "the OBJ's size")
-    b = everything(s); bring(s, "cone.step", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cone.step"), "rb").read()); s.tap(0.677, 0.76)       # Orca's own question
-    s.wait(lambda: everything(s) != b, 15, "the STEP file on the plate"); b = everything(s); folder = f"/sdcard/Android/media/{s.PACKAGE}/Models"; s.adb("shell", f"rm -f {folder}/*")
+    b = everything(s); bring(s, "cone.step", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cone.step"), "rb").read()); s.find("Step file import parameters", seconds=30); s.choose("OK")       # Orca's own question
+    s.wait(lambda: everything(s) != b, 40, "the STEP file on the plate"); b = everything(s); folder = f"/sdcard/Android/media/{s.PACKAGE}/Models"; s.adb("shell", f"rm -f {folder}/*")
     file_menu(s, "save"); time.sleep(0.6); s.tap(0.81, 0.83); s.wait(lambda: ".3mf" in s.adb("shell", "ls", folder), 10, "the saved project")
     file_menu(s, "new"); time.sleep(1); check(everything(s)[5] == 0, "a new project is not empty"); file_menu(s, "open"); time.sleep(1); s.tap(0.45, 0.264); time.sleep(2.5)
     near(everything(s), b, 0.01, "the project opened again")
@@ -866,8 +866,8 @@ def ball(r=35, n=100):
 
 def refused(s):
     """What the slicer refuses is said with the object's name and the reason."""
-    s.start(); bring(s, "cone.step", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cone.step"), "rb").read()); s.tap(0.677, 0.76)       # Orca's own question
-    s.wait(lambda: everything(s)[5] > 0, 15, "the cone"); n = s.log().count("slicing ended"); s.choose("Slice plate"); s.wait(lambda: s.log().count("slicing ended") > n, 60, "the end of the slicing"); s.wait(lambda: s.has("*empty first layer*"), 5, "the reason")
+    s.start(); bring(s, "cone.step", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cone.step"), "rb").read()); s.find("Step file import parameters", seconds=30); s.choose("OK")       # Orca's own question
+    s.wait(lambda: everything(s)[5] > 0, 40, "the cone"); n = s.log().count("slicing ended"); s.choose("Slice plate"); s.wait(lambda: s.log().count("slicing ended") > n, 60, "the end of the slicing"); s.wait(lambda: s.has("*empty first layer*"), 5, "the reason")
     s.panel_shot(f"{s.out}/{s.headset}-refused.png", step=2); check(not s.has("Errors") and any("empty first layer" in t[4] for t in s.texts()), "the reason is not told"); s.start(); cube(s)
 
 
