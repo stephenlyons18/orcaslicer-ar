@@ -606,7 +606,7 @@ void Interaction::render(Renderer& r, const M4& vp, V3 eye) {
     glDisable(GL_DEPTH_TEST);                                           // (drawDots turns it back on)
     if (labelTex.size() > 256) { for (auto& [k, t] : labelTex) glDeleteTextures(1, &t.first); labelTex.clear(); }
     if (labelTex.size() > 200) { for (auto& [t, tex] : labelTex) glDeleteTextures(1, &tex.first); labelTex.clear(); }
-    for (const auto* list : {&overlay.names, &overlay.labels}) for (auto& [p0, text] : *list) {                         // text labels: billboards, under 2 degrees tall
+    for (const auto* list : {&overlay.names, &overlay.labels, &overlay.hints}) for (auto& [p0, text] : *list) {                         // text labels: billboards, under 2 degrees tall
         auto it = labelTex.find(text);
         if (it == labelTex.end()) {
             std::string t = text.substr(0, 48); int W = Canvas::textWidth(t, 2) + 24, H = 44;

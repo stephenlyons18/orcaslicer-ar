@@ -1,0 +1,61 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt
+index 3b6314c..ebf3517 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/PrepareScreen.kt
+@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+ import androidx.compose.ui.viewinterop.AndroidView
+ import org.orcaport.mobile.ar.Popup
++import org.orcaport.mobile.ar.roomTool
+ import kotlinx.coroutines.launch
+ import org.json.JSONArray
+ import org.json.JSONObject
+@@ -248,7 +249,7 @@ private fun Canvas(app: AppState, modifier: Modifier, preview: Boolean, collapse
+                 }
+             }
+         }
+-        if (!preview) app.gizmo?.let { CollapsibleGizmoPanel(app, it, Modifier.align(Alignment.TopStart).padding(top = 60.dp, start = 8.dp, bottom = 8.dp)) }
++        if (!preview) app.gizmo?.let { CollapsibleGizmoPanel(app, it, Modifier.align(Alignment.TopStart).padding(top = 60.dp, start = 8.dp, bottom = 8.dp).roomTool("options")) }
+         menu?.let { hit ->
+             val d = LocalDensity.current
+             val off = with(d) { DpOffset(hit.optDouble("x").toFloat().toDp(), (hit.optDouble("y").toFloat() - 40f).toDp()) }
+@@ -308,7 +309,7 @@ private fun MainToolbar(app: AppState, modifier: Modifier) {
+     val c = desk()
+     // GLCanvas3D::_check_and_update_toolbar_icon_scale: the icons shrink so the whole toolbar fits the canvas width
+     BoxWithConstraints(modifier) {
+-    val icons = 25
++    val icons = 26
+     val fit = (maxWidth - 8.dp - 8.dp * 3) / icons
+     toolSize = fit.coerceIn(28.dp, 44.dp)
+     Row(Modifier.clip(RoundedCornerShape(6.dp)).background(c.panel.copy(alpha = 0.95f)).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp),
+@@ -373,7 +374,7 @@ private fun AssembleToolbar(app: AppState, modifier: Modifier) {
+ 
+ @Composable
+ private fun ToolIcon(icon: String, tooltip: String, enabled: Boolean = true, selected: Boolean = false, onClick: () -> Unit) {
+-    Box(Modifier.size(toolSize).clip(RoundedCornerShape(4.dp)).background(if (selected) desk().selection else Color.Transparent)
++    Box(Modifier.size(toolSize).roomTool(tooltip).clip(RoundedCornerShape(4.dp)).background(if (selected) desk().selection else Color.Transparent)
+         .clickable(enabled = enabled, onClick = onClick), Alignment.Center) {
+         OrcaIcon(icon, toolSize * 34f / 44f, alpha = if (enabled) 1f else 0.35f)
+     }
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
+index f2a5efa..a00dda6 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
+@@ -1,5 +1,6 @@
+ package org.orcaport.mobile.ui
+ 
++import org.orcaport.mobile.ar.roomTool
+ import org.orcaport.mobile.ar.DropdownMenu
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.clickable
+@@ -42,8 +43,8 @@ fun TitleBar(app: AppState, compact: Boolean, onFile: () -> Unit, onMenu: () ->
+         TopbarTool("topbar_dropdown", null, onClick = onMenu)
+         Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(20.dp).background(Color(0xFF5B6A6C)))
+         TopbarTool("topbar_save", null) { app.saveProject() }
+-        TopbarTool(if (p.optBoolean("can_undo")) "topbar_undo" else "topbar_undo_inactive", null, enabled = p.optBoolean("can_undo")) { app.projectCall("project.undo") }
+-        TopbarTool(if (p.optBoolean("can_redo")) "topbar_redo" else "topbar_redo_inactive", null, enabled = p.optBoolean("can_redo")) { app.projectCall("project.redo") }
++        Box(Modifier.roomTool("Undo")) { TopbarTool(if (p.optBoolean("can_undo")) "topbar_undo" else "topbar_undo_inactive", null, enabled = p.optBoolean("can_undo")) { app.projectCall("project.undo") } }
++        Box(Modifier.roomTool("Redo")) { TopbarTool(if (p.optBoolean("can_redo")) "topbar_redo" else "topbar_redo_inactive", null, enabled = p.optBoolean("can_redo")) { app.projectCall("project.redo") } }
+         Box {
+             var calibMenu by remember { mutableStateOf(false) }
+             TopbarTool("calib_sf", if (compact) null else tr("Calibration")) { calibMenu = true }

@@ -60,6 +60,12 @@ class PanelKeyboard(private val show: (layout: Int) -> Unit) {
         return null
     }
 
+    /** From a real keyboard: to the field that is being typed in. False: there is none. */
+    fun real(e: KeyEvent): Boolean {
+        val c = to ?: return false; val h = c.handler
+        return if (h != null) h.post { c.sendKeyEvent(e) } else c.sendKeyEvent(e)
+    }
+
     /** From the keyboard: Keyboard::Code and the text of a key. */
     fun key(code: Int, text: String) {
         val c = to ?: return

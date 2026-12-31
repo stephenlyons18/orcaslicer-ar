@@ -37,6 +37,9 @@ import org.orcaport.mobile.engine.jobj
 import org.orcaport.mobile.prepare.GLView
 import org.orcaport.mobile.ui.MainScreen
 import org.orcaport.mobile.ui.OrcaTheme
+import org.orcaport.mobile.ui.keyChord
+import org.orcaport.mobile.ui.onKeyBeforeFocus
+import org.orcaport.mobile.ui.onShortcutKey
 import org.orcaport.mobile.ui.tr
 import kotlin.math.abs
 
@@ -53,6 +56,7 @@ class ArActivity : ComponentActivity() {
     private external fun nativeRedraw()
     private external fun nativeEdit(inWindow: Boolean)
     private external fun nativeKeyboard(layout: Int)
+    private external fun nativeTools(at: FloatArray, names: String)
 
     private lateinit var app: AppState
     private val keyboard = PanelKeyboard { nativeKeyboard(it) }
@@ -79,6 +83,7 @@ class ArActivity : ComponentActivity() {
             override fun redraw() = nativeRedraw()
             override fun edit(inWindow: Boolean) = nativeEdit(inWindow)
         }
+        RoomTools.report = ::nativeTools
         showPanel()
         nativeEdit(prefs().getBoolean("edit_in_window", false))
         nativeStart(WIDTH, HEIGHT)
@@ -92,6 +97,13 @@ class ArActivity : ComponentActivity() {
     private fun open(intent: Intent?) { if (intent != null) { app.openIntent(this, intent); given = app.pendingOpen.size } }
     private var given by mutableIntStateOf(0)
 
+    /** A real keyboard, as MainActivity has it: a field that is typed in gets the keys, except the Ctrl and Alt shortcuts; without one they are shortcuts. */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_SHIFT_LEFT || event.keyCode == android.view.KeyEvent.KEYCODE_SHIFT_RIGHT) org.orcaport.mobile.engine.Native.vpShift(event.action == android.view.KeyEvent.ACTION_DOWN)
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_CTRL_LEFT || event.keyCode == android.view.KeyEvent.KEYCODE_CTRL_RIGHT) app.ctrlHeld = event.action == android.view.KeyEvent.ACTION_DOWN
+        return app.onKeyBeforeFocus(event) || (keyChord(event) != null && keyboard.real(event)) || app.onShortcutKey(event) || super.dispatchKeyEvent(event)
+    }
+
     override fun onStop() {
         super.onStop()
         save()
@@ -102,7 +114,7 @@ class ArActivity : ComponentActivity() {
 
     override fun onDestroy() {
         nativeStop()
-        GLView.arHost = null
+        GLView.arHost = null; RoomTools.report = null
         presentation?.dismiss(); display?.release(); panelTexture.release()
         super.onDestroy()
     }

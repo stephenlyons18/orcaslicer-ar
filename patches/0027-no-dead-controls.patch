@@ -1,0 +1,25 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/SetupWizard.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/SetupWizard.kt
+index db09e1b..82e17b2 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/SetupWizard.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/SetupWizard.kt
+@@ -29,6 +29,7 @@ fun SetupWizard(app: AppState, page: String, onClose: () -> Unit) {
+         else app.presets = app.engine.obj("presets.state")
+         onClose()
+         if (result == "create_printer") app.editing = "printer"
++        if (result == "create_filament") app.editing = "filament"      // changed there and saved under a name of its own
+     }
+     BackHandler { finish("cancel") }
+     // GuideFrame: an 820 x 660 dialog titled "Setup Wizard" (full screen when the display is smaller)
+diff --git a/mobile/core/src/Prefs.cpp b/mobile/core/src/Prefs.cpp
+index cc1c51b..1608c0a 100644
+--- a/mobile/core/src/Prefs.cpp
++++ b/mobile/core/src/Prefs.cpp
+@@ -31,7 +31,7 @@ namespace {
+ const std::set<std::string> hidden_keys = {"single_instance", "show_splash_screen", "window_buttons_on_left", "camera_navigation_style",
+                                            "enable_speed_dial", "speed_dial_recent_count",
+                                            "opengl_antialiasing_samples", "opengl_fxaa_enabled", "opengl_fps_cap", "opengl_show_render_timings",
+-                                           "use_encrypted_token_file", "enable_multi_machine"};
++                                           "use_encrypted_token_file", "enable_multi_machine", "enable_cad_feature"};   // (the app has no Design tab)
+ const std::set<std::string> hidden_vars = {"item_downloads"};
+ const std::set<std::string> hidden_kinds = {"link_association", "network_plugin_version", "bambu_cloud", "region"};
+ 
