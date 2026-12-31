@@ -769,8 +769,8 @@ def frame(s):
     ray_drag(s, ends[0], tuple(far)); s.wait(lambda: s.selected()[5] > 0, 5, "the smaller frame's selection"); c = s.selected(); check(c[3 + wide] - c[wide] < 27, f"it only touched one of them: {c}"); near(s.settled(), p, 0.0005, "the bed meanwhile")
     if "hands" not in LACKS.get(s.headset, ()):                      # the same with a bare hand; its place follows from the head, so from a step back: close up it would be at the bed
         s.controllers(); s.face(); s.choose("#check_on"); clear(); s.controllers(); s.face(); s.choose("#check_off"); s.bare(); s.head(); s.at("L", (-0.5, 1.0, 0.1))
-        point = lambda q: s.aim("R", s.room(q)); point(ends[0]); s.frames(20); s.press("R", "pinch"); s.frames(6)
-        for i in range(1, 13): point([u + (v - u) * i / 12 for u, v in zip(*ends)]); s.frames(2)
+        point = lambda q: s.aim("R", s.room(q)); point(ends[0]); s.frames(20); s.press("R", "pinch")                                        # (a press that rests 0.7 s would open the menu)
+        for i in range(3, 13): point([u + (v - u) * i / 12 for u, v in zip(*ends)]); s.frames(2)
         s.frames(20); s.release("R", "pinch"); s.wait(lambda: s.selected()[5] > 0, 5, "the frame of a bare hand"); near(s.selected(), b, 0.01, "both objects, by hand"); near(s.settled(), p, 0.0005, "the bed, by hand")
     s.controllers(); s.face(); s.choose("#check_on"); s.start(); cube(s)
 
@@ -813,8 +813,8 @@ def files(s):
     stl, obj = solid(30, 20, 10); put(s, "x", b""); file_menu(s, "new"); time.sleep(1); s.panel_shot(f"{s.out}/{s.headset}-files-new.png", step=2)
     s.tap(0.62, 0.626); time.sleep(1.5); check(everything(s)[5] == 0, "a new project is not empty")          # "Would you like to save?" No
     bring(s, "block.stl", stl); near(size(s.selected()), (30, 20, 10), 0.01, "the STL's size"); bring(s, "part.obj", obj); near(size(s.selected()), (30, 20, 10), 0.01, "the OBJ's size")
-    b = everything(s); bring(s, "cone.step", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cone.step"), "rb").read()); s.tap(0.677, 0.76)       # Orca's own question
-    s.wait(lambda: everything(s) != b, 15, "the STEP file on the plate"); b = everything(s); folder = f"/sdcard/Android/media/{s.PACKAGE}/Models"; s.adb("shell", f"rm -f {folder}/*")
+    b = everything(s); bring(s, "cone.step", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cone.step"), "rb").read()); s.find("Step file import parameters", seconds=30); s.choose("OK")       # Orca's own question
+    s.wait(lambda: everything(s) != b, 40, "the STEP file on the plate"); b = everything(s); folder = f"/sdcard/Android/media/{s.PACKAGE}/Models"; s.adb("shell", f"rm -f {folder}/*")
     file_menu(s, "save"); time.sleep(0.6); s.tap(0.81, 0.83); s.wait(lambda: ".3mf" in s.adb("shell", "ls", folder), 10, "the saved project")
     file_menu(s, "new"); time.sleep(1); check(everything(s)[5] == 0, "a new project is not empty"); file_menu(s, "open"); time.sleep(1); s.tap(0.45, 0.264); time.sleep(2.5)
     near(everything(s), b, 0.01, "the project opened again")
@@ -849,8 +849,8 @@ def ball(r=35, n=100):
 
 def refused(s):
     """What the slicer refuses is said with the object's name and the reason."""
-    s.start(); bring(s, "cone.step", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cone.step"), "rb").read()); s.tap(0.677, 0.76)       # Orca's own question
-    s.wait(lambda: everything(s)[5] > 0, 15, "the cone"); n = s.log().count("slicing ended"); s.choose("Slice plate"); s.wait(lambda: s.log().count("slicing ended") > n, 60, "the end of the slicing"); s.wait(lambda: s.has("*empty first layer*"), 5, "the reason")
+    s.start(); bring(s, "cone.step", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cone.step"), "rb").read()); s.find("Step file import parameters", seconds=30); s.choose("OK")       # Orca's own question
+    s.wait(lambda: everything(s)[5] > 0, 40, "the cone"); n = s.log().count("slicing ended"); s.choose("Slice plate"); s.wait(lambda: s.log().count("slicing ended") > n, 60, "the end of the slicing"); s.wait(lambda: s.has("*empty first layer*"), 5, "the reason")
     s.panel_shot(f"{s.out}/{s.headset}-refused.png", step=2); check(not s.has("Errors") and any("empty first layer" in t[4] for t in s.texts()), "the reason is not told"); s.start(); cube(s)
 
 
