@@ -78,7 +78,7 @@ C
     echo "emulator ready: Android $(adb shell getprop ro.build.version.release | tr -d '\r'), $(adb shell getprop ro.product.cpu.abilist | tr -d '\r')" ;;
   stop)
     adb emu kill      # and wait for its end: until then it holds its log, and a new one cannot start
-    for i in $(seq 40); do tasklist.exe 2>/dev/null | grep -qi "qemu-system" || break; sleep 1; done; sleep 1 ;;
+    for i in $(seq 40); do tasklist.exe 2>/dev/null | grep -qiE "qemu-system|emulator\.exe" || break; sleep 1; done; sleep 1 ;;
   install)
     APK=${2:-$AR_REPO/dist/OrcaSlicer-AR.apk}; cp "$APK" "$WIN/app.apk"; cp "$SIM/headset.apk" "$WIN/headset.apk"
     adb install -r "$(wslpath -w "$WIN/headset.apk")"; adb install -r -d "$(wslpath -w "$WIN/app.apk")" ;;
