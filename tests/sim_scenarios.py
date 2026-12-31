@@ -738,8 +738,8 @@ ON_PLATE = "Statistics of All Plates"
 def all_plates(s):
     """Two plates, both sliced: their statistics together."""
     a = everything(s); s.choose("#toolbar_add_plate"); time.sleep(1.2); rest_on(s, (60, 60, 0)); s.choose("Add Primitive", "Cube"); s.wait(lambda: s.selected()[5] > 0, 8, "the second cube"); n = s.log().count("a print of")
-    s.controllers(); s.face(); s.tap(*s.find("#sidebutton_dropdown", 0)); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-slice-menu.png", step=2); s.choose("Slice all"); s.wait(lambda: s.has(ON_PLATE), 90, "the button for all plates"); check(s.log().count("a print of") > n, "nothing was sliced")
-    s.choose(ON_PLATE); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-all-plates.png", step=2); check(s.has("Total cost:") and s.has("*13.17g"), "two cubes of 6.58 g together"); s.choose("OK", "Prepare")
+    s.controllers(); s.face(); s.tap(*s.find("#sidebutton_dropdown", 0)); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-slice-menu.png", step=2); k = s.log().count("slicing ended"); s.choose("Slice all"); time.sleep(3); check(s.has("Slice all") and s.has("Prepare") and s.log().count("slicing ended") == k and not s.has(ON_PLATE), "choosing it sliced already"); s.choose("Slice all"); s.wait(lambda: s.has(ON_PLATE), 90, "the button for all plates"); check(s.log().count("a print of") > n, "nothing was sliced")
+    s.choose(ON_PLATE); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-all-plates.png", step=2); check(s.has("Total cost:") and s.has("*13.17g"), "two cubes of 6.58 g together"); s.choose("OK", "Prepare"); s.tap(*s.find("#sidebutton_dropdown", 0)); time.sleep(0.5); s.choose("Slice plate"); time.sleep(0.5); check(s.has("Slice plate") and not s.has("Slice all"), "back to one plate")
     s.undo(); s.undo(); near(everything(s), a, 0.01, "one plate again")
 
 
@@ -930,7 +930,7 @@ def printer(s):
         def connect(code): s.tap(0.27, 0.334); time.sleep(1.5); s.tap(0.247, 0.4165); typed(s, (0.46, 0.4795), LETTERS, code); s.tap(0.30, 0.5395)
         device(); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); connect("1111"); s.wait(lambda: "printer Failed" in s.log(), 10, "the refused code"); s.panel_shot(f"{s.out}/{s.headset}-printer-code.png", step=2)
         s.tap(0.378, 0.15); time.sleep(0.8); connect("12345678"); s.wait(lambda: "printer reports" in s.log(), 10, "the printer's status"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-printer.png", step=2)
-        k = s.log().count("a print of"); s.tap(0.805, 0.081); s.wait(lambda: s.log().count("a print of") > k, 60, "the print"); s.controllers(); s.face(); s.tap(0.857, 0.081); time.sleep(0.8); s.tap(0.865, 0.14); time.sleep(1); s.panel_shot(f"{s.out}/{s.headset}-print-question.png", step=2)
+        k = s.log().count("a print of"); s.tap(0.805, 0.081); s.wait(lambda: s.log().count("a print of") > k, 60, "the print"); s.controllers(); s.face(); s.tap(0.857, 0.081); time.sleep(0.8); s.tap(0.865, 0.14); time.sleep(1); check(s.has("Print") and not s.has("Print now"), "choosing it in the menu opened the window already"); s.tap(*PRINT); time.sleep(1); check(s.has("Print now"), "the window that asks"); s.panel_shot(f"{s.out}/{s.headset}-print-question.png", step=2)
         s.tap(*NOW); time.sleep(1); check(not files() and not commands(), "sent without the confirmation of the plate")
         s.tap(*PLATE); s.tap(*NOW); s.wait(files, 20, "the file"); check(not commands(), "started at once"); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-sending.png", step=2); s.tap(*CANCEL); time.sleep(6); check(not commands(), "started after a cancel")
         s.tap(*PRINT); time.sleep(1); s.tap(*PLATE); s.tap(*NOW); s.wait(commands, 30, "the start"); j = json.loads(p("got"))[-1]["print"]; name = j["file"]; check(j["command"] == "project_file" and j["ams_mapping"] == [0] and j["use_ams"] and j["param"] in json.loads(p("inside"))[name], f"the start: {j}")

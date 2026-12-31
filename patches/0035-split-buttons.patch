@@ -1,0 +1,23 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
+index 2c909b7..6bcb58b 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Frame.kt
+@@ -79,7 +79,8 @@ fun TabBar(app: AppState, compact: Boolean, onSlice: (all: Boolean) -> Unit, onE
+     fun RowScope.Buttons(narrow: Boolean) {
+         val bm = if (narrow) Modifier.weight(1f) else Modifier
+         SplitButton(tr(if (app.sliceAll) "Slice all" else "Slice plate"), enabled = !app.slicing && app.hasObjects, modifier = bm, fill = narrow,
+-            menu = listOf(tr("Slice all") to { app.sliceAll = true; onSlice(true) }, tr("Slice plate") to { app.sliceAll = false; onSlice(false) })) { onSlice(app.sliceAll) }
++            // as in MainFrame, both menus only choose what the button does; the button does it
++            menu = listOf(tr("Slice all") to { app.sliceAll = true }, tr("Slice plate") to { app.sliceAll = false })) { onSlice(app.sliceAll) }
+         Spacer(Modifier.width(10.dp))
+         // MainFrame::available_print_actions (device.state): Print (send to the print host), the sliced file, the G-code
+         val actions = app.device.optJSONArray("actions")
+@@ -90,7 +91,7 @@ fun TabBar(app: AppState, compact: Boolean, onSlice: (all: Boolean) -> Unit, onE
+         } else listOf(tr("Export G-code file") to "gcode")
+         val current = menu.firstOrNull { it.first == app.exportAction } ?: menu.first()
+         SplitButton(current.first, enabled = app.canExportGcode, modifier = bm, fill = narrow,
+-            menu = menu.map { (label, what) -> label to { app.exportAction = label; onExport(what) } }) { onExport(current.second) }
++            menu = menu.map { (label, _) -> label to { app.exportAction = label } }) { onExport(current.second) }
+     }
+     BoxWithConstraints(Modifier.fillMaxWidth().background(FrameColors.tabbar)) {
+         val narrow = compact && maxWidth < 600.dp
