@@ -26,6 +26,7 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | Headset differences: 15 controller profiles, bare hands, passthrough by layer or blend mode, or none | host-tested; three kinds of headset simulated |
 | Headset app: passthrough, plate in the room, hands, controllers, floating panel, first-run wizard | works on the simulated headset |
 | The selected printer's bed: its own model as a solid body, true size, with the build volume outlined | works on the simulated headset |
+| Picking an object up off the bed, by hand or controller, near or from afar: hold it in the air, turn it, make it larger or smaller with two hands, put it down | works on the simulated headset |
 | Cutting and painting in your hands: hold the cut plane, paint with a fingertip, the controller's tip or its ray | works on the simulated headset |
 | Edit in the room or in the normal view in the window, switched at any time | works on the simulated headset |
 | The whole 3D toolbar at the front edge of the bed, by fingertip or ray, with undo and the open tool's options | works on the simulated headset |
@@ -43,10 +44,17 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | Move the bed | make a fist at the bed, carry it, open the hand | hold the grip at the bed (without a grip button: the trigger at its edge) |
 | Turn or resize the bed | a fist of each hand at the bed; or **-**, **REAL SIZE**, **+** under the window | both grips at the bed; or the same buttons |
 | Move the window | pinch or fist at the bar on top of it, or pinch while pointing at the bar | trigger or grip at the bar, near or pointing at it |
-| Move an object | pinch it | trigger or grip at the object |
+| Slide an object over the bed | pinch it | trigger or grip at the object |
+| Pick it up | pinch it and raise it 3 cm: it follows the hand and turns with the wrist | the same with trigger or grip |
+| Make it larger or smaller, turn it freely | hold it with the other hand too: apart, together, around | the same; or the thumbstick of the hand that holds it |
+| Put it down | carry it to the bed and let go; let go in the air, it stays there | the same |
+| Pick it up from afar | pinch while pointing at it, raise the hand 10 cm | the same with the trigger; the thumbstick brings it nearer |
 | Everything back in front of you | turn the left palm towards you and hold a pinch | hold A, X or the menu button |
 
 Resizing the bed changes only how large you see it, never the model.
+
+An object in the air still has its place on the bed: a see-through copy shows where, and that is what is sliced. Opening a tool or
+slicing puts it back there. Beside the bed it keeps the place it had. Near upright it stands up straight by itself.
 
 ## Get it
 

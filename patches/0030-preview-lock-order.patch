@@ -1,0 +1,68 @@
+diff --git a/mobile/core/src/Preview.cpp b/mobile/core/src/Preview.cpp
+index 4ae36d4..6f5e10b 100644
+--- a/mobile/core/src/Preview.cpp
++++ b/mobile/core/src/Preview.cpp
+@@ -131,11 +131,17 @@ void Preview::load()
+     Host::event("preview", info());
+ }
+ 
+-void Preview::update()
++bool Preview::update()
+ {
++    // load() reads the config under the core lock. Commands hold the core lock while they take this preview's lock
++    // (preview.gcode_lines) or the result lock, so the core lock comes first here too, or the two threads deadlock.
++    // Like Viewport::snapshot, the GL thread does not wait for a busy engine: the load is retried on the next frame.
++    std::unique_lock<std::recursive_mutex> core_lock(Core::get().mutex, std::defer_lock);
++    const bool load_now = m_pending && core_lock.try_lock();
+     std::lock_guard<std::mutex> l(m_mutex);
+-    if (!m_viewer) return;
+-    if (m_pending.exchange(false)) {
++    if (!m_viewer) return true;
++    if (m_pending && !load_now) return false;
++    if (load_now && m_pending.exchange(false)) {
+         try { load(); } catch (const std::exception &ex) { __android_log_print(ANDROID_LOG_ERROR, "orcacore", "preview load: %s", ex.what()); }
+     }
+     if (m_pending_set.is_array() && !m_pending_set.empty()) {
+@@ -144,6 +150,7 @@ void Preview::update()
+         for (auto &a : list) apply(a);
+         Host::event("preview", info());
+     }
++    return true;
+ }
+ 
+ // GLCanvas3D::_render_shadows' toolpath casters: the paths' box cut at the top shown layer, and
+diff --git a/mobile/core/src/Preview.hpp b/mobile/core/src/Preview.hpp
+index 82cffab..f9b8eca 100644
+--- a/mobile/core/src/Preview.hpp
++++ b/mobile/core/src/Preview.hpp
+@@ -24,7 +24,7 @@ public:
+     // GL thread: (re)load when the result changed, then draw. true: needs another frame
+     bool render(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj);
+     // GL thread: the pending result / changes, loaded before the frame draws anything
+-    void update();
++    bool update();   // false: a pending load waits for the engine, draw another frame
+     // Realistic View: the toolpaths as shadow casters (their box up to the top shown layer, and what changes them)
+     bool shadow_casters(Slic3r::BoundingBoxf3 &bb, size_t &signature);
+     // SequentialView::Marker: where the tool is once the moves slider has left the end (m_show_marker, kept until the
+diff --git a/mobile/core/src/Viewport.cpp b/mobile/core/src/Viewport.cpp
+index 7143ca6..5bc51e3 100644
+--- a/mobile/core/src/Viewport.cpp
++++ b/mobile/core/src/Viewport.cpp
+@@ -1443,7 +1443,7 @@ bool Viewport::draw_scene(bool take_snapshot)
+     Eigen::Matrix4f view = cam.view().cast<float>(), proj = cam.projection(std::max(1.0, cam.distance * 0.01), far_z).cast<float>();
+     Eigen::Matrix4f vp = proj * view;
+     glEnable(GL_DEPTH_TEST);
+-    if (m_preview) Preview::get().update();
++    const bool preview_waits = m_preview && !Preview::get().update();
+     update_clipping_plane();
+     if (m_preview) {   // before the shadow pass, so the cut away part casts no shadow
+         Vec3d n;
+@@ -1486,7 +1486,7 @@ bool Viewport::draw_scene(bool take_snapshot)
+     }
+     purge_meshes();
+     m_dirty = false;
+-    return animate || benchmark || zoom_to_bed || m_zoom_to_bed || m_bed_stale || !s_icons_loading.empty();
++    return animate || benchmark || zoom_to_bed || m_zoom_to_bed || m_bed_stale || preview_waits || !s_icons_loading.empty();
+ }
+ 
+ // Plater::priv::set_current_panel(assemble_view): the Assembly view keeps its own camera; the first visit zooms to the volumes

@@ -1,0 +1,21 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/OrcaSvg.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/OrcaSvg.kt
+index cdbb194..a7741c4 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/OrcaSvg.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/OrcaSvg.kt
+@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.ImageBitmap
+ import androidx.compose.ui.graphics.asImageBitmap
+ import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.platform.testTag
+ import androidx.compose.ui.text.font.Font
+ import androidx.compose.ui.text.font.FontFamily
+ import androidx.compose.ui.text.font.FontWeight
+@@ -72,7 +73,7 @@ fun OrcaIcon(name: String, size: Dp, modifier: Modifier = Modifier, height: Dp =
+     val w = with(d) { size.roundToPx() }; val h = with(d) { height.roundToPx() }
+     val file = remember(name, darkVariant) { OrcaAssets.svgName(name, darkVariant) }
+     val bmp = remember(file, w, h) { OrcaAssets.bitmap(file, w, h) }
+-    if (bmp != null) Image(bmp, null, modifier.size(size, height), alpha = alpha,
++    if (bmp != null) Image(bmp, null, modifier.size(size, height).testTag(name), alpha = alpha,
+         colorFilter = tint?.let { androidx.compose.ui.graphics.ColorFilter.tint(it) })
+     else androidx.compose.foundation.layout.Spacer(modifier.size(size, height))
+ }

@@ -11,8 +11,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from sim import Sim, rotate
 
 HEADSETS = ("quest3s", "blend", "vr")     # Meta passthrough; standard blending and core controllers; no view of the room
-NEEDS = {"grab_trigger": "only a trigger", "hands": "hands", "object_hand": "hands", "paint_hand": "hands", "typing": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "grip", "tracking_loss": "grip", "system_menu": "grip", "device_models": "models"}
+NEEDS = {"grab_trigger": "only a trigger", "hands": "hands", "object_hand": "hands", "lift_hand": "hands", "paint_hand": "hands", "typing": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "grip", "tracking_loss": "grip", "system_menu": "grip", "device_models": "models"}
 LACKS = {"vr": {"hands", "grip", "models"}, "quest3s": {"models", "only a trigger"}, "blend": {"only a trigger"}}         # vr: its controllers have a trigger and a menu button, nothing else. models: the headset's own ones
+CONTEXT = {"blend": "secondary/click"}   # the button that opens the menu of an object there
 MENU = {"blend": "primary/click"}         # the button that is "menu" there
 FLOOR = {"vr": 1.6}                       # without a floor level the app counts heights from the head at the start
 # in the order of the app's list; the bed's model from front to back in mm (its STL file, across the middle)
@@ -93,6 +94,25 @@ class App(Sim):
             if k == b: break
             x -= 16
         w = self.windows()[0]; self.aim("R", self.window(1 - (width - (x + buttons[b] / 2) / 2000) / w["size"][0], 1 + (0.018 + 0.03) / w["size"][1])); self.frames(4); self.click("R"); self.frames(4)
+
+    def texts(self):
+        """What stands in the window, as the app lists it (ArActivity.dump): (left, top, right, bottom, text). An icon is called "#name". The latest dialog or menu comes last."""
+        return [(*map(float, m[:4]), m[4]) for m in re.findall(r"^ui (\S+) (\S+) (\S+) (\S+) (.*?)\r?$", self.adb("shell", "dumpsys", "activity", ACTIVITY, "ui"), re.M)]
+
+    def find(self, name, among=-1, seconds=5):
+        """The middle of what bears this name, or a name that begins, ends or goes on so (with an * there). Of several the last one: a dialog lies over the rest."""
+        def look():
+            hits = [t for t in self.texts() if self.called(t, name)]
+            return hits and -len(hits) <= among < len(hits) and hits[among]
+        l, t, r, b, _ = self.wait(look, seconds, f'"{name}" in the window'); return (l + r) / 2, (t + b) / 2
+
+    @staticmethod
+    def called(t, name): return name[1:-1] in t[4] if name[0] + name[-1] == "**" else t[4].startswith(name[:-1]) if name.endswith("*") else t[4].endswith(name[1:]) if name.startswith("*") else t[4] == name
+    def has(self, name): return any(self.called(t, name) for t in self.texts())
+    def choose(self, *names):
+        """Presses buttons and menu lines by their names, one after the other."""
+        self.controllers(); self.face()
+        for n in names: self.tap(*self.find(n)); time.sleep(0.5)
 
     def edge(self, x=0.1, z=0.115):
         """A place at the bed's front edge, off its middle."""
@@ -251,11 +271,14 @@ def middle(b): return [(b[i] + b[i + 3]) / 2 for i in range(3)]
 def shifted(b, x, y): return [b[0] + x, b[1] + y, b[2], b[3] + x, b[4] + y, b[5]]
 
 
+def rest_on(s, p):
+    """A press that rests at a place on the bed: the menu of what is there."""
+    s.controllers(); s.head(); s.at("R", (0.2, 1.5, -0.3)); s.aim("R", s.room(p)); s.frames(4); s.press("R", "trigger"); time.sleep(1.2); s.release("R", "trigger"); time.sleep(0.6)
+
+
 def cube(s):
     """A cube, selected, in the middle of an empty plate: from the menu a long press on the plate opens."""
-    s.controllers(); s.head()
-    s.at("R", (0.2, 1.5, -0.3)); s.aim("R", s.room((60, 60, 0))); s.frames(4); s.press("R", "trigger"); time.sleep(1.2); s.release("R", "trigger"); time.sleep(0.6)
-    s.face(); s.tap(0.27, 0.33); time.sleep(0.8); s.tap(0.415, 0.33); s.head(); s.wait(lambda: s.selected()[5] > 0, 8, "the cube"); near(s.selected(), (115.2, 115.2, 0, 140.8, 140.8, 25.6), 0.1, "the cube")
+    rest_on(s, (60, 60, 0)); s.choose("Add Primitive", "Cube"); s.head(); s.wait(lambda: s.selected()[5] > 0, 8, "the cube"); near(s.selected(), (115.2, 115.2, 0, 140.8, 140.8, 25.6), 0.1, "the cube")
 
 
 def object_move(s, put=lambda s, p: s.at("R", p), what="trigger"):
@@ -310,6 +333,62 @@ def object_loss(s):
     for i in range(1, 13): s.at("R", [p[0] + 0.048 * i / 12, p[1], p[2]]); s.frames(1)
     s.frames(3); s.send("track", "R", 0); s.frames(40); s.at("R", (0.5, 1.7, 0.1)); s.send("track", "R", 1); s.frames(20); s.release("R", "trigger")
     s.becomes(shifted(a, 40, 0), 0.3, "the object after the loss"); s.undo(); s.becomes(a, 0.01, "the object after one undo")
+
+
+def let_go(s):
+    """How the last lifted object was let go: "in the air" or "on the bed", and how high (mm)."""
+    m = re.findall(r"object let go: ([a-z ]+), (\S+) mm high", s.log()); return (m[-1][0], float(m[-1][1])) if m else None
+
+
+def lift(s, put=lambda s, p, d: (s.at("R", p), s.aim("R", [a + b for a, b in zip(p, d)])), what="trigger"):
+    """An object raised with the hand comes off the bed, stays in the air where it is let go, is taken there again, turned with the wrist, and stands on the bed when it is put down. A hand that rises only a little leaves it on the bed."""
+    a, plate, p = s.selected(), s.plate(), s.room(middle(s.selected())); DOWN = [0, -0.3, -1.0]; s.head()
+    def go(q, r, n=12, d=DOWN, e=None):
+        for i in range(1, n + 1): put(s, [u + (v - u) * i / n for u, v in zip(q, r)], [u + (v - u) * i / n for u, v in zip(d, e or d)]); s.frames(1)
+        s.frames(16)
+    def take(q): put(s, q, DOWN); s.frames(20); s.press("R", what); s.frames(8)
+    def drop(): s.release("R", what); time.sleep(0.8)
+    name = "hand-" if what == "pinch" else ""
+    n = s.log().count("object let go"); take(p); go(p, [p[0], p[1] + 0.02, p[2]]); check(s.selected() == a, "it left the bed with a hand that rose 2 cm"); drop(); near(s.selected(), a, 0.01, "after a hand that rose 2 cm"); check(s.log().count("object let go") == n, "it was let go off the bed")
+    up = [p[0], p[1] + 0.12, p[2]]; over = [up[0] + 0.06, up[1], up[2]]; take(p); go(p, up, 24); go(up, over); s.shot(f"{s.out}/{s.headset}-{name}lifted.png", step=1); drop(); b = s.selected(); far = let_go(s)
+    check(far and far[0] == "in the air" and 75 < far[1] < 95 and abs(b[2] - far[1]) < 0.1, f"it does not hang in the air: {far}, {b}"); near([b[0] - a[0], b[1] - a[1], *[b[i + 3] - b[i] for i in range(3)]], [60, 0, 25.6, 25.6, 25.6], 1.5, "its place and size in the air"); s.shot(f"{s.out}/{s.headset}-{name}hanging.png", step=1)
+    q = s.room(middle(b)); take(q); drop(); near(s.selected(), b, 0.01, "a touch in the air")
+    take(q); go(q, q, 24, DOWN, [0, -1.0, -0.54]); drop(); c = s.selected(); check(let_go(s)[0] == "in the air" and 34 < c[4] - c[1] < 36.3 and 34 < c[5] - c[2] < 36.3 and abs(c[3] - c[0] - 25.6) < 0.5, f"it did not turn with the wrist by about 45 degrees: {c}")
+    q = s.room(middle(c)); take(q); low = [q[0] - 0.03, q[1] - 0.2, q[2]]; go(q, low, 24); drop(); d = s.selected(); check(let_go(s) == ("on the bed", 0.0) and abs(d[2]) < 0.01 and abs(d[0] - c[0] + 30) < 1.5, f"it does not stand on the bed: {let_go(s)}, {d}")
+    near(s.settled(), plate, 0.0005, "the plate"); [s.undo() for _ in range(3)]; s.becomes(a, 0.01, "the object after three undos: one for each grab")
+
+
+def lift_hand(s):
+    """The same with a bare hand, thumb and index finger at the object."""
+    s.bare(); lift(s, lambda s, p, d: s.send("pinch", "R", *map(float, p), *map(float, d)), "pinch"); s.controllers()
+
+
+def lift_two_hands(s):
+    """Both hands raise it, make it larger and turn it on its side in the air. Opening a tool puts it back on the bed, below where it hung."""
+    a, plate = s.selected(), s.plate(); p = s.room(middle(a)); s.controllers(); s.head()
+    def both(y, r, t): s.at("R", [p[0] + r * math.cos(t), p[1] + y + r * math.sin(t), p[2]]); s.at("L", [p[0] - r * math.cos(t), p[1] + y - r * math.sin(t), p[2]])
+    def go(q, r, n=24):
+        for i in range(1, n + 1): both(*[u + (v - u) * i / n for u, v in zip(q, r)]); s.frames(1)
+        s.frames(16)
+    r = 0.022; R = r * 2.1; both(0, r, 0); s.frames(20); s.press("R", "trigger"); s.press("L", "trigger"); s.frames(4); go((0, r, 0), (0.15, r, 0)); go((0.15, r, 0), (0.15, R, 0)); go((0.15, R, 0), (0.15, R, math.pi / 4))
+    s.shot(f"{s.out}/{s.headset}-lifted-two.png", step=1); s.release("L", "trigger"); s.release("R", "trigger"); time.sleep(0.8); b = s.selected(); w = 25.6 * 2 * math.sqrt(2)
+    check(let_go(s)[0] == "in the air" and b[2] > 60, f"it does not hang in the air: {b}"); near([b[3] - b[0], b[4] - b[1], b[5] - b[2]], [w, 51.2, w], 1.5, "twice the size, turned by 45 degrees")
+    tool(s, "Cut"); s.wait(lambda: abs(s.selected()[2]) < 0.01, 5, "the object back on the bed for the tool"); c = s.selected(); near([c[0], c[1], c[5]], [b[0], b[1], b[5] - b[2]], 0.05, "below where it hung"); tool(s, "Cut")
+    near(s.settled(), plate, 0.0005, "the plate"); s.undo(); s.becomes(a, 0.01, "the object after one undo")
+
+
+def lift_ray(s):
+    """From afar: a hand that rises lifts what its ray holds, the thumbstick brings it near. Beside the bed it keeps its place there, and that is where it goes back to."""
+    a, plate = s.selected(), s.plate(); top = s.room([128, 128, 25.6]); s.controllers(); s.head(); h = [0.15, 1.55, -0.25]; way = [v - u for u, v in zip(h, top)]; stick = s.headset != "vr"
+    def hold(at): s.at("R", at); s.aim("R", [u + v for u, v in zip(at, way)])
+    hold(h); s.frames(8); s.press("R", "trigger"); s.frames(4)
+    for i in range(1, 31): hold([h[0], h[1] + 0.2 * i / 30, h[2]]); s.frames(1)
+    s.frames(16); s.release("R", "trigger"); time.sleep(0.8); b = s.selected(); check(let_go(s) and let_go(s)[0] == "in the air" and 60 < b[2] < 130, f"the hand that rose did not lift it: {let_go(s)}, {b}")
+    if stick:
+        t = s.room([(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, b[5]]); s.at("R", h); s.aim("R", t); s.frames(8); s.press("R", "trigger"); s.frames(4); s.set("R", "sticky", -1); s.frames(60); s.set("R", "sticky", 0); s.frames(12); s.shot(f"{s.out}/{s.headset}-pole.png", step=1)
+        s.aim("R", [h[0] + 1, h[1], h[2] + 0.2]); s.frames(30); s.shot(f"{s.out}/{s.headset}-beside.png", step=1); s.release("R", "trigger"); time.sleep(0.8); c = s.selected(); check(c[0] > 256, f"it is not beside the bed: {c}")
+        s.controllers(); tool(s, "Cut"); s.wait(lambda: abs(s.selected()[2]) < 0.01, 5, "the object back on the bed"); d = s.selected(); near([(d[0] + d[3]) / 2, (d[1] + d[4]) / 2], [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2], 1.0, "the place it had on the bed"); tool(s, "Cut"); s.undo()
+    near(s.settled(), plate, 0.0005, "the plate"); s.undo(); s.becomes(a, 0.01, "the object after undoing it")
 
 
 TOOL = {"Variable layer height": 0.5824, **{n: round(0.6123 + 0.02452 * i, 4) for i, n in enumerate(("Move", "Rotate", "Scale", "Lay on face", "Cut", "Mesh boolean", "Support painting", "Seam painting",
@@ -376,12 +455,16 @@ def toolbar_work(s):
     """The buttons that work on objects, pressed at the bed: copies, arrange, split. What cannot be split says so there, and is answered there."""
     s.controllers(); s.head(0, 1.6, 0, 0, -0.6); s.frames(10); a = s.selected(); size = lambda i: s.selected()[i + 3] - s.selected()[i]
     def ray(name): q = tools_at(s)[name]; s.at("R", (q[0] + 0.03, q[1] + 0.2, q[2] + 0.2)); s.aim("R", q); s.frames(6); s.click("R"); s.frames(4); time.sleep(1)
-    ray("Add instance"); s.wait(lambda: abs(size(0) - 52.2) < 0.1, 5, "two copies"); two = s.selected(); ray("Arrange all objects"); s.wait(lambda: s.selected() != two and abs(size(1) - 53.2) < 1, 8, "both copies arranged")
+    def press(name):
+        """A button of the dialog that stands at the bed: the last window, a cut-out from the middle of the panel."""
+        s.wait(lambda: "dialog" in tools_at(s), 5, "a dialog at the bed"); x, y = s.find(name); w = s.windows()[-1]["px"]; q = s.window(0.5 + (x - 0.5) * 2560 / w[0], 0.5 + (y - 0.5) * 1600 / w[1], -1)
+        s.at("R", (q[0] + 0.03, q[1] + 0.2, q[2] + 0.2)); s.aim("R", q); s.frames(6); s.click("R"); s.frames(4)
+    ray("Add instance"); s.wait(lambda: abs(size(0) - 52.2) < 0.1, 5, "two copies"); two = s.selected(); ray("Arrange all objects"); press("Arrange"); s.wait(lambda: s.selected() != two and abs(size(1) - 53.2) < 1, 8, "both copies arranged")
     ray("Remove instance"); s.wait(lambda: abs(size(0) - 25.6) < 0.1 and size(1) < 26, 5, "one copy less")
     for _ in range(3): ray("Undo")
     s.becomes(a, 0.01, "the object after three undos")
     ray("Split to objects"); s.wait(lambda: "dialog" in tools_at(s), 5, "the message that a cube has only one part"); s.frames(10); s.shot(f"{s.out}/{s.headset}-toolbar-message.png", step=1)
-    x, y, z = tools_at(s)["dialog"]; ok = (x + 0.13, y - 0.026, z + 0.031); s.at("R", (ok[0] + 0.03, ok[1] + 0.2, ok[2] + 0.2)); s.aim("R", ok); s.frames(6); s.click("R"); s.wait(lambda: "dialog" not in tools_at(s), 5, "the message closing with its OK at the bed")
+    press("OK"); s.wait(lambda: "dialog" not in tools_at(s), 5, "the message closing with its OK at the bed")
     check(s.selected() == a, "the message changed the object")
 
 
@@ -501,7 +584,7 @@ def boolean(s):
     opened = s.changed(before, box) > 0.1; check(opened == (not button), f"a press resting on the object {'opens' if opened else 'does not open'} its menu")      # only where no button does it
     if button: s.click("R", button); time.sleep(0.8)
     s.face()
-    drag_panel(s, (0.29, 0.93), (0.29, 0.33)); s.panel_shot(f"{s.out}/{s.headset}-object-menu.png", step=2); s.tap(0.29, 0.416); time.sleep(1); s.tap(0.44, 0.597); s.wait(lambda: s.selected()[0] == a[3], 8, "a ball beside the cube"); ball = s.selected(); time.sleep(0.6); s.tap(0.8, 0.8); time.sleep(0.4);      # (Orca may tell that it now shows the object's settings)
+    drag_panel(s, (0.29, 0.93), (0.29, 0.33)); s.panel_shot(f"{s.out}/{s.headset}-object-menu.png", step=2); time.sleep(0.5); s.choose("Add Part", "Sphere"); s.wait(lambda: s.selected()[0] == a[3], 8, "a ball beside the cube"); ball = s.selected(); time.sleep(0.6); s.tap(0.8, 0.8); time.sleep(0.4);      # (Orca may tell that it now shows the object's settings)
     s.controllers(); look(s)
     tap_at(s, (118, 118, 25.6)); s.becomes(a[:3] + ball[3:], 0.05, "the whole object"); tool(s, "Mesh boolean"); s.controllers(); s.face(); s.tap(0.47, 0.22); time.sleep(0.4)
     look(s); tap_at(s, (120, 120, 25.6)); tap_at(s, (middle(ball)[0], 128, ball[5] - 0.1)); s.shot(f"{s.out}/{s.headset}-boolean.png", step=1)
@@ -617,6 +700,53 @@ def plates(s):
     plate_button(s, 0, -1); look(s); s.shot(f"{s.out}/{s.headset}-plates-removed.png", step=2); check(everything(s)[5] == 0, "the cube is on the plate that is left")
     look(s); tap_at(s, (128 + 307.2, 128, 25.6)); s.becomes(shifted(a, 307.2, 0), 0.01, "the cube beside the plate that is left")
     s.undo(); s.undo(); near(everything(s), a, 0.01, "the cube after undoing both")
+
+
+def object_menu(s, p):
+    """The menu of what the ray meets there: the second button, or a press that rests where the controller has none."""
+    if s.headset == "vr": return rest_on(s, p)
+    s.controllers(); s.head(); s.at("R", (0.2, 1.5, -0.3)); s.aim("R", s.room(p)); s.frames(6); s.click("R", CONTEXT.get(s.headset, "b/click")); time.sleep(0.8)
+
+
+def plate_menu(s):
+    """A press that rests on the empty plate opens the plate's own menu: everything on it at once. Arranging has the desktop's options."""
+    a = everything(s); menu = lambda *what: (tap_away(s), rest_on(s, (40, 40, 0)), s.choose(*what), time.sleep(0.8)); shot = lambda n: s.panel_shot(f"{s.out}/{s.headset}-{n}.png", step=2)
+    menu(); shot("plate-menu"); s.choose("Select All"); s.becomes(a, 0.01, "all of the plate selected")
+    s.choose("#instance_add"); s.wait(lambda: max(size(everything(s))[:2]) > 26, 5, "two copies"); two = size(everything(s))
+    def gap(b): return round(max(size(b)[:2]) - 51.2, 1)
+    s.choose("#toolbar_arrange"); shot("arrange"); s.choose("Reset", "Arrange"); time.sleep(1.5); b = everything(s); near([gap(b)], [2], 0.7, f"the desktop's own distance between two objects: {b}")
+    menu("Arrange"); time.sleep(0.8); near(size(everything(s)), size(b), 0.01, "arranged once more, with the same options"); menu("Delete All"); check(everything(s)[5] == 0, "something is left on the plate"); s.undo(); near(size(everything(s)), size(b), 0.01, "both back after one undo")
+    [s.undo() for _ in range(3)]; near(everything(s), a, 0.01, "one cube after three more"); check(two[2] == 25.6, "the copies' height")
+
+
+def tap_away(s):
+    """Nothing selected."""
+    look(s); tap_at(s, (20, 236, 0)); s.controllers()
+
+
+def names(s):
+    """An object gets another name; the list finds it by a part of the name, and shows only that."""
+    object_menu(s, middle(s.selected())[:2] + [25.6]); s.choose("Rename"); s.panel_shot(f"{s.out}/{s.headset}-rename.png", step=2); typed(s, s.find("Cube"), LETTERS, "tower"); s.choose("OK"); time.sleep(0.5)
+    tower = lambda: [t[4] for t in s.texts() if "tower" in t[4].lower()]; check(tower(), "it is not called tower")
+    s.choose("Objects"); s.wait(lambda: s.has("Plate 1"), 5, "the list"); typed(s, s.find("Search*"), LETTERS, "ow"); check(not s.has("Plate 1") and tower(), "the search does not show just the object"); s.panel_shot(f"{s.out}/{s.headset}-search.png", step=2)
+    typed(s, s.find("ow"), LETTERS, "xx"); check(s.has("No results"), "found something that is not there"); typed(s, s.find("owxx"), LETTERS, ["BACK"] * 4); s.choose("Global"); s.undo(); check(not tower(), f"the name after undo: {tower()}")
+
+
+ON_PLATE = "Statistics of All Plates"
+
+
+def all_plates(s):
+    """Two plates, both sliced: their statistics together."""
+    a = everything(s); s.choose("#toolbar_add_plate"); time.sleep(1.2); rest_on(s, (60, 60, 0)); s.choose("Add Primitive", "Cube"); s.wait(lambda: s.selected()[5] > 0, 8, "the second cube"); n = s.log().count("a print of")
+    s.controllers(); s.face(); s.tap(*s.find("#sidebutton_dropdown", 0)); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-slice-menu.png", step=2); s.choose("Slice all"); s.wait(lambda: s.has(ON_PLATE), 90, "the button for all plates"); check(s.log().count("a print of") > n, "nothing was sliced")
+    s.choose(ON_PLATE); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-all-plates.png", step=2); check(s.has("Total cost:") and s.has("*13.17g"), "two cubes of 6.58 g together"); s.choose("OK", "Prepare")
+    s.undo(); s.undo(); near(everything(s), a, 0.01, "one plate again")
+
+
+def compare(s):
+    """Two process presets side by side: only what differs."""
+    s.choose("#compare"); time.sleep(1); s.panel_shot(f"{s.out}/{s.headset}-compare.png", step=2); left = [t[0] for t in s.texts() if t[4] in ("0.2", "0.08")]
+    check(s.has("Quality: Layer height") and s.has("0.08") and not s.has("Quality: Seam position") and left, "the two layer heights"); s.choose("OK"); check(not s.has("Compare presets"), "it stays open")
 
 
 def solid(x, y, z):
@@ -750,6 +880,11 @@ def two_nozzles(s):
         e = exported(s); check(e and all(abs(i - j) < 0.5 for i, j in zip(e, b)), f"the exported print is at {e}, the block at {b}"); n = s.log().count("slicing ended")
         g = s.adb("shell", f"cat /sdcard/Android/media/{s.PACKAGE}/Models/*.gcode"); check({"T0", "T1"} <= set(re.findall(r"^T\d+", g, re.M)) and "FEATURE: Prime tower" in g, "both filaments and the tower are in it")
         s.tap(0.13, 0.081); time.sleep(1); s.tap(0.225, 0.081); time.sleep(4); check(s.log().count("slicing ended") == n, "it was sliced again without a change")
+        # by hand: both filaments from the left nozzle
+        s.choose("Prepare", "Filament grouping"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-grouping.png", step=2); s.choose("Filament-Saving Mode", "Custom Mode"); time.sleep(0.4); s.panel_shot(f"{s.out}/{s.headset}-grouping-hand.png", step=2)
+        nozzles = lambda: re.findall(r"^; filament_map = (\S+)", exported(s) and s.adb("shell", f"cat /sdcard/Android/media/{s.PACKAGE}/Models/*.gcode"), re.M)[-1]
+        row = [t for t in s.texts() if t[4].startswith("1. ") or t[4].startswith("1 ")][-1]; row = (row[1] + row[3]) / 2; s.tap(*min((((t[0] + t[2]) / 2, (t[1] + t[3]) / 2) for t in s.texts() if t[4] == "Left"), key=lambda q: abs(q[1] - row))); time.sleep(0.4); s.choose("OK"); time.sleep(0.6); n = s.log().count("slicing ended"); s.choose("Slice plate"); s.panel_shot(f"{s.out}/{s.headset}-grouping-slice.png", step=2)
+        s.wait(lambda: s.log().count("slicing ended") > n, 60, "the slice with the new grouping"); time.sleep(1); check(nozzles() == "1,1", f"grouped by hand: {nozzles()}")
     finally: s.other = {}; s.start(); cube(s)
 
 
@@ -816,6 +951,16 @@ def control(s):
         says(p, "RUNNING"); s.panel_shot(f"{s.out}/{s.headset}-device-printing.png", step=1)
         for at in (HOME, X10, FEED, LOAD): press(*at)
         now(7, "moved during a print"); check("12345678" not in (log := s.adb("logcat", "-d")) and "03900A" not in log, "the code or the serial number is in the log")
+    s.start(); cube(s)
+
+
+def ams(s):
+    """What the printer has loaded becomes the project's filaments, after a look at the list. Without a connected printer it says so."""
+    with FakePrinter(s, "03900A000000001") as p:
+        s.start(); s.choose("#ams_fila_sync"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-ams-none.png", step=2); check(not s.has("Sync filaments with AMS"), "a list without a printer")
+        s.controllers(); s.face(); s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); s.tap(0.27, 0.334); time.sleep(1.5); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer")
+        s.choose("Prepare", "#ams_fila_sync"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-ams.png", step=2); check(s.has("*AMS A1: PLA") and s.has("*Spool holder: PETG"), "both spools"); s.choose("Sync"); time.sleep(1.5); s.panel_shot(f"{s.out}/{s.headset}-ams-after.png", step=2)
+        check(s.has("Bambu PLA*") and s.has("*PETG*") and s.has("2") and not s.has("*(PLA)*"), f"the project's two filaments: {[t[4] for t in s.texts()]}"); check(not json.loads(p("got")), "something was sent to the printer")
     s.start(); cube(s)
 
 
@@ -887,6 +1032,14 @@ def asked(s):
     p = s.picture_of((0.33, 0.42, 0.55, 0.47)); return sum(v > 225 for v in p) > len(p) * 0.8
 
 
+def gcode(s):
+    """A G-code file from elsewhere is shown, and exported again as it is."""
+    s.start(); cube(s); k = s.log().count("a print of"); s.controllers(); s.face(); s.tap(0.805, 0.081); s.wait(lambda: s.log().count("a print of") > k, 60, "the print"); time.sleep(0.5); check(exported(s), "no G-code"); m = f"/sdcard/Android/media/{s.PACKAGE}/Models"
+    text = base64.b64decode(s.adb("shell", f"base64 {m}/*.gcode")); s.start(); k = s.log().count("a print of"); bring(s, "from-elsewhere.gcode", text); s.wait(lambda: s.log().count("a print of") > k, 60, "the file's print"); s.panel_shot(f"{s.out}/{s.headset}-gcode.png", step=2)
+    s.adb("shell", f"rm -f {m}/*"); check(exported(s), "it is not exported"); name = s.adb("shell", "ls", m).strip(); check(name == "from-elsewhere.gcode", f"its name: {name}")
+    check(base64.b64decode(s.adb("shell", f"base64 {m}/*.gcode")) == text, "the exported file is not the one that was opened"); s.start(); cube(s)
+
+
 def quit_from_menu(s):
     """Work that was not saved outlives the app being ended from the system's menu, also after an undo."""
     # after an undo, something that was never on the plate before it: a change, for a project just opened or saved has nothing to restore
@@ -905,7 +1058,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, svg, slicing, cancel, outdated, two_nozzles, printer, control, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, svg, slicing, cancel, outdated, two_nozzles, printer, control, ams, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
 
 
 def main():
@@ -932,8 +1085,10 @@ def main():
                 try: s.shot(f"{o.out}/{headset}-{f.__name__}-failed.png", step=2)
                 except Exception: pass
                 if crash or "went away" in why: break
-                try: s.controllers(); s.head(); s.frames(3); s.menu()       # a fair start for the next one
-                except Exception: break
+                try:                                                        # a fair start for the next one: the app new, a cube on the plate if there was one
+                    s.other = {}; s.start()
+                    if f in todo and cube in todo[:todo.index(f)]: cube(s)
+                except Exception as e: print(f"FAIL {headset:8} cannot go on after {f.__name__}: {e}"); break
         s.close()
     print(f"{failed} failed"); sys.exit(bool(failed))
 

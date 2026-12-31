@@ -52,6 +52,23 @@ int  orca_ar_selection_size(double size[3], double *scale);
  * NULL. Nothing in the model changes: commit with the command selection.transform_world. */
 void orca_ar_preview_selection(const double matrix[16]);
 
+/* The selection held in the hands, off the plate. The model always has whole objects standing on the bed, right below where
+ * they are held (beside the plates: at the place they had); a see-through copy shows that. matrix: what the hands did to what
+ * is seen. straighten: near upright it stands upright. Shows it, and says what to commit with selection.transform_world.
+ * 0: nothing is selected. A part of an object, or anything in the Assembly view, is not whole: it may be anywhere, `commit` is
+ * then the matrix itself and the height 0. */
+typedef struct OrcaArLift {
+    double commit[16];
+    double height;      /* mm of its lowest point over the bed */
+    int    changed;     /* 0: nothing to commit */
+    int    whole, over; /* over: there is a plate below it */
+} OrcaArLift;
+int  orca_ar_lift(const double matrix[16], int straighten, OrcaArLift *out);
+/* It was let go. on: it stays in the air as last shown, else it stands on the bed. now: at once; else when what
+ * orca_ar_lift said to commit has arrived. It also ends when the selection changes. */
+void orca_ar_float(int on, int now);
+int  orca_ar_floats(int obj, int inst);
+
 /* The open tool, for how a hand works it. */
 enum { ORCA_AR_NO_TOOL, ORCA_AR_PLACING /* Move, Rotate, Scale */, ORCA_AR_BRUSH, ORCA_AR_CUT, ORCA_AR_LAYERS, ORCA_AR_OTHER_TOOL, ORCA_AR_PREVIEW /* a sliced print */, ORCA_AR_LOCKED /* nothing to edit */ };
 int  orca_ar_tool(void);

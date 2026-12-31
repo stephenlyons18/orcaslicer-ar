@@ -66,6 +66,13 @@ private fun spools(s: JSONObject?): List<Spool> {
         val id = t.optInt("id"); val type = t.optString("type"); Spool(id, (if (id >= 128) "AMS HT ${id - 127}" else "AMS ${'A' + id / 4}${id % 4 + 1}") + ": $type", type, rgba(t.optString("color")))
     } + (s?.optJSONObject("spool")).let { t -> val type = t?.optString("type").orEmpty(); Spool(254, "Spool holder: ${type.ifEmpty { "not known" }}", type, rgba(t?.optString("color").orEmpty())) }
 }
+/** What the printer has loaded, for "Sync filaments with AMS". */
+internal fun loaded(s: JSONObject?): JSONArray = JSONArray().also { l ->
+    val trays = s?.optJSONArray("trays") ?: JSONArray()
+    for (t in List(trays.length()) { trays.getJSONObject(it) } + listOfNotNull(s?.optJSONObject("spool"))) if (t.optString("type").isNotEmpty()) {
+        val id = t.optInt("id"); l.put(JSONObject(t.toString()).put("name", if (id == 254) "Spool holder" else if (id >= 128) "AMS HT ${id - 127}" else "AMS ${'A' + id / 4}${id % 4 + 1}"))
+    }
+}
 private fun colour(s: String): Color = s.removePrefix("#").take(6).toLongOrNull(16)?.let { Color((it or 0xFF000000L).toInt()) } ?: Color.Transparent
 private fun apart(a: Color, b: Color) = (a.red - b.red).let { it * it } + (a.green - b.green).let { it * it } + (a.blue - b.blue).let { it * it }
 

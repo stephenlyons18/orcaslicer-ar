@@ -359,3 +359,17 @@ AR_API void orca_ar_preview_selection(const double matrix[16])
     t.matrix() = Eigen::Map<const Eigen::Matrix4d>(matrix);
     if (t.matrix().allFinite()) Viewport::get().preview_selection(&t);
 }
+
+AR_API int orca_ar_lift(const double matrix[16], int straighten, OrcaArLift *out)
+{
+    if (!started() || !matrix) return 0;
+    Transform3d t;
+    t.matrix() = Eigen::Map<const Eigen::Matrix4d>(matrix);
+    Viewport::Lift l;
+    if (!t.matrix().allFinite() || !Viewport::get().lift_selection(t, straighten != 0, l)) return 0;
+    Eigen::Map<Eigen::Matrix4d>(out->commit) = l.commit.matrix();
+    out->height = l.height; out->changed = l.changed; out->whole = l.whole; out->over = l.over;
+    return 1;
+}
+AR_API void orca_ar_float(int on, int now) { if (started()) Viewport::get().float_selection(on != 0, now != 0); }
+AR_API int  orca_ar_floats(int obj, int inst) { return started() && Viewport::get().floats(obj, inst); }

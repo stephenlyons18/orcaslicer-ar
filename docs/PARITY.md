@@ -23,7 +23,8 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Context menu | native: B / Y at an object or the plate, or thumb and middle finger; a press that rests on the empty plate, and on an object with controllers that have no such button; the menu opens on the panel | sim |
 | The 3D toolbar: every button of it, undo, redo and the open tool's options | native: stands at the bed's front edge, by fingertip or ray; the same buttons as in the window | sim |
 | Move | native: pinch or trigger at the object or with the ray; one undo step | sim |
-| Scale, turn about the vertical | native: a second hand joins; size, percentage and angle are shown | sim |
+| Scale, turn about the vertical | native: a second hand joins, or the thumbstick of the hand that holds it; size, percentage and angle are shown | sim (thumbstick: host tests) |
+| Rotate in every direction | native: pick the object up and turn the wrist, or both hands; near upright it straightens; it stands on the bed again as after the desktop's Rotate | sim |
 | Move, Rotate, Scale tools: handles, exact numbers | ray at the handles; numbers typed on the panel | sim |
 | Cut | native: hold the plane where it is, move and tilt it (it straightens near an axis), its height is shown; then panel: options, "Perform cut" | sim |
 | Cut: connectors | ray: tap the cut face to add one, tap one to select it | sim |
@@ -67,7 +68,7 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | An object over the edge of the plate | the plate is not sliced, and the window says why | sim |
 | Several colours, a prime tower, a printer with two nozzles | panel, and the brush on the object | sim: sliced and exported on A1, X1 Carbon and H2D; the H2D's G-code was not compared with the desktop |
 | Several plates: slice all, export each | panel; the plate by ray | sim, once by hand |
-| An opened G-code file | shown on the plate; **missing:** exporting or sending it again | sim, once by hand |
+| An opened G-code file | shown on the plate, exported again as it is; **missing:** sending it to a printer | sim |
 | G-code preview, layer slider | native: the print stands on the plate; hold it to put its top layer there, by ray or by hand, layer by layer with the stick; the window's slider follows | sim |
 | The headset's own models of its controllers, when no camera shows the real ones | native, where the headset offers them; else our Touch models, or a dot | sim |
 | Calibration prints | panel | no |
@@ -102,11 +103,12 @@ engine's command, nobody has pressed it. A real keyboard's shortcuts work as on 
 | Cut to the clipboard, delete all, deselect all | panel | no |
 | Duplicate a plate; its name, bed type, print order, spiral vase and filament order | panel | no |
 | Tools of the brushes: circle, sphere, triangle, height range, fill, gap fill, on overhangs only, erase all | panel; the scenarios use only the tool that is set at the start | no |
-| Rename an object | **missing:** the dialog is there, nothing opens it | |
-| Options of arrange (distance, rotation, several materials, Y axis) and of orient | **missing:** the buttons use the stored values | |
-| Rectangle selection, select the objects of all plates | **missing** | |
-| Search in the object list | **missing** | |
-| Fix all, reload all (the plate's menu) | **missing:** one object or a selection at a time | |
+| Rename an object or a part | panel, from its menu | sim (an object) |
+| Options of arrange (distance, rotation, several materials, Y axis) | panel: the arrange button opens them, at the bed too. Orient has none on the desktop either | sim |
+| Select the objects of a plate, or of all plates | panel, from the plate's menu | no |
+| Rectangle selection | **missing** | |
+| Search in the object list: plates, objects, parts | panel | sim |
+| The plate's menu: delete, fix, reload, arrange or orient everything on it, delete the plate | panel; at the bed: a press that rests on the empty plate | sim: select, arrange and delete all; the other entries no |
 
 ### View and preview
 
@@ -120,7 +122,7 @@ engine's command, nobody has pressed it. A real keyboard's shortcuts work as on 
 | Moves within a layer, one layer only, go to a layer, G-code window, tool position | panel | no |
 | Pause, filament change or own G-code at a layer | panel: a press that rests on the layer slider; the plate is sliced again | no |
 | Export the toolpaths as OBJ | panel | no |
-| Statistics of all plates after "Slice all" | **missing** | |
+| Statistics of all plates | panel: a button in the legend once two plates are sliced | sim |
 
 ### Settings and filaments
 
@@ -135,8 +137,9 @@ engine's command, nobody has pressed it. A real keyboard's shortcuts work as on 
 | Colours of a textured model when it is imported | panel | no |
 | Preferences, language | panel; what belongs to a mouse, a window or the desktop's system is left out | no |
 | Create a filament of your own | panel: the wizard's button opens the filament settings, saved there under a new name; **missing:** the desktop's guided dialog | no |
-| Compare presets | **missing** | |
-| Which nozzle prints which filament, chosen by hand (filament grouping) | **missing:** the slicer chooses, or the project's own choice is kept | |
+| Compare presets | panel; **missing:** moving the differences from one to the other | sim |
+| Which nozzle prints which filament (filament grouping) | panel, on Bambu printers with two nozzles: the slicer chooses, or by hand | sim |
+| Take over the filaments of the printer's AMS | panel: replaces the project's filaments; **missing:** matching them one by one, colours only | sim, with a simulated printer |
 
 ### Files, accounts and help
 
@@ -150,7 +153,7 @@ engine's command, nobody has pressed it. A real keyboard's shortcuts work as on 
 | Plug-ins | panel | no |
 | Print hosts (OctoPrint, Klipper and the like): connection, test, upload, the printer's own page | panel | no |
 | Speed Dial, tip of the day, network test, troubleshooting, 3D benchmark, configuration folder, about | panel | no |
-| Keyboard shortcuts with a real keyboard | **missing:** the help lists them, but the headset's activity does not read the keys | |
+| Keyboard shortcuts with a real keyboard | as on the desktop | sim: Delete, Ctrl+Z, Esc |
 | Check for updates | panel, by hand only: it looks for the phone app this one is built from | no |
 | Design tab (the experimental CAD) | **missing**; its switch is not shown in the Preferences | |
 | Bambu Cloud, the model mall, the Multi-device and Calibration tabs | **missing:** they need Bambu's network plug-in, which Android does not have | |

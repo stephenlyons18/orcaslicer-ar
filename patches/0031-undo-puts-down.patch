@@ -1,0 +1,24 @@
+diff --git a/mobile/core/src/Project.cpp b/mobile/core/src/Project.cpp
+index c402826..34d7658 100644
+--- a/mobile/core/src/Project.cpp
++++ b/mobile/core/src/Project.cpp
+@@ -10,6 +10,7 @@
+ #include "Host.hpp"
+ #include "I18n.hpp"
+ #include "Plater.hpp"
++#include "Viewport.hpp"
+ #include "Settings.hpp"
+ #include "Slicer.hpp"
+ #include "Preview.hpp"
+@@ -850,8 +851,9 @@ static json split(const json &a)
+     return p.state();
+ }
+ 
+-static json undo(const json &) { Plater::get().undo(); return Plater::get().state(); }
+-static json redo(const json &) { Plater::get().redo(); return Plater::get().state(); }
++// AR: how high something hangs is not part of the project, so it stands on the bed again, where the project has it
++static json undo(const json &) { const bool did = Plater::get().undo(); Viewport::get().float_selection(false, !did); return Plater::get().state(); }
++static json redo(const json &) { const bool did = Plater::get().redo(); Viewport::get().float_selection(false, !did); return Plater::get().state(); }
+ 
+ void reset_calib_params();
+ bool save_project_through_app();   // ProjectIO.cpp

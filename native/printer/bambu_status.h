@@ -75,7 +75,7 @@ private:
         return none;
     }
     static json tray(const json& x, int id) {
-        json t = {{"id", id}, {"type", str(x, "tray_type")}, {"color", str(x, "tray_color")}}; if (x.contains("remain")) t["remain"] = num(x, "remain", -1);
+        json t = {{"id", id}, {"type", str(x, "tray_type")}, {"color", str(x, "tray_color")}, {"filament", str(x, "tray_info_idx")}}; if (x.contains("remain")) t["remain"] = num(x, "remain", -1);
         for (auto [from, to] : {std::pair{"nozzle_temp_min", "temp_min"}, {"nozzle_temp_max", "temp_max"}}) if (x.contains(from)) t[to] = num(x, from, 0);
         return t;
     }
