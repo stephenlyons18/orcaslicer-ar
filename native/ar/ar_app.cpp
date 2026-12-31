@@ -50,7 +50,7 @@ struct { std::mutex m; std::condition_variable taken; ANativeWindow* window = nu
 std::mutex gStatusLock; std::string gStatus;       // what the app is busy with, shown over the plate
 struct Tool { std::string name; float x, y, w, h; };       // a button of the window's toolbar, px on the panel
 std::mutex gToolsLock; std::vector<Tool> gTools; std::atomic<int> gToolsSeen{0};
-std::atomic<bool> gRedraw{false}; std::atomic<int> gEdit{-1}, gKeyboard{-1};    // gEdit: the UI asks for 0 the room, 1 the window
+std::atomic<bool> gRedraw{false}; std::atomic<bool> gMulti{false}; std::atomic<int> gEdit{-1}, gKeyboard{-1};    // gEdit: the UI asks for 0 the room, 1 the window
 
 struct App {
     JNIEnv* env = nullptr;
@@ -74,10 +74,10 @@ struct App {
     V3 layerPoint, layerFacing; double layerZ = -1; std::string workLabel; float labelsAge = 1; int connectorsSeen = 0, printSeen = 0;
     ar::Keyboard keys; GLuint keysTex = 0; int keyLit[2] = {-1, -1}; bool keyDown[2] = {}; float keyHeld[2] = {}; bool keysStale = false; float frameTime = 0;
     // the ray's press on the scene
-    bool pressed = false, dragging = false, selectSent = false; V3 pressO, pressD; std::string pressHit;
+    bool pressed = false, dragging = false, selectSent = false, framing = false; V3 pressO, pressD, frameFrom, frameTo; std::string pressHit;
     float engineMs = 0, engineLongest = 0; int frames = 0;
 
-    enum Room { Tap = 0, Menu = 1, Moved = 2, Grab = 3 };   // ArActivity.onRoom
+    enum Room { Tap = 0, Menu = 1, Moved = 2, Grab = 3, Framed = 4 };   // ArActivity.onRoom
     void room(Room kind, const std::string& json) {
         jstring s = env->NewStringUTF(json.c_str());
         env->CallVoidMethod(gActivity, mRoom, (jint)kind, s); env->DeleteLocalRef(s);
@@ -99,16 +99,21 @@ struct App {
         if (work != Nothing) { if (action == 2 || action == 5) endWork(); return; }     // (hands() moves it)
         if (action == 0 && startWork(by)) return;
         if (action == 0) {
-            ray(o, d); pressed = true; dragging = selectSent = false; pressed_s = 0; pressO = o; pressD = norm(d);
+            ray(o, d); pressed = true; dragging = selectSent = framing = false; pressed_s = 0; pressO = o; pressD = norm(d);
             const bool holds = orca_ar_tool() <= ORCA_AR_PLACING;
             pressHit = ia.freeHands[by].near && holds ? touched(ia.freeHands[by].at) : text([](char* b, int n) { return orca_ar_pick(b, n); });
             takeUp(by, holds);
         } else if (holdable && !dragging) {               // hold() decides: a tap, a move, or a tool's handle
             if (action == 2 || action == 5) pressed = false;
+        } else if (framing) {
+            onBed(o, d, &frameTo);                        // (past the horizon: it stays where it was)
+            if (action == 2 || action == 5) { pressed = framing = false; if (action == 2) framed(); }
         } else if (action == 1 && pressed) {
             const float turned = len(cross(pressD, norm(d))), moved = len(o - pressO) * ia.model.scale;
             if (!dragging && turned < kDragStart && moved < kDragStart) return;
             if (!dragging) {
+                // "Select multiple objects" is on: a pull over the empty bed draws a frame around what to select
+                if (gMulti && !hit(pressHit) && orca_ar_tool() <= ORCA_AR_PLACING && onBed(pressO, pressD, &frameFrom)) { frameTo = frameFrom; framing = true; return; }
                 ray(pressO, pressD);                      // from where it was pressed, so what is held does not slip
                 dragging = orca_ar_drag_start() == 1;
                 // nothing to drag there yet: select what was pressed, and try again once that has arrived
@@ -125,6 +130,25 @@ struct App {
             pressed = false;
             if (dragging) room(Moved, text([](char* b, int n) { return orca_ar_drag_end(b, n); }));
             dragging = false;
+        }
+    }
+    /** Where a ray meets the bed's plane, at most a few beds away. */
+    bool onBed(V3 o, V3 d, V3* at) const {
+        if (d.z > -0.02f || o.z <= 0) return false;
+        const V3 p = o + d * (-o.z / d.z), mid = (plateMin + plateMax) * 0.5f; if (len(v3(p.x - mid.x, p.y - mid.y, 0)) > 6 * len(plateMax - plateMin)) return false;
+        *at = v3(p.x, p.y, 0); return true;
+    }
+    void framed() {
+        char b[160]; std::snprintf(b, sizeof b, "{\"min\":[%.2f,%.2f],\"max\":[%.2f,%.2f]}", std::min(frameFrom.x, frameTo.x), std::min(frameFrom.y, frameTo.y), std::max(frameFrom.x, frameTo.x), std::max(frameFrom.y, frameTo.y));
+        LOG("a frame %s", b); room(Framed, b);
+    }
+    void showFrame() {
+        if (!framing) return;
+        const float step = 0.0006f / ia.model.scale;       // a band of thin lines: one alone is hard to see
+        const V3 lo = v3(std::min(frameFrom.x, frameTo.x), std::min(frameFrom.y, frameTo.y), 0.6f), hi = v3(std::max(frameFrom.x, frameTo.x), std::max(frameFrom.y, frameTo.y), 0.6f);
+        for (int n = 0; n < 5; ++n) {
+            const float g = n * step; const V3 c[4] = {v3(lo.x - g, lo.y - g, 0.6f), v3(hi.x + g, lo.y - g, 0.6f), v3(hi.x + g, hi.y + g, 0.6f), v3(lo.x - g, hi.y + g, 0.6f)};
+            for (int k = 0; k < 4; ++k) { const V3 a = c[k], e = c[(k + 1) % 4]; auto& l = ia.overlay.lines; l.insert(l.end(), {a.x, a.y, a.z, e.x, e.y, e.z, 0.f, 0.59f, 0.53f}); }
         }
     }
     std::string touched(V3 at) {
@@ -471,7 +495,7 @@ struct App {
 
     /** Every frame, after pointer(). */
     void hands(float dt) {
-        frameTime = dt; moveWork(); showBrush(); showLayers(); settle(); stand(dt); bench(dt);
+        frameTime = dt; moveWork(); showBrush(); showFrame(); showLayers(); settle(); stand(dt); bench(dt);
         const float view = ia.model.scale * 1000; const Pose inv = inverse(ia.model); ar::GrabHand g[2];
         for (int i = 0; i < 2; ++i) {
             const Interaction::FreeHand& f = ia.freeHands[i];
@@ -501,7 +525,7 @@ struct App {
         const auto e = hold.update(g, V3{}, view, dt); using E = ar::ObjectGrab::Event; using P = ar::ObjectGrab::Phase;
         // a press that rests opens the menu: on the empty plate, and on an object for a controller that has no button for it
         const bool rests = holdable ? ia.freeHands[holder].noContext && len(ia.freeHands[holder].at - takenAt) < kDragStart && !holding && e == E::None && hold.phase() == P::Holding && hold.hands() == 1 : !hit(pressHit);
-        if (pressed && rests && !dragging && !selectSent && (pressed_s += dt) > kLongPress && ia.viewportHand() >= 0) {
+        if (pressed && rests && !dragging && !selectSent && !framing && (pressed_s += dt) > kLongPress && ia.viewportHand() >= 0) {
             ray(pressO, pressD);
             // on a tool's handle it takes hold of that: who aims for a moment before turning a ring wants no menu
             dragging = orca_ar_tool() != ORCA_AR_NO_TOOL && orca_ar_drag_start() == 1; pressed = dragging;
@@ -756,6 +780,7 @@ extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeT
     std::lock_guard<std::mutex> l(gToolsLock); gTools = std::move(t); ++gToolsSeen;
 }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeKeyboard(JNIEnv*, jobject, jint layout) { gKeyboard = layout; }
+extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeMulti(JNIEnv*, jobject, jboolean on) { gMulti = on; }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeEdit(JNIEnv*, jobject, jboolean window) { gEdit = window ? 1 : 0; }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeStop(JNIEnv* e, jobject) {
     if (!gRun.exchange(false)) return;

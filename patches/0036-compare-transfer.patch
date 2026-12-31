@@ -1,0 +1,108 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ContextMenu.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ContextMenu.kt
+index 9a7a465..556fe6e 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ContextMenu.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/ContextMenu.kt
+@@ -268,9 +268,11 @@ fun MenuDialogs(app: AppState) {
+ @Composable
+ fun DeskDialog(title: String, onDismiss: () -> Unit, ok: () -> Unit, okLabel: String = "OK", cancelLabel: String? = "Cancel",
+                cancel: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
++    // the buttons live in a window that is composed elsewhere: they always read what they say and do now
++    val label by rememberUpdatedState(okLabel); val act by rememberUpdatedState(ok); val leave by rememberUpdatedState(cancel ?: onDismiss)
+     AlertDialog(onDismissRequest = onDismiss, containerColor = desk().panel, shape = RoundedCornerShape(6.dp),
+         title = if (title.isNotEmpty()) ({ Text(title, style = deskText(16)) }) else null,
+         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = content) },
+-        confirmButton = { PanelButton(okLabel, primary = true, onClick = ok) },
+-        dismissButton = cancelLabel?.let { l -> { PanelButton(l, onClick = cancel ?: onDismiss) } })
++        confirmButton = { PanelButton(label, primary = true, onClick = { act() }) },
++        dismissButton = cancelLabel?.let { l -> { PanelButton(l, onClick = { leave() }) } })
+ }
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/settings/ComparePresets.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/ComparePresets.kt
+index 843e4d4..1f4a5b0 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/settings/ComparePresets.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/ComparePresets.kt
+@@ -30,6 +30,7 @@ fun ComparePresetsDialog(app: AppState, first: String, onDismiss: () -> Unit) {
+     var left by remember { mutableStateOf("") }
+     var right by remember { mutableStateOf("") }
+     var diff by remember { mutableStateOf<JSONObject?>(null) }
++    val ticked = remember { mutableStateListOf<String>() }      // the settings that go from the left preset into the right one
+     val c = desk()
+     LaunchedEffect(kind, all) {
+         val current = app.presets.optJSONObject(kind)?.optString("name").orEmpty()
+@@ -41,10 +42,13 @@ fun ComparePresetsDialog(app: AppState, first: String, onDismiss: () -> Unit) {
+         }
+     }
+     LaunchedEffect(kind, left, right) {
+-        diff = null
++        diff = null; ticked.clear()
+         if (left.isNotEmpty() && right.isNotEmpty()) app.call("presets.diff", jobj("type" to kind, "left" to left, "right" to right)) { diff = it as? JSONObject }
+     }
+-    DeskDialog(tr("Compare presets"), onDismiss = onDismiss, ok = onDismiss, cancelLabel = null) {
++    DeskDialog(tr("Compare presets"), onDismiss = onDismiss, okLabel = if (ticked.isEmpty()) tr("OK") else tr("Transfer"), cancelLabel = if (ticked.isEmpty()) null else tr("Cancel"), ok = {
++        if (ticked.isNotEmpty()) app.call("presets.transfer", jobj("type" to kind, "left" to left, "right" to right, "keys" to JSONArray(ticked.toList()))) { if (it is JSONObject) app.presets = it }
++        onDismiss()
++    }) {
+         DeskChoice(KINDS.map { tr(it.second) }, KINDS.indexOfFirst { it.first == kind }, Modifier.width(180.dp)) { kind = KINDS[it].first }
+         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+             DeskChoice(names, names.indexOf(left), Modifier.weight(1f)) { left = names[it] }
+@@ -57,12 +61,16 @@ fun ComparePresetsDialog(app: AppState, first: String, onDismiss: () -> Unit) {
+         if (rows.isEmpty()) Text(notice.ifEmpty { tr("Presets are the same") }, style = deskText(13, color = c.textDim))
+         else LazyColumn(Modifier.heightIn(max = 380.dp).fillMaxWidth().border(1.dp, c.border, RoundedCornerShape(4.dp))) {
+             items(rows) { r ->
+-                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp)) {
++                val key = r.optString("key")
++                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
++                  DeskCheck(key in ticked) { if (it) ticked.add(key) else ticked.remove(key) }
++                  Column(Modifier.weight(1f)) {
+                     Text(listOf(r.optString("category"), r.optString("label")).filter { it.isNotEmpty() }.joinToString(": "), style = deskText(13, FontWeight.Bold))
+                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                         Text(r.optString("old"), Modifier.weight(1f), style = deskText(12), maxLines = 4)
+                         Text(r.optString("new"), Modifier.weight(1f).background(c.selection.copy(alpha = 0.4f)), style = deskText(12), maxLines = 4)
+                     }
++                  }
+                 }
+             }
+         }
+diff --git a/mobile/core/src/Presets.cpp b/mobile/core/src/Presets.cpp
+index b0a2947..806417f 100644
+--- a/mobile/core/src/Presets.cpp
++++ b/mobile/core/src/Presets.cpp
+@@ -606,10 +606,39 @@ static json filament_color(const json &a)
+     return presets_state();
+ }
+ 
++// Tab::transfer_options: settings of one preset go into another, which is then the selected one, changed and not saved
++static json transfer_options(const json &a)
++{
++    PresetCollection  &presets = collection(preset_type(str_arg(a, "type")));
++    const std::string  right   = str_arg(a, "right");
++    const Preset      *from = presets.find_preset(str_arg(a, "left")), *to = presets.find_preset(right);
++    if (!from || !to) throw CommandError(_u8L("One of the presets does not exist"));
++    if (!to->is_compatible) throw CommandError(_u8L("The preset is not compatible with the current printer"));
++    std::vector<std::string> keys;
++    for (const json &k : a.at("keys")) keys.push_back(k.get<std::string>());
++    if (keys.empty()) return presets_state();
++    if (presets.type() == Preset::TYPE_PRINTER) {
++        auto nozzles = [](const Preset *p) { auto *o = p->config.option<ConfigOptionFloats>("nozzle_diameter"); return o ? o->values.size() : size_t(0); };
++        if (nozzles(from) != nozzles(to)) throw CommandError(_u8L("The two printers do not have the same number of nozzles"));
++    }
++    DynamicPrintConfig values;
++    values.apply_only(from->config, keys, true);
++    if (right != presets.get_edited_preset().name) {
++        select_preset({{"type", str_arg(a, "type")}, {"name", right}});
++        if (right != presets.get_edited_preset().name) return presets_state();   // the question about unsaved changes was cancelled
++    }
++    Preset &edited = presets.get_edited_preset();
++    edited.config.apply_only(values, keys, true);
++    edited.set_dirty(!presets.get_selected_preset().config.diff(edited.config).empty());
++    presets_changed();
++    return presets_state();
++}
++
+ static Commands reg({
+     {"presets.filament_count", filament_count},
+     {"presets.filament_color", filament_color},
+     {"presets.diff", diff_presets},
++    {"presets.transfer", transfer_options},
+     {"presets.list", list_presets},
+     {"presets.state", [](const json &) { return presets_state(); }},
+     {"presets.select", select_preset},
