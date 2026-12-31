@@ -23,7 +23,8 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Context menu | native: B / Y at an object or the plate, or thumb and middle finger; a press that rests on the empty plate, and on an object with controllers that have no such button; the menu opens on the panel | sim |
 | The 3D toolbar: every button of it, undo, redo and the open tool's options | native: stands at the bed's front edge, by fingertip or ray; the same buttons as in the window | sim |
 | Move | native: pinch or trigger at the object or with the ray; one undo step | sim |
-| Scale, turn about the vertical | native: a second hand joins; size, percentage and angle are shown | sim |
+| Scale, turn about the vertical | native: a second hand joins, or the thumbstick of the hand that holds it; size, percentage and angle are shown | sim (thumbstick: host tests) |
+| Rotate in every direction | native: pick the object up and turn the wrist, or both hands; near upright it straightens; it stands on the bed again as after the desktop's Rotate | sim |
 | Move, Rotate, Scale tools: handles, exact numbers | ray at the handles; numbers typed on the panel | sim |
 | Cut | native: hold the plane where it is, move and tilt it (it straightens near an axis), its height is shown; then panel: options, "Perform cut" | sim |
 | Cut: connectors | ray: tap the cut face to add one, tap one to select it | sim |

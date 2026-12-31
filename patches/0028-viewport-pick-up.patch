@@ -1,0 +1,213 @@
+diff --git a/mobile/core/src/Viewport.cpp b/mobile/core/src/Viewport.cpp
+index bc8471c..7143ca6 100644
+--- a/mobile/core/src/Viewport.cpp
++++ b/mobile/core/src/Viewport.cpp
+@@ -12,6 +12,7 @@
+ #include <cfloat>
+ #include <cmath>
+ #include <map>
++#include <set>
+ 
+ #include "Core.hpp"
+ #include "Shaders.hpp"
+@@ -314,6 +315,9 @@ void Viewport::snapshot()
+                 r.printable = mi->printable;
+                 r.inst_offset = mi->get_offset();
+                 r.inst_radius = inst_radius;
++                r.hull = mv->get_convex_hull_shared_ptr();
++                r.inst_axes = mi->get_matrix().linear();
++                for (int k = 0; k < 3; ++k) r.inst_axes.col(k).normalize();
+                 ColorRGBA c = color_from_model_volume(*mv);
+                 if (mv->is_model_part()) {   // GLVolumeCollection::update_colors_by_extruder
+                     int e = mv->extruder_id() - 1;
+@@ -350,6 +354,13 @@ void Viewport::snapshot()
+     std::lock_guard<std::mutex> l(m_scene_mutex);
+     m_volumes = std::move(out);
+     m_volumes_revision = m_revision;
++    if (!m_aloft_who.empty()) {   // only what is selected hangs in the air, and only as long as nothing else joins it
++        std::set<std::pair<int, int>> now;
++        for (const RenderVolume &r : m_volumes) if (r.selected) now.insert({r.obj, r.inst});
++        const Vec3d by = m_aloft_next;
++        if (assemble || std::set<std::pair<int, int>>(m_aloft_who.begin(), m_aloft_who.end()) != now) { m_aloft_who.clear(); m_aloft = m_aloft_next = Vec3d::Zero(); }
++        else { m_aloft = Vec3d::Zero(); hang(by); if (by.isZero()) m_aloft_who.clear(); }
++    }
+ }
+ 
+ // GLVolume colours (3DScene.cpp)
+@@ -1265,6 +1276,20 @@ void Viewport::draw_volumes(const Eigen::Matrix4f &view, const Eigen::Matrix4f &
+     glBindVertexArray(0);
+     glDisable(GL_BLEND);
+     if (!xray) draw_section_caps(vols, revision, gizmo, proj * view);
++    if (cam.xr && !m_gizmo_drag && !m_dragging) {   // what is held or hangs in the air: where it stands for the slicer
++        const bool held = m_pending_tower < 0 && m_pending_revision == revision;
++        for (const RenderVolume &r : vols) {
++            if (!r.selected || r.wipe_tower || (held ? !m_has_landing : r.aloft.norm() < 1.)) continue;
++            const Transform3d at = held ? Transform3d(m_landing * r.matrix) : Transform3d(Geometry::translation_transform(-r.aloft) * r.matrix);
++            const float c[4] = {r.color[0], r.color[1], r.color[2], 0.35f * r.color[3]};
++            glEnable(GL_BLEND);
++            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
++            glEnable(GL_CULL_FACE);
++            gl_draw_lit(r.mesh, at.matrix().cast<float>(), c, view, proj);
++            glDisable(GL_CULL_FACE);
++            glDisable(GL_BLEND);
++        }
++    }
+     // the per-volume matrix of a dragged / pending selection, as in the shaded pass
+     auto volume_matrix = [&](const RenderVolume &r) {
+         Transform3d m = r.matrix;
+@@ -1488,9 +1513,115 @@ void Viewport::set_assemble(bool on)
+ 
+ void Viewport::reload() { m_revision = ~0u; m_dirty = true; }
+ 
++// under m_scene_mutex: the volumes that hang in the air, by this much instead of what it was
++void Viewport::hang(const Vec3d &by)
++{
++    const Vec3d d = by - m_aloft;
++    for (RenderVolume &r : m_volumes)
++        if (std::find(m_aloft_who.begin(), m_aloft_who.end(), std::make_pair(r.obj, r.inst)) != m_aloft_who.end()) {
++            r.matrix.pretranslate(d);
++            r.bbox.translate(d);
++            r.aloft = by;
++        }
++    m_aloft = m_aloft_next = by;
++    m_dirty = true;
++}
++
++bool Viewport::floats(int obj, int inst)
++{
++    std::lock_guard<std::mutex> l(m_scene_mutex);
++    return std::find(m_aloft_who.begin(), m_aloft_who.end(), std::make_pair(obj, inst)) != m_aloft_who.end();
++}
++
++bool Viewport::lift_selection(Transform3d t, bool straighten, Lift &out)
++{
++    std::lock_guard<std::mutex> l(m_scene_mutex);
++    std::map<std::pair<int, int>, bool> all;             // selected instances: with every part?
++    const RenderVolume *first = nullptr;
++    for (const RenderVolume &r : m_volumes) {
++        if (r.wipe_tower) continue;
++        auto it = all.find({r.obj, r.inst});
++        if (it == all.end()) all[{r.obj, r.inst}] = r.selected; else it->second = it->second && r.selected;
++        if (r.selected && !first) first = &r;
++    }
++    if (!first) return false;
++    out = Lift();
++    out.whole = !Plater::get().assemble_view;
++    for (const RenderVolume &r : m_volumes) if (r.selected && !all[{r.obj, r.inst}]) out.whole = false;
++    m_pending_tower = -1;
++    m_pending_revision = m_volumes_revision;
++    m_has_landing = false;
++    m_dirty = true;
++    if (!out.whole) {                                    // a part of an object, or the Assembly view: there it may be anywhere
++        m_pending = out.commit = t;
++        out.changed = !t.isApprox(Transform3d::Identity(), 1e-6);
++        return true;
++    }
++    auto box = [&](const Transform3d &m, bool stands) {  // around what is seen, moved by m; or around where it stands in the model
++        BoundingBoxf3 b;
++        for (const RenderVolume &r : m_volumes)
++            if (r.selected && r.model_part && r.hull) {
++                const Transform3d at = stands ? Transform3d(Geometry::translation_transform(-r.aloft) * r.matrix) : Transform3d(m * r.matrix);
++                for (const Vec3f &v : r.hull->its.vertices) b.merge(at * v.cast<double>());
++            }
++        return b;
++    };
++    if (straighten) {
++        // near upright on one of its own axes it stands upright; between 6 and 12 degrees the turn eases in, so it does not jump
++        const Eigen::Matrix3d a = t.linear() * first->inst_axes;
++        int    best = 0;
++        double most = -1;
++        for (int k = 0; k < 3; ++k) { const double c = std::abs(a.col(k).normalized().z()); if (c > most) { most = c; best = k; } }
++        const double off = std::acos(std::min(1., most)) * 180. / M_PI, left = off <= 6. ? 0. : off >= 12. ? off : (off - 6.) * 2.;
++        if (off > 1e-6 && left < off) {
++            Vec3d from = a.col(best).normalized();
++            const Vec3d up = Vec3d::UnitZ() * (from.z() < 0 ? -1. : 1.);
++            const Vec3d axis = from.cross(up).normalized();
++            const BoundingBoxf3 b = box(t, false);
++            if (axis.allFinite() && b.defined)
++                t = Geometry::translation_transform(b.center()) * Transform3d(Eigen::AngleAxisd((off - left) * M_PI / 180., axis)) * Geometry::translation_transform(-b.center()) * t;
++        }
++    }
++    BoundingBoxf3 seen = box(t, false);
++    const BoundingBoxf3 stood = box(t, true);
++    if (!seen.defined || !stood.defined) return false;
++    if (seen.min.z() < 0) { t.pretranslate(Vec3d(0, 0, -seen.min.z())); seen.translate(Vec3d(0, 0, -seen.min.z())); }   // the bed is solid
++    out.height = seen.min.z();
++    // beside the plates it would not print: then it keeps the place it had
++    const Vec3d c = seen.center();
++    out.over = c.x() >= m_plates_box.min.x() && c.x() <= m_plates_box.max.x() && c.y() >= m_plates_box.min.y() && c.y() <= m_plates_box.max.y();
++    Vec3d down(0, 0, -out.height);
++    if (!out.over) { down.x() = stood.center().x() - c.x(); down.y() = stood.center().y() - c.y(); }
++    m_pending = t;
++    m_landing = Geometry::translation_transform(down) * t;
++    m_has_landing = down.norm() > 1.;
++    m_aloft_next = -down;
++    out.commit = m_landing * Geometry::translation_transform(first->aloft);
++    out.changed = !(out.commit.matrix() - Eigen::Matrix4d::Identity()).isZero(1e-4);
++    return true;
++}
++
++void Viewport::float_selection(bool on, bool now)
++{
++    std::lock_guard<std::mutex> l(m_scene_mutex);
++    if (!on) {
++        if (now) hang(Vec3d::Zero());
++        m_aloft_next = Vec3d::Zero();
++        if (now) m_aloft_who.clear();
++        return;
++    }
++    if (m_aloft_who.empty() || now) {
++        std::set<std::pair<int, int>> who;
++        for (const RenderVolume &r : m_volumes) if (r.selected && !r.wipe_tower) who.insert({r.obj, r.inst});
++        m_aloft_who.assign(who.begin(), who.end());
++    }
++    if (now) hang(m_aloft_next);
++}
++
+ void Viewport::preview_selection(const Transform3d *t)
+ {
+     std::lock_guard<std::mutex> l(m_scene_mutex);
++    m_has_landing      = false;
+     m_pending_tower    = -1;
+     m_pending          = t ? *t : Transform3d::Identity();
+     m_pending_revision = t ? m_volumes_revision : ~0u;
+diff --git a/mobile/core/src/Viewport.hpp b/mobile/core/src/Viewport.hpp
+index ae3c5b1..b40b0c2 100644
+--- a/mobile/core/src/Viewport.hpp
++++ b/mobile/core/src/Viewport.hpp
+@@ -51,6 +51,9 @@ struct RenderVolume
+     Slic3r::BoundingBoxf3                       bbox;       // world
+     Slic3r::Vec3d                               inst_offset{0, 0, 0};   // ObjectClipper: the instance's offset
+     double                                      inst_radius{0};          // and its bounding box radius
++    Slic3r::Vec3d                               aloft{0, 0, 0};          // AR: it hangs in the air by this; matrix and bbox are where it is seen
++    std::shared_ptr<const Slic3r::TriangleMesh> hull;                    // convex, in mesh coordinates
++    Eigen::Matrix3d                             inst_axes{Eigen::Matrix3d::Identity()};   // the instance's own axes, world
+     float                                       print_volume[6];   // plate rect min x/y, max x/y, z min/max (partly outside)
+ };
+ 
+@@ -128,6 +131,13 @@ public:
+     void show_volume(bool on) { m_show_volume = on; }   // AR: the outline of the build volume
+     // AR: shows the selection moved by t until the model changes, as after a finished drag; nullptr: where it is
+     void preview_selection(const Slic3r::Transform3d *t);
++    // AR: whole objects held in the hands. The model always has them standing on the bed; where that is follows from t (what
++    // the hands did to what is seen). commit: the change for the model; changed: it is one; height: of the lowest point
++    struct Lift { Slic3r::Transform3d commit; bool changed{false}, whole{false}, over{true}; double height{0}; };
++    bool lift_selection(Slic3r::Transform3d t, bool straighten, Lift &out);
++    // let go: it stays where lift_selection last showed it (now, or with the model's next revision), or stands on the bed again
++    void float_selection(bool on, bool now);
++    bool floats(int obj, int inst);
+     void request_snapshot() { m_revision = ~0u; m_dirty = true; }   // the gizmo changed: planes / boxes again
+     // GLCanvas3D's section view, shared by Prepare and Preview (the canvas toolbar's button and panel)
+     nlohmann::json section_view();
+@@ -217,6 +227,11 @@ private:
+     Slic3r::Vec3d             m_drag_start_world, m_drag_delta{0, 0, 0};
+     int                       m_tower_drag{-1};        // the plate whose prime tower the finger moves
+     int                       m_pending_tower{-1};
++    Slic3r::Transform3d       m_landing{Slic3r::Transform3d::Identity()};   // held in the air: m_pending shows it there, this where it would stand
++    bool                      m_has_landing{false};
++    std::vector<std::pair<int, int>> m_aloft_who;    // the instances that hang in the air, and by how much (snapshot applies it)
++    Slic3r::Vec3d             m_aloft{0, 0, 0}, m_aloft_next{0, 0, 0};
++    void hang(const Slic3r::Vec3d &by);
+     double                    m_drag_z{0};
+ };
+ 

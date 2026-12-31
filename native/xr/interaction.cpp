@@ -359,7 +359,7 @@ void Interaction::update(const HandInput in[2], float dt) {
         const bool down = h.active && h.select > (prevTrig[i] || stale[i] ? 0.35f : 0.55f);
         if (h.active) stale[i] = down && (stale[i] || !seen[i]);
         seen[i] = h.active; trig[i] = down && !stale[i]; const bool press = trig[i] && !prevTrig[i];
-        FreeHand& f = freeHands[i]; f.tracked = h.active; f.bare = h.hand; f.noContext = h.noContext; f.stick = h.stickY; f.aim = h.aim; f.grip = unscaled(h.grip);
+        FreeHand& f = freeHands[i]; f.tracked = h.active; f.bare = h.hand; f.noContext = h.noContext; f.stick = h.stickY; f.stickX = h.stickX; f.aim = h.aim; f.grip = unscaled(h.grip);
         f.at = h.hand ? (h.joints[JThumbTip].pos + h.joints[JIndexTip].pos) * 0.5f : h.aim.pos;
         // where the fingers met stays with the palm until they are open: opening them must not drag along what they hold
         if (h.hand && press) pinchAt[i] = apply(inverse(h.grip), f.at);

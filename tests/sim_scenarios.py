@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from sim import Sim, rotate
 
 HEADSETS = ("quest3s", "blend", "vr")     # Meta passthrough; standard blending and core controllers; no view of the room
-NEEDS = {"grab_trigger": "only a trigger", "hands": "hands", "object_hand": "hands", "paint_hand": "hands", "typing": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "grip", "tracking_loss": "grip", "system_menu": "grip", "device_models": "models"}
+NEEDS = {"grab_trigger": "only a trigger", "hands": "hands", "object_hand": "hands", "lift_hand": "hands", "paint_hand": "hands", "typing": "hands", "grab_hand": "hands", "grab": "grip", "two_hands": "grip", "tracking_loss": "grip", "system_menu": "grip", "device_models": "models"}
 LACKS = {"vr": {"hands", "grip", "models"}, "quest3s": {"models", "only a trigger"}, "blend": {"only a trigger"}}         # vr: its controllers have a trigger and a menu button, nothing else. models: the headset's own ones
 MENU = {"blend": "primary/click"}         # the button that is "menu" there
 FLOOR = {"vr": 1.6}                       # without a floor level the app counts heights from the head at the start
@@ -310,6 +310,62 @@ def object_loss(s):
     for i in range(1, 13): s.at("R", [p[0] + 0.048 * i / 12, p[1], p[2]]); s.frames(1)
     s.frames(3); s.send("track", "R", 0); s.frames(40); s.at("R", (0.5, 1.7, 0.1)); s.send("track", "R", 1); s.frames(20); s.release("R", "trigger")
     s.becomes(shifted(a, 40, 0), 0.3, "the object after the loss"); s.undo(); s.becomes(a, 0.01, "the object after one undo")
+
+
+def let_go(s):
+    """How the last lifted object was let go: "in the air" or "on the bed", and how high (mm)."""
+    m = re.findall(r"object let go: ([a-z ]+), (\S+) mm high", s.log()); return (m[-1][0], float(m[-1][1])) if m else None
+
+
+def lift(s, put=lambda s, p, d: (s.at("R", p), s.aim("R", [a + b for a, b in zip(p, d)])), what="trigger"):
+    """An object raised with the hand comes off the bed, stays in the air where it is let go, is taken there again, turned with the wrist, and stands on the bed when it is put down. A hand that rises only a little leaves it on the bed."""
+    a, plate, p = s.selected(), s.plate(), s.room(middle(s.selected())); DOWN = [0, -0.3, -1.0]; s.head()
+    def go(q, r, n=12, d=DOWN, e=None):
+        for i in range(1, n + 1): put(s, [u + (v - u) * i / n for u, v in zip(q, r)], [u + (v - u) * i / n for u, v in zip(d, e or d)]); s.frames(1)
+        s.frames(16)
+    def take(q): put(s, q, DOWN); s.frames(20); s.press("R", what); s.frames(8)
+    def drop(): s.release("R", what); time.sleep(0.8)
+    name = "hand-" if what == "pinch" else ""
+    n = s.log().count("object let go"); take(p); go(p, [p[0], p[1] + 0.02, p[2]]); check(s.selected() == a, "it left the bed with a hand that rose 2 cm"); drop(); near(s.selected(), a, 0.01, "after a hand that rose 2 cm"); check(s.log().count("object let go") == n, "it was let go off the bed")
+    up = [p[0], p[1] + 0.12, p[2]]; over = [up[0] + 0.06, up[1], up[2]]; take(p); go(p, up, 24); go(up, over); s.shot(f"{s.out}/{s.headset}-{name}lifted.png", step=1); drop(); b = s.selected(); far = let_go(s)
+    check(far and far[0] == "in the air" and 75 < far[1] < 95 and abs(b[2] - far[1]) < 0.1, f"it does not hang in the air: {far}, {b}"); near([b[0] - a[0], b[1] - a[1], *[b[i + 3] - b[i] for i in range(3)]], [60, 0, 25.6, 25.6, 25.6], 1.5, "its place and size in the air"); s.shot(f"{s.out}/{s.headset}-{name}hanging.png", step=1)
+    q = s.room(middle(b)); take(q); drop(); near(s.selected(), b, 0.01, "a touch in the air")
+    take(q); go(q, q, 24, DOWN, [0, -1.0, -0.54]); drop(); c = s.selected(); check(let_go(s)[0] == "in the air" and 34 < c[4] - c[1] < 36.3 and 34 < c[5] - c[2] < 36.3 and abs(c[3] - c[0] - 25.6) < 0.5, f"it did not turn with the wrist by about 45 degrees: {c}")
+    q = s.room(middle(c)); take(q); low = [q[0] - 0.03, q[1] - 0.2, q[2]]; go(q, low, 24); drop(); d = s.selected(); check(let_go(s) == ("on the bed", 0.0) and abs(d[2]) < 0.01 and abs(d[0] - c[0] + 30) < 1.5, f"it does not stand on the bed: {let_go(s)}, {d}")
+    near(s.settled(), plate, 0.0005, "the plate"); [s.undo() for _ in range(3)]; s.becomes(a, 0.01, "the object after three undos: one for each grab")
+
+
+def lift_hand(s):
+    """The same with a bare hand, thumb and index finger at the object."""
+    s.bare(); lift(s, lambda s, p, d: s.send("pinch", "R", *map(float, p), *map(float, d)), "pinch"); s.controllers()
+
+
+def lift_two_hands(s):
+    """Both hands raise it, make it larger and turn it on its side in the air. Opening a tool puts it back on the bed, below where it hung."""
+    a, plate = s.selected(), s.plate(); p = s.room(middle(a)); s.controllers(); s.head()
+    def both(y, r, t): s.at("R", [p[0] + r * math.cos(t), p[1] + y + r * math.sin(t), p[2]]); s.at("L", [p[0] - r * math.cos(t), p[1] + y - r * math.sin(t), p[2]])
+    def go(q, r, n=24):
+        for i in range(1, n + 1): both(*[u + (v - u) * i / n for u, v in zip(q, r)]); s.frames(1)
+        s.frames(16)
+    r = 0.022; R = r * 2.1; both(0, r, 0); s.frames(20); s.press("R", "trigger"); s.press("L", "trigger"); s.frames(4); go((0, r, 0), (0.15, r, 0)); go((0.15, r, 0), (0.15, R, 0)); go((0.15, R, 0), (0.15, R, math.pi / 4))
+    s.shot(f"{s.out}/{s.headset}-lifted-two.png", step=1); s.release("L", "trigger"); s.release("R", "trigger"); time.sleep(0.8); b = s.selected(); w = 25.6 * 2 * math.sqrt(2)
+    check(let_go(s)[0] == "in the air" and b[2] > 60, f"it does not hang in the air: {b}"); near([b[3] - b[0], b[4] - b[1], b[5] - b[2]], [w, 51.2, w], 1.5, "twice the size, turned by 45 degrees")
+    tool(s, "Cut"); s.wait(lambda: abs(s.selected()[2]) < 0.01, 5, "the object back on the bed for the tool"); c = s.selected(); near([c[0], c[1], c[5]], [b[0], b[1], b[5] - b[2]], 0.05, "below where it hung"); tool(s, "Cut")
+    near(s.settled(), plate, 0.0005, "the plate"); s.undo(); s.becomes(a, 0.01, "the object after one undo")
+
+
+def lift_ray(s):
+    """From afar: a hand that rises lifts what its ray holds, the thumbstick brings it near. Beside the bed it keeps its place there, and that is where it goes back to."""
+    a, plate = s.selected(), s.plate(); top = s.room([128, 128, 25.6]); s.controllers(); s.head(); h = [0.15, 1.55, -0.25]; way = [v - u for u, v in zip(h, top)]; stick = s.headset != "vr"
+    def hold(at): s.at("R", at); s.aim("R", [u + v for u, v in zip(at, way)])
+    hold(h); s.frames(8); s.press("R", "trigger"); s.frames(4)
+    for i in range(1, 31): hold([h[0], h[1] + 0.2 * i / 30, h[2]]); s.frames(1)
+    s.frames(16); s.release("R", "trigger"); time.sleep(0.8); b = s.selected(); check(let_go(s) and let_go(s)[0] == "in the air" and 60 < b[2] < 130, f"the hand that rose did not lift it: {let_go(s)}, {b}")
+    if stick:
+        t = s.room([(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, b[5]]); s.at("R", h); s.aim("R", t); s.frames(8); s.press("R", "trigger"); s.frames(4); s.set("R", "sticky", -1); s.frames(60); s.set("R", "sticky", 0); s.frames(12); s.shot(f"{s.out}/{s.headset}-pole.png", step=1)
+        s.aim("R", [h[0] + 1, h[1], h[2] + 0.2]); s.frames(30); s.shot(f"{s.out}/{s.headset}-beside.png", step=1); s.release("R", "trigger"); time.sleep(0.8); c = s.selected(); check(c[0] > 256, f"it is not beside the bed: {c}")
+        s.controllers(); tool(s, "Cut"); s.wait(lambda: abs(s.selected()[2]) < 0.01, 5, "the object back on the bed"); d = s.selected(); near([(d[0] + d[3]) / 2, (d[1] + d[4]) / 2], [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2], 1.0, "the place it had on the bed"); tool(s, "Cut"); s.undo()
+    near(s.settled(), plate, 0.0005, "the plate"); s.undo(); s.becomes(a, 0.01, "the object after undoing it")
 
 
 TOOL = {"Variable layer height": 0.5824, **{n: round(0.6123 + 0.02452 * i, 4) for i, n in enumerate(("Move", "Rotate", "Scale", "Lay on face", "Cut", "Mesh boolean", "Support painting", "Seam painting",
@@ -905,7 +961,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, svg, slicing, cancel, outdated, two_nozzles, printer, control, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, svg, slicing, cancel, outdated, two_nozzles, printer, control, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
 
 
 def main():

@@ -37,6 +37,7 @@ constexpr float  kDragStart = 0.012f;      // radians the ray turns (or metres t
 constexpr float  kLongPress = 0.7f;       // s a press on the empty plate rests before it opens the menu, as on a touch screen
 constexpr float  kReach = 12.f;            // mm in the room: a hand this close to an object is at it
 constexpr float  kEdge = 15.f, kScrubStart = 3.f;         // mm in the room: a hand this close to the shown print's top takes hold of it; how far it moves before that follows
+constexpr float  kPutDown = 15.f, kReelUp = 0.10f;         // mm in the room: let go this low, a held object stands on the bed; m a hand rises before what its ray holds leaves the bed
 constexpr float  kBrushReach = 15.f, kToolReach = 40.f;   // mm in the room: a hand painting a surface; working a tool's handles
 constexpr float  kRepeatAfter = 0.45f, kRepeatEvery = 0.08f;   // s: a held key
 constexpr double kPixelAngle = 0.0012;     // size of a gizmo "pixel" as seen from the eye, radians
@@ -64,6 +65,8 @@ struct App {
     // an object in the hands: grab.h says how far it went, turned and grew, the engine shows that, and does it once at the end
     ar::ObjectGrab hold; int holder = -1, holdObj = -1, holdInst = 0; bool holdable = false, holding = false, felt = false, sized = false;
     V3 holdPoint, holdPivot; float holdHeight = 0, takeWait = 0, pressed_s = 0; double holdSize[3] = {}, holdScale = 1;
+    OrcaArLift lift{}; bool lifting = false, tookFloating = false, wasUp = false; float pole = 0, poleHand = 0;   // off the bed: what the engine says of it; at the end of a ray: how far along it (m)
+    int airObj = -1, airInst = 0; bool hanging = false, knowsTwo = false;                                           // let go in the air: it stays there
     // a tool in the hand: what the press started
     enum Work { Nothing, Painting, Cutting, Layering, Scrubbing } work = Nothing; int workHand = 0; Pose cutHand;
     double brushAt[3] = {}, brushNormal[3] = {}, brushRadius = 0; bool brushShown = false;
@@ -371,9 +374,10 @@ struct App {
 
     /** A press on an object: it may become a hold. */
     void takeUp(int hand, bool holds) {
-        holdable = holds && hit(pressHit); holding = felt = sized = false; holder = hand; takeWait = 0; ia.objectHeld = holdable;
+        holdable = holds && hit(pressHit); holding = felt = sized = lifting = wasUp = false; pole = 0; poleHand = hand >= 0 ? ia.freeHands[hand].aim.pos.y : 0; holder = hand; takeWait = 0; ia.objectHeld = holdable;
         holdObj = (int)number(pressHit, "obj"); holdInst = (int)number(pressHit, "inst"); holdHeight = (float)number(pressHit, "point", 2);
         holdPoint = v3((float)number(pressHit, "point", 0), (float)number(pressHit, "point", 1), holdHeight);
+        tookFloating = holdable && orca_ar_floats(holdObj, holdInst);
     }
     void letGo() { holdable = holding = false; holder = -1; ia.objectHeld = false; ia.overlay.labels.clear(); }
 
@@ -389,12 +393,46 @@ struct App {
         if (kind == 0) { if (!selectSent) { selectSent = true; room(Grab, pressHit); } return; }
         double mn[3], mx[3];
         if (kind != 2 || !orca_ar_selection_box(mn, mx)) return;
+        { const M4 one = identity(); double d[16]; for (int k = 0; k < 16; ++k) d[k] = one.m[k]; if (!orca_ar_lift(d, 0, &lift)) return; }      // may it leave the bed?
         holdPivot = v3((float)(mn[0] + mx[0]) / 2, (float)(mn[1] + mx[1]) / 2, (float)mn[2]); holding = true;   // it grows from the plate up
     }
     void holdMatrix(double m[16]) const {        // p' = pivot + move + Rz(yaw) scale (p - pivot), column by column
         const ar::GrabDelta& g = hold.delta(); const double c = std::cos(g.yaw) * g.scale, s = std::sin(g.yaw) * g.scale, x = holdPivot.x, y = holdPivot.y, z = holdPivot.z;
         const double r[16] = {c, s, 0, 0, -s, c, 0, 0, 0, 0, g.scale, 0, x + g.move.x - (c * x - s * y), y + g.move.y - (s * x + c * y), z - g.scale * z, 1};
         std::copy(r, r + 16, m);
+    }
+    /** Held off the bed (or taken where it hung). The engine shows it, and where it stands for the slicer. */
+    void carry(bool done, float view) {
+        const M4 m = fromPose(hold.pose(holdPivot)); double d[16]; for (int k = 0; k < 16; ++k) d[k] = m.m[k];
+        if (!orca_ar_lift(d, hold.lifted(), &lift)) return;
+        const bool air = lift.whole && (lift.height * view > kPutDown || !lift.over), up = hold.lifted() && air;
+        if (up != wasUp) { wasUp = up; for (int i = 0; i < 2; ++i) if (ia.freeHands[i].pinch && !ia.freeHands[i].bare) headset.vibrate(i, 0.4f, 0.012f); if (up) LOG("object off the bed"); }
+        double lo[3], hi[3]; if (!sized) sized = orca_ar_selection_size(holdSize, &holdScale);
+        const float s = hold.scale(); char b[160]; int n = 0;
+        if (std::fabs(s - 1) > 1e-3f && sized) n = std::snprintf(b, sizeof b, "%.1f x %.1f x %.1f mm  %.0f%%  ", holdSize[0] * s, holdSize[1] * s, holdSize[2] * s, holdScale * s * 100);
+        if (!lift.whole) { if (!n) std::snprintf(b, sizeof b, "moved"); }
+        else if (!lift.over) std::snprintf(b + n, sizeof b - n, "not over the bed: it keeps its place there");
+        else if (air) std::snprintf(b + n, sizeof b - n, "%.0f mm over the bed", lift.height);
+        else std::snprintf(b + n, sizeof b - n, "on the bed");
+        if (orca_ar_selection_box(lo, hi)) { const V3 top = apply(hold.pose(holdPivot), v3((float)(lo[0] + hi[0]) / 2, (float)(lo[1] + hi[1]) / 2, (float)(lo[2] + hi[2]) / 2)); ia.overlay.labels = {{top + v3(0, 0, len(v3((float)(hi[0] - lo[0]), (float)(hi[1] - lo[1]), (float)(hi[2] - lo[2]))) * 0.5f * s + 5), b}};
+            if (hold.hands() == 2) knowsTwo = true; else if (!knowsTwo && up) ia.overlay.labels.push_back({top - v3(0, 0, len(v3((float)(hi[0] - lo[0]), (float)(hi[1] - lo[1]), (float)(hi[2] - lo[2]))) * 0.5f * s + 12), "hold it with the other hand too: resize, turn"}); }
+        if (!done) return;
+        const bool stays = air && orca_ar_tool() == ORCA_AR_NO_TOOL;          // a tool works on it where it stands
+        LOG("object let go: %s, %.1f mm high, scaled %.3f", !lift.whole ? "moved" : stays ? "in the air" : "on the bed", lift.height, s);
+        if (lift.changed) {
+            char c[640]; int k = std::snprintf(c, sizeof c, "{\"matrix\":[");
+            for (int i = 0; i < 16; ++i) k += std::snprintf(c + k, sizeof c - k, "%s%.9g", i ? "," : "", lift.commit[i]);
+            const Q q = hold.pose(holdPivot).rot;
+            std::snprintf(c + k, sizeof c - k, "],\"name\":\"%s\"}", std::fabs(s - 1) > 1e-3f ? "Gizmo-Scale" : std::fabs(q.w) < 0.99999f ? "Gizmo-Rotate" : "Gizmo-Move"); room(Moved, c);
+        } else orca_ar_preview_selection(nullptr);
+        if (lift.whole) orca_ar_float(stays, !lift.changed);
+        hanging = stays; airObj = holdObj; airInst = holdInst;
+    }
+    /** What hangs in the air goes back to the bed when something works on the bed. */
+    void settle() {
+        if (!hanging || holdable) return;
+        if (!ia.inWindow && orca_ar_tool() == ORCA_AR_NO_TOOL && orca_ar_floats(airObj, airInst)) return;
+        hanging = false; orca_ar_float(0, 1); LOG("object back on the bed");
     }
     void holdLabel() {
         if (!sized) sized = orca_ar_selection_size(holdSize, &holdScale);
@@ -433,12 +471,22 @@ struct App {
 
     /** Every frame, after pointer(). */
     void hands(float dt) {
-        frameTime = dt; moveWork(); showBrush(); showLayers(); stand(dt); bench(dt);
+        frameTime = dt; moveWork(); showBrush(); showLayers(); settle(); stand(dt); bench(dt);
         const float view = ia.model.scale * 1000; const Pose inv = inverse(ia.model); ar::GrabHand g[2];
         for (int i = 0; i < 2; ++i) {
             const Interaction::FreeHand& f = ia.freeHands[i];
             g[i].tracked = f.tracked; g[i].pinch = f.pinch; g[i].onObject = holdable && i == holder; g[i].bed = apply(inv, f.at) * view;
+            if (f.tracked) g[i].rot = qnorm(inv.rot * f.grip.rot);
+            const auto pushed = [](float v) { return std::fabs(v) > 0.5f; };
+            if (i == holder && holdable && g[i].pinch) { g[i].turn = f.stickX; if (f.near) g[i].grow = f.stick; }
             if (i != holder || !holdable || f.near) continue;
+            if (!f.tracked) { g[i].ray = pole <= 0; g[i].pole = pole > 0; g[i].point = holdPoint * view; continue; }
+            // from a distance: the stick brings it nearer or further away, and a hand that rises lifts it. Then it hangs on the ray like on a pole
+            if (pole <= 0 && g[i].pinch && orca_ar_tool() <= ORCA_AR_PLACING && (pushed(f.stick) || f.aim.pos.y - poleHand > kReelUp)) { pole = std::max(0.1f, len(apply(ia.model, holdPoint) - f.aim.pos)); LOG("held on a pole of %.2f m", pole); }
+            if (pole > 0) {
+                if (pushed(f.stick)) pole = std::clamp(pole * std::exp(f.stick * 1.6f * dt), 0.12f, 4.f);
+                g[i].pole = true; g[i].bed = apply(inv, f.aim.pos + rotate(f.aim.rot, V3{0, 0, -pole})) * view; g[i].rot = qnorm(inv.rot * f.aim.rot); continue;
+            }
             // held from a distance: the point it took hold of follows the ray over the plate
             const V3 o = apply(inv, f.aim.pos), d = norm(rotate(inv.rot, rotate(f.aim.rot, V3{0, 0, -1})));
             const float t = std::fabs(d.z) > 0.02f ? (holdHeight - o.z) / d.z : -1;
@@ -449,6 +497,7 @@ struct App {
             }
             g[i].ray = true; g[i].point = holdPoint * view;
         }
+        hold.mayLift = holdable && orca_ar_tool() <= ORCA_AR_PLACING; hold.aloft = tookFloating;
         const auto e = hold.update(g, V3{}, view, dt); using E = ar::ObjectGrab::Event; using P = ar::ObjectGrab::Phase;
         // a press that rests opens the menu: on the empty plate, and on an object for a controller that has no button for it
         const bool rests = holdable ? ia.freeHands[holder].noContext && !holding && e == E::None && hold.phase() == P::Holding && hold.hands() == 1 : !hit(pressHit);
@@ -463,6 +512,7 @@ struct App {
         const bool changed = hold.phase() == P::Changed;
         if (!holding && e == E::None && (changed || hold.hands() == 2)) { take(dt); if (!holdable) return; }
         if (holding && (changed || e == E::Commit)) {
+            if (hold.lifted() || tookFloating) { carry(e == E::Commit, view); if (e == E::Commit) letGo(); return; }
             double m[16]; holdMatrix(m); orca_ar_preview_selection(m); holdLabel();
             if (!felt) { felt = true; for (int i = 0; i < 2; ++i) if (g[i].pinch && !ia.freeHands[i].bare) headset.vibrate(i, 0.4f, 0.012f); }
             if (e == E::Commit) {

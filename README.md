@@ -43,10 +43,17 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | Move the bed | make a fist at the bed, carry it, open the hand | hold the grip at the bed (without a grip button: the trigger at its edge) |
 | Turn or resize the bed | a fist of each hand at the bed; or **-**, **REAL SIZE**, **+** under the window | both grips at the bed; or the same buttons |
 | Move the window | pinch or fist at the bar on top of it, or pinch while pointing at the bar | trigger or grip at the bar, near or pointing at it |
-| Move an object | pinch it | trigger or grip at the object |
+| Slide an object over the bed | pinch it | trigger or grip at the object |
+| Pick it up | pinch it and raise it 3 cm: it follows the hand and turns with the wrist | the same with trigger or grip |
+| Make it larger or smaller, turn it freely | hold it with the other hand too: apart, together, around | the same; or the thumbstick of the hand that holds it |
+| Put it down | carry it to the bed and let go; let go in the air, it stays there | the same |
+| Pick it up from afar | pinch while pointing at it, raise the hand 10 cm | the same with the trigger; the thumbstick brings it nearer |
 | Everything back in front of you | turn the left palm towards you and hold a pinch | hold A, X or the menu button |
 
 Resizing the bed changes only how large you see it, never the model.
+
+An object in the air still has its place on the bed: a see-through copy shows where, and that is what is sliced. Opening a tool or
+slicing puts it back there. Beside the bed it keeps the place it had. Near upright it stands up straight by itself.
 
 ## Get it
 
