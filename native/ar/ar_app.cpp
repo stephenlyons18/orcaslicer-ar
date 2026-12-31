@@ -65,7 +65,7 @@ struct App {
     // an object in the hands: grab.h says how far it went, turned and grew, the engine shows that, and does it once at the end
     ar::ObjectGrab hold; int holder = -1, holdObj = -1, holdInst = 0; bool holdable = false, holding = false, felt = false, sized = false;
     V3 holdPoint, holdPivot; float holdHeight = 0, takeWait = 0, pressed_s = 0; double holdSize[3] = {}, holdScale = 1;
-    OrcaArLift lift{}; bool lifting = false, tookFloating = false, wasUp = false; float pole = 0, poleHand = 0;   // off the bed: what the engine says of it; at the end of a ray: how far along it (m)
+    OrcaArLift lift{}; bool lifting = false, tookFloating = false, wasUp = false; float pole = 0, poleHand = 0; V3 takenAt;   // off the bed: what the engine says of it; at the end of a ray: how far along it (m)
     int airObj = -1, airInst = 0; bool hanging = false, knowsTwo = false;                                           // let go in the air: it stays there
     // a tool in the hand: what the press started
     enum Work { Nothing, Painting, Cutting, Layering, Scrubbing } work = Nothing; int workHand = 0; Pose cutHand;
@@ -374,7 +374,7 @@ struct App {
 
     /** A press on an object: it may become a hold. */
     void takeUp(int hand, bool holds) {
-        holdable = holds && hit(pressHit); holding = felt = sized = lifting = wasUp = false; pole = 0; poleHand = hand >= 0 ? ia.freeHands[hand].aim.pos.y : 0; holder = hand; takeWait = 0; ia.objectHeld = holdable;
+        holdable = holds && hit(pressHit); holding = felt = sized = lifting = wasUp = false; pole = 0; if (hand >= 0) takenAt = ia.freeHands[hand].at; poleHand = hand >= 0 ? ia.freeHands[hand].aim.pos.y : 0; holder = hand; takeWait = 0; ia.objectHeld = holdable;
         holdObj = (int)number(pressHit, "obj"); holdInst = (int)number(pressHit, "inst"); holdHeight = (float)number(pressHit, "point", 2);
         holdPoint = v3((float)number(pressHit, "point", 0), (float)number(pressHit, "point", 1), holdHeight);
         tookFloating = holdable && orca_ar_floats(holdObj, holdInst);
@@ -500,7 +500,7 @@ struct App {
         hold.mayLift = holdable && orca_ar_tool() <= ORCA_AR_PLACING; hold.aloft = tookFloating;
         const auto e = hold.update(g, V3{}, view, dt); using E = ar::ObjectGrab::Event; using P = ar::ObjectGrab::Phase;
         // a press that rests opens the menu: on the empty plate, and on an object for a controller that has no button for it
-        const bool rests = holdable ? ia.freeHands[holder].noContext && !holding && e == E::None && hold.phase() == P::Holding && hold.hands() == 1 : !hit(pressHit);
+        const bool rests = holdable ? ia.freeHands[holder].noContext && len(ia.freeHands[holder].at - takenAt) < kDragStart && !holding && e == E::None && hold.phase() == P::Holding && hold.hands() == 1 : !hit(pressHit);
         if (pressed && rests && !dragging && !selectSent && (pressed_s += dt) > kLongPress && ia.viewportHand() >= 0) {
             ray(pressO, pressD);
             // on a tool's handle it takes hold of that: who aims for a moment before turning a ring wants no menu
