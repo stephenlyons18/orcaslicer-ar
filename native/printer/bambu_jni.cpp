@@ -10,7 +10,7 @@
 namespace {
 using json = nlohmann::json;
 JavaVM* gVm = nullptr; jclass gClass = nullptr; jmethodID gState = nullptr, gReport = nullptr;
-std::mutex gLock; std::unique_ptr<bambu::Link> gLink;
+std::mutex gLock; std::unique_ptr<bambu::Link> gLink; std::unique_ptr<bambu::Camera> gCamera;
 std::mutex gSeenLock; std::string gSeenOf; json gSeen = json::object();   // whose last report, and what it says; only while it is connected
 void seen(const std::string& who, json s) { std::lock_guard<std::mutex> l(gSeenLock); gSeenOf = who; gSeen = std::move(s); }
 
@@ -56,10 +56,23 @@ FN(void, connect)(JNIEnv* e, jclass c, jstring host, jstring serial, jstring cod
         [call, status, who](const std::string& r) { if (status->report(r)) { seen(who, status->summary()); call(gReport, [&](JNIEnv* t) { return bytes(t, status->summary()); }); } });
 }
 FN(void, disconnect)(JNIEnv*, jclass) { std::unique_ptr<bambu::Link> old; { std::lock_guard<std::mutex> l(gLock); old = std::move(gLink); } }
+/** What the printer with this serial can do, for the panel: the same table that refuses. */
+FN(jbyteArray, abilities)(JNIEnv* e, jclass, jstring serial) {
+    const bambu::Abilities a = bambu::abilitiesOf(bambu::modelOf(text(e, serial)));
+    return bytes(e, json{{"known", a.known}, {"nozzle_max", a.nozzleMax}, {"bed_max", a.bedMax}, {"aux", a.aux}, {"chamber", a.chamberFan}, {"nozzles", a.nozzles}, {"camera", a.camera}, {"core_xy", a.coreXY}});
+}
+FN(void, camera)(JNIEnv* e, jclass, jstring host, jstring serial, jstring code, jobjectArray pins, jbyteArray roots) {
+    std::unique_ptr<bambu::Camera> old; std::lock_guard<std::mutex> l(gLock); if (!gClass) return;      // (connect() comes first)
+    static jmethodID picture = e->GetStaticMethodID(gClass, "onPicture", "([B)V"), state = e->GetStaticMethodID(gClass, "onCamera", "([B)V");
+    const auto call = [](jmethodID m, auto make) { Env t; if (!t.e) return; jbyteArray a = make(t.e); t.e->CallStaticVoidMethod(gClass, m, a); if (t.e->ExceptionCheck()) { t.e->ExceptionDescribe(); t.e->ExceptionClear(); } t.e->DeleteLocalRef(a); };
+    gCamera.reset(); gCamera = std::make_unique<bambu::Camera>(printer(e, host, serial, code, pins), text(e, roots),
+        [call](const std::string& j) { call(picture, [&](JNIEnv* t) { return bytes(t, j); }); }, [call](const bambu::Error& x) { call(state, [&](JNIEnv* t) { return bytes(t, told(x)); }); });
+}
+FN(void, cameraOff)(JNIEnv*, jclass) { std::unique_ptr<bambu::Camera> old; { std::lock_guard<std::mutex> l(gLock); old = std::move(gCamera); } }
 /** bambu::order() to the printer with this serial and no other: {"text": why not, or empty} */
 FN(jbyteArray, order)(JNIEnv* e, jclass, jstring serial, jbyteArray what) {
     static std::atomic<int> sequence{1000}; json s = json::object(); const std::string who = text(e, serial); { std::lock_guard<std::mutex> l(gSeenLock); if (gSeenOf == who) s = gSeen; }
-    bambu::Order o = bambu::order(json::parse(text(e, what), nullptr, false), s, ++sequence);
+    bambu::Order o = bambu::order(json::parse(text(e, what), nullptr, false), s, ++sequence, bambu::modelOf(who));
     if (o.why.empty() && !o.line.empty()) { std::lock_guard<std::mutex> l(gLock); if (!gLink || gLink->serial() != who || !gLink->send(o.line)) o.why = "The connection to the printer is lost. Nothing was started or stopped."; }
     return bytes(e, json{{"text", o.why}});
 }

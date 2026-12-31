@@ -67,7 +67,7 @@ fun Dialog(onDismissRequest: () -> Unit, properties: DialogProperties = DialogPr
         val outside = properties.dismissOnClickOutside
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).pointerInput(outside) { detectTapGestures { if (outside) dismiss() } },
             contentAlignment = Alignment.Center) {
-            Box(Modifier.pointerInput(Unit) { detectTapGestures { } }.then(if (properties.usePlatformDefaultWidth) Modifier.widthIn(max = 560.dp) else Modifier)) { content() }
+            Box(Modifier.roomTool("dialog").pointerInput(Unit) { detectTapGestures { } }.then(if (properties.usePlatformDefaultWidth) Modifier.widthIn(max = 560.dp) else Modifier)) { content() }
         }
     }
 }
@@ -146,4 +146,22 @@ fun DropdownMenu(expanded: Boolean, onDismissRequest: () -> Unit, modifier: Modi
             Column(modifier.padding(vertical = 8.dp).width(IntrinsicSize.Max).verticalScroll(scrollState), content = content)
         }
     }
+}
+
+/** Where the toolbar's buttons, the open tool's options and a question are on the panel (px): the headset shows them once more at the plate, within reach. */
+object RoomTools {
+    var report: ((FloatArray, String) -> Unit)? = null             // x y w h of each, and its name on a line of its own
+    private val at = linkedMapOf<String, androidx.compose.ui.geometry.Rect>(); private var asked = false
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    internal fun put(name: String, r: androidx.compose.ui.geometry.Rect?) {
+        if (report == null || at[name] == r) return
+        if (r == null) at.remove(name) else at[name] = r
+        if (!asked) { asked = true; main.post { asked = false; report?.invoke(at.values.flatMap { listOf(it.left, it.top, it.width, it.height) }.toFloatArray(), at.keys.joinToString("\n")) } }
+    }
+}
+
+@Composable
+fun Modifier.roomTool(name: String): Modifier {
+    DisposableEffect(name) { onDispose { RoomTools.put(name, null) } }
+    return onGloballyPositioned { RoomTools.put(name, it.boundsInRoot().takeIf { b -> b.width > 0 && b.height > 0 }) }
 }

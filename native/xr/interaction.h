@@ -142,7 +142,7 @@ public:
     float fade = 1;                          // < 1: the model drawn see-through (the app dims it while a sketch is edited)
     /** What the app's view draws over the model, in model coordinates (mm): lines (x y z x y z r g b), dots (x y z r g b
      *  sizeDp), text labels. */
-    struct Overlay { std::vector<float> lines, dots; std::vector<std::pair<V3, std::string>> labels, names; } overlay;   // labels: what a hand does; names: what stands there
+    struct Overlay { std::vector<float> lines, dots; std::vector<std::pair<V3, std::string>> labels, names, hints; } overlay;   // labels: what a hand does; names: what stands there; hints: what a hand points at
     /** The sketch being edited, drawn by the app into a texture lying on the sketch plane: corners TL TR BR BL (model mm). */
     GLuint sketchTex = 0; bool sketchVisible = false; V3 sketchCorners[4];
     /** Its text labels (constraint glyphs, dimensions, sizes while drawing, snap hints), facing the viewer at a constant
@@ -184,6 +184,9 @@ public:
     std::vector<UiQuad> uiQuads() const;
     /** Where the rays meet the UI (world), for cursors drawn over the layers. */
     std::vector<V3> uiCursors() const;
+    /** Where a hand points at (or is about to touch) the window: which of the panel's sheets, and the pixel. */
+    bool pointsAt(int hand, int* sheet, float* px, float* py) const { const Target& t = target[hand]; *sheet = t.sheet; *px = t.px; *py = t.py; return t.panel; }
+    int pointerSheetIndex() const { return pointerHand >= 0 ? pointerSheet : -1; }     // the sheet a touch is held on
     Pose sheetPose(const Sheet& s) const { return compose(Pose{panel.pose.pos, panel.pose.rot, 1}, s.local); }
     Pose keyboardPose() const { return compose(Pose{panel.pose.pos, panel.pose.rot, 1}, keyboard.local); }
     /** The scene's bounds (model mm): the host's or `scene`'s. */

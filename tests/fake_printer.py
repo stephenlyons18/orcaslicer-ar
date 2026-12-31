@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """A Bambu printer on this computer: MQTT and FTPS inside TLS, as the real ones speak them, and their bad days.
-usage: fake_printer.py <empty folder> [port for files, else any]. Prints "<mqtt port> <ftps port> <control port>". Nothing of a real printer is in here.
-Control, one line each: code|cert|report <json>|drop|deaf|full|cut|mute|plain on/off, got (commands), files, inside (what the sent .3mf files hold), logins, resumed, reset."""
-import hashlib, io, json, os, socket, ssl, subprocess, sys, threading, zipfile
+usage: fake_printer.py <empty folder> [port for files, else any] [serial]. Prints "<mqtt port> <ftps port> <control port> <camera port>". Nothing of a real printer is in here.
+Control, one line each: code|cert|report <json>|drop|deaf|full|cut|mute|plain, live (it reacts to what the Device tab sends) on/off, got (commands), files, inside (what the sent .3mf files hold), logins, resumed, reset."""
+import hashlib, io, json, os, re, socket, ssl, subprocess, sys, threading, time, zipfile
 
-SERIAL, CODE, DIR, DATA = "FAKE00A000000001", "12345678", sys.argv[1], int((sys.argv + ["0"])[2])
+CODE, DIR, DATA, SERIAL = "12345678", sys.argv[1], int((sys.argv + ["0"])[2]), sys.argv[3] if len(sys.argv) > 3 else "FAKE00A000000001"
+PICTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "camera.jpg")
 FULL = {"print": {"command": "push_status", "msg": 0, "sequence_id": "1", "gcode_state": "IDLE", "mc_percent": 0, "nozzle_temper": 24.5, "nozzle_target_temper": 0, "bed_temper": 22,
                   "bed_target_temper": 0, "nozzle_diameter": "0.4", "wifi_signal": "-45dBm", "layer_num": 0, "total_layer_num": 0, "print_error": 0, "hms": [],
-                  "ams": {"tray_now": "255", "ams": [{"id": "0", "humidity": "4", "tray": [{"id": "0", "tray_type": "PLA", "tray_color": "00AE42FF", "remain": 80}, {"id": "1"}]}]},
+                  "ams": {"tray_now": "255", "ams": [{"id": "0", "humidity": "4", "tray": [{"id": "0", "tray_type": "PLA", "tray_color": "00AE42FF", "remain": 80, "nozzle_temp_min": "190", "nozzle_temp_max": "230"}, {"id": "1"}]}]},
+                  "cooling_fan_speed": "0", "big_fan1_speed": "0", "big_fan2_speed": "0", "lights_report": [{"node": "chamber_light", "mode": "on"}], "home_flag": 256, "spd_lvl": 2, "ams_status": 0,
                   "vt_tray": {"id": "254", "tray_type": "PETG", "tray_color": "FFFFFFFF"}}}
 
 
@@ -26,7 +28,7 @@ class Printer:
     def __init__(self): self.lock = threading.Lock(); self.reset()
 
     def reset(self):
-        self.code, self.cert, self.drop, self.deaf, self.full, self.cut, self.mute, self.plain = CODE, "good", 0, False, False, False, False, False
+        self.code, self.cert, self.drop, self.deaf, self.full, self.cut, self.mute, self.plain, self.live = CODE, "good", 0, False, False, False, False, False, False
         self.got, self.files, self.logins, self.resumed, self.clients = [], {}, [], 0, []
 
     def context(self):
@@ -57,11 +59,24 @@ class Printer:
                     n = b[0] << 8 | b[1]; assert b[2:2 + n].decode() == f"device/{SERIAL}/request", b; j = json.loads(b[2 + n:])
                     if j.get("pushing", {}).get("command") == "pushall": self.report(s, FULL)
                     elif j.get("info", {}).get("command") == "get_version": self.report(s, {"info": {"command": "get_version", "module": [{"name": "ota", "sw_ver": "01.02.03.04"}]}})
-                    else: self.got.append(j)
+                    else:
+                        self.got.append(j); r = self.reacts(j)
+                        if r and self.live: self.report(s, {"print": {"command": "push_status", "msg": 1, **r}})
         except (OSError, ValueError, IndexError): pass
         finally:
             if s in self.clients: self.clients.remove(s)
             s.close()
+
+    @staticmethod
+    def reacts(j):
+        """What a printer reports after a command of the Device tab."""
+        g = j.get("print", {}).get("param", "") if j.get("print", {}).get("command") == "gcode_line" else ""; m = re.match(r"M10([46]) (?:P(\d) )?S(\d+)|M(140) S(\d+)", g)
+        if "led_mode" in j.get("system", {}): return {"lights_report": [{"node": "chamber_light", "mode": j["system"]["led_mode"]}]}
+        if g.startswith("G28"): return {"home_flag": 263}
+        if m and m[4]: return {"bed_target_temper": int(m[5]), "bed_temper": int(m[5])}
+        if m and m[1] == "4": return {"nozzle_target_temper": int(m[3]), "nozzle_temper": int(m[3])}
+        if m: return {{"1": "cooling_fan_speed", "2": "big_fan1_speed", "3": "big_fan2_speed"}[m[2]]: str(-(-int(m[3]) * 15 // 255))}
+        if j.get("print", {}).get("command") == "ams_change_filament": return {"ams": {"tray_now": str(j["print"]["target"])}}
 
     @staticmethod
     def packet(s):
@@ -122,6 +137,25 @@ class Printer:
         except (OSError, ValueError, AssertionError): pass
         finally: s.close()
 
+    # ---- the camera of a P1 or A1
+    def camera(self, raw):
+        try: s = self.context().wrap_socket(raw, server_side=True)
+        except (ssl.SSLError, OSError): return
+        try:
+            b = b""
+            while len(b) < 80:
+                k = s.recv(80 - len(b))
+                if not k: return
+                b += k
+            who, code = b[16:48].rstrip(b"\0").decode(), b[48:80].rstrip(b"\0").decode(); self.logins.append([who, code, "camera"])
+            if b[:16] != bytes.fromhex("40000000003000000000000000000000") or [who, code] != ["bblp", self.code]: return
+            jpeg = open(PICTURE, "rb").read()
+            while True:
+                for part in (len(jpeg).to_bytes(4, "little") + bytes.fromhex("000000000100000000000000"), jpeg[:3000], jpeg[3000:]): s.sendall(part)
+                time.sleep(0.3)
+        except OSError: pass
+        finally: s.close()
+
     # ---- what the test wants
     def control(self, s):
         f = s.makefile("rw")
@@ -129,7 +163,7 @@ class Printer:
             c, _, a = line.strip().partition(" ")
             if c == "reset": [k.close() for k in list(self.clients)]; self.reset(); r = "ok"
             elif c in ("code", "cert"): setattr(self, c, a); r = "ok"
-            elif c in ("deaf", "full", "cut", "mute", "plain"): setattr(self, c, a == "on"); r = "ok"
+            elif c in ("deaf", "full", "cut", "mute", "plain", "live"): setattr(self, c, a == "on"); r = "ok"
             elif c == "report": [self.report(k, a.encode()) for k in list(self.clients)]; r = "ok"
             elif c == "drop":
                 for k in list(self.clients): k.shutdown(socket.SHUT_RDWR)
@@ -154,4 +188,4 @@ def serve(handler, p=None):
 
 
 if __name__ == "__main__":
-    certificates(); p = Printer(); print(serve(p.mqtt, p), serve(p.ftps, p), serve(p.control), flush=True); threading.Event().wait()
+    certificates(); p = Printer(); print(serve(p.mqtt, p), serve(p.ftps, p), serve(p.control), serve(p.camera, p), flush=True); threading.Event().wait()

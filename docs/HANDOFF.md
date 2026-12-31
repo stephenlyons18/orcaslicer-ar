@@ -6,7 +6,8 @@ Where the work stands, for a session on another machine. Delete this file once B
 
 B1 to B12, B14, B17 to B19 are in `dev`; B9 waits for its first real print. Tried on three kinds of simulated headset and with a
 simulated Bambu printer. **First use on a Quest 3S on 2026-12-31:** the bed and
-the window jumped, and the hand closed too early; reworked in B23 to B26, not tried on the headset again yet. No print was started from the
+the window jumped, and the hand closed too early; reworked in B23 to B26, not tried on the headset again yet.
+B21, B27 and B28 (no dead controls, the Device tab with camera and controls, the toolbar at the bed) followed the same day. No print was started from the
 app on a real printer. Every merge to `dev` publishes the APK as `dev-build`.
 
 ## Next steps
@@ -15,7 +16,8 @@ app on a real printer. Every merge to `dev` publishes the APK as `dev-build`.
    Check passthrough, true size against a ruler, both inputs, reading the panel, and the frame rate it logs each second.
 2. The first real print, **only with the user at the printer**: LAN Only and Developer Mode on; connect, compare the serial number,
    "Send" first, then "Print" with a small object. The open questions are on card B9 (`ams_mapping`, the 5 s after the upload).
-3. Three controls that do nothing (B21), then profiles and settings (B13), other headsets (B15), the PC build (B16).
+3. The printer's controls and camera (B27), **only with the user at the printer**: light first, then a fan, then homing.
+4. Missing desktop features (B22), profiles and settings (B13), other headsets (B15), the PC build (B16).
    `docs/PARITY.md` has the state of every feature.
 
 ## Only a headset can tell

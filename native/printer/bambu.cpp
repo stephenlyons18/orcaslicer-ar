@@ -241,6 +241,47 @@ Error Link::session() {
     (void)t.write("\xE0\0", 2, 200); return {};
 }
 
+// ---- the camera (P1, A1): github.com/Doridian/OpenBambuAPI, video.md
+Camera::Camera(Printer printer, std::string r, OnPicture picture, OnState state) : p(std::move(printer)), roots(std::move(r)), onPicture(std::move(picture)), onState(std::move(state)) {
+    if (::pipe2(wake, O_CLOEXEC | O_NONBLOCK) != 0) wake[0] = wake[1] = -1;
+    thread = std::thread([this] { run(); });
+}
+Camera::~Camera() { stop = true; if (wake[1] >= 0) (void)!::write(wake[1], "x", 1); thread.join(); for (int f : wake) if (f >= 0) ::close(f); }
+void Camera::run() {
+    for (int wait = 2000; !stop; wait = std::min(wait * 2, 30000)) {
+        seen = false; const Error e = session(); if (stop) return;
+        onState(e); if (e.why == Why::WrongCode || e.why == Why::WrongPrinter) return;
+        if (seen) wait = 2000;
+        pollfd q{wake[0], POLLIN, 0}; ::poll(&q, 1, wait);          // (only stopping wakes it)
+    }
+}
+Error Camera::session() {
+    Tls t; if (Error e = t.open(p.host, p.camera, nullptr)) return {e.why, e.why == Why::Unreachable ? "The camera does not answer. Is LAN Liveview on, in the printer's settings?" : e.text};
+    char cn[128] = {}; X509_NAME_get_text_by_NID(X509_get_subject_name(t.peer()), NID_commonName, cn, sizeof cn);
+    if (std::find(p.pins.begin(), p.pins.end(), fingerprint(t.peer())) == p.pins.end() && !(p.serial == cn && signedByBambu(t, roots)))
+        return {Why::WrongPrinter, "The camera shows another certificate than the printer. The access code was not sent to it."};
+    if (p.code.size() > 32) return {Why::WrongCode, "The access code is too long."};
+    std::string hello("\x40\0\0\0\0\x30\0\0\0\0\0\0\0\0\0\0", 16), user = "bblp", code = p.code; user.resize(32); code.resize(32); hello += user + code;
+    const Error lost{Why::Lost, "The camera's picture is interrupted."};
+    if (!t.write(hello.data(), hello.size())) return lost;
+    const auto fill = [&](std::string& to, size_t n) {               // 1: all of it; 0: stopped or too slow; -1: closed
+        to.resize(n); const auto until = Clock::now() + std::chrono::seconds(15);
+        for (size_t at = 0; at < n;) { const int r = t.read(&to[at], (int)std::min<size_t>(n - at, 1 << 16), left(until), wake[0]); if (r <= 0) return r; at += r; }
+        return 1;
+    };
+    for (std::string head, jpeg; !stop;) {
+        const int r = fill(head, 16);
+        if (r <= 0) return r < 0 && !seen ? Error{Why::Refused, "The camera closes the connection. Check the access code, and that LAN Liveview is on."} : lost;
+        const auto byte = [&](int i) { return (size_t)(unsigned char)head[i]; }; const size_t n = byte(0) | byte(1) << 8 | byte(2) << 16 | byte(3) << 24;
+        if (n < 4 || n > kMaxPacket) return {Why::NotAPrinter, "The camera sends something else than pictures."};
+        if (fill(jpeg, n) <= 0) return lost;
+        if (jpeg.compare(0, 2, "\xFF\xD8") != 0 || jpeg.compare(n - 2, 2, "\xFF\xD9") != 0) continue;      // not a whole picture
+        if (!seen) { seen = true; onState({}); }
+        onPicture(jpeg);
+    }
+    return {};
+}
+
 // ---- files
 std::string modelOf(const std::string& serial) {      // wiki.bambulab.com/en/general/find-sn
     static const std::pair<const char*, const char*> known[] = {{"00M", "X1 Carbon"}, {"03W", "X1E"}, {"01S", "P1P"}, {"01P", "P1S"}, {"039", "A1"}, {"030", "A1 mini"}, {"094", "H2D"}, {"239", "H2D Pro"}};

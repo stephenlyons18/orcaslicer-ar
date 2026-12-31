@@ -28,11 +28,13 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | The selected printer's bed: its own model as a solid body, true size, with the build volume outlined | works on the simulated headset |
 | Cutting and painting in your hands: hold the cut plane, paint with a fingertip, the controller's tip or its ray | works on the simulated headset |
 | Edit in the room or in the normal view in the window, switched at any time | works on the simulated headset |
+| The whole 3D toolbar at the front edge of the bed, by fingertip or ray, with undo and the open tool's options | works on the simulated headset |
 | The rest of the object toolbar on the 3D plate: handles, layer heights, measuring, text, mesh boolean and more ([all features](docs/PARITY.md)) | works on the simulated headset, except as listed there |
 | Files: import STL, OBJ, STEP, SVG and 3MF, save projects, open a model from another app; several plates | works on the simulated headset |
 | Slicing and the preview: the print on the plate, its layers shown by holding it, G-code export ([compared with the desktop](docs/PARITY.md#the-g-code-against-the-desktop)) | works on the simulated headset |
 | Typing: a keyboard and a number pad in front of the window, by ray or fingertip | works on the simulated headset |
 | Bambu printers in the local network (LAN Only + Developer Mode): connect, watch, send the sliced plate, start, pause and stop it, each start after a confirmation naming printer, plate and filament | works on the simulated headset with a simulated printer; **never tried with a real printer** |
+| The Device tab like the desktop's: the camera (P1 and A1 series), light, fans, temperatures, speed, axes, extruder, AMS load and unload; what heats or moves asks first | works on the simulated headset with a simulated printer; **never tried with a real printer** |
 
 ## Holding things
 

@@ -23,7 +23,7 @@ struct Identity { std::string serial; std::vector<std::string> pins; bool genuin
 struct Printer {
     std::string host, serial, code;
     std::vector<std::string> pins;               // SHA-256 of the certificates it may show, as hex
-    int mqtt = 8883, ftps = 990;
+    int mqtt = 8883, ftps = 990, camera = 6000;
 };
 
 /** Asks both services for their certificates. Sends nothing secret. roots: Bambu's root certificates (PEM), may be missing. */
@@ -50,6 +50,22 @@ private:
     std::atomic<bool> stop{false}; bool up = false; int wake[2] = {-1, -1};
     std::mutex m; std::vector<std::string> out;
     std::thread thread;
+};
+
+/** The camera of a P1 or A1: a JPEG picture every now and then, on a thread of its own (the callbacks too). The others stream video (RTSP): not here.
+ *  roots: Bambu's root certificates. The access code goes only to the known printer: a pinned certificate, or one that Bambu signed for this serial. */
+class Camera {
+public:
+    using OnPicture = std::function<void(const std::string& jpeg)>;
+    using OnState = std::function<void(const Error&)>;      // none: it sends pictures; else why not (it tries again, except after a refusal)
+    Camera(Printer p, std::string roots, OnPicture picture, OnState state);
+    ~Camera();
+    Camera(const Camera&) = delete;
+private:
+    void run();
+    Error session();
+    Printer p; std::string roots; OnPicture onPicture; OnState onState;
+    std::atomic<bool> stop{false}; int wake[2] = {-1, -1}; bool seen = false; std::thread thread;
 };
 
 /** Puts a file on the printer's storage under `name` and checks that all of it arrived. Blocks; progress (0..1) returns false to cancel. */

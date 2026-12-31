@@ -14,6 +14,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -46,6 +47,8 @@ int gPanelW = 0, gPanelH = 0;
 // the 3D view in the app's window: its surface comes and goes with the screens (UI thread); the render thread draws into it
 struct { std::mutex m; std::condition_variable taken; ANativeWindow* window = nullptr; int w = 0, h = 0; bool changed = false; } gView;
 std::mutex gStatusLock; std::string gStatus;       // what the app is busy with, shown over the plate
+struct Tool { std::string name; float x, y, w, h; };       // a button of the window's toolbar, px on the panel
+std::mutex gToolsLock; std::vector<Tool> gTools; std::atomic<int> gToolsSeen{0};
 std::atomic<bool> gRedraw{false}; std::atomic<int> gEdit{-1}, gKeyboard{-1};    // gEdit: the UI asks for 0 the room, 1 the window
 
 struct App {
@@ -281,6 +284,52 @@ struct App {
         std::string all; for (auto& [p, t] : ia.overlay.names) all += (all.empty() ? "" : ", ") + t;
         if (all != workLabel) { workLabel = all; LOG("labels: %s", all.c_str()); }
     }
+    /** The window's toolbar once more, at the edge of the bed nearest to the viewer: the same buttons, large enough for a fingertip, the
+     *  options of the open tool beside them, a question or message over them. A little lower than the bed, so a hand that reaches for the bed passes above them. */
+    void bench(float dt) {
+        std::vector<Sheet>& sheets = ia.panel.sheets; ia.overlay.hints.clear();
+        if (gToolsSeen != toolsSeen) { std::lock_guard<std::mutex> l(gToolsLock); toolsSeen = gToolsSeen; tools = gTools; toolsStill = 0; }
+        if (ia.inWindow || !havePlate || tools.empty()) { if (sheets.size() > 1 && ia.pointerSheetIndex() < 1) sheets.resize(1); return; }
+        static const char* const first[] = {"Add", "Add plate", "Auto orient", "Arrange all objects", "Select multiple objects", "Add instance", "Remove instance", "Split to objects", "Split to parts", "Variable layer height"};
+        Sheet row[5]; const Sheet window = sheets[0]; bool any[5] = {};           // upper row, lower row, undo and redo, options, a question
+        for (const Tool& t : tools) {
+            const int r = t.name == "dialog" ? 4 : t.name == "options" ? 3 : t.name == "Undo" || t.name == "Redo" ? 2 : std::any_of(std::begin(first), std::end(first), [&](const char* n) { return t.name == n; }) ? 0 : 1;
+            Sheet& s = row[r]; if (!any[r]) { s.x = t.x; s.y = t.y; s.w = t.w; s.h = t.h; any[r] = true; continue; }
+            const float x2 = std::max(s.x + s.w, t.x + t.w), y2 = std::max(s.y + s.h, t.y + t.h); s.x = std::min(s.x, t.x); s.y = std::min(s.y, t.y); s.w = x2 - s.x; s.h = y2 - s.y;
+        }
+        // the side of the bed: the one nearest to the head, and another only when that is clearly nearer
+        const V3 mid = (plateMin + plateMax) * 0.5f, half = (plateMax - plateMin) * 0.5f, eye = apply(inverse(ia.model), ia.headPose.pos) - mid;
+        const V3 sides[4] = {{0, -1, 0}, {1, 0, 0}, {0, 1, 0}, {-1, 0, 0}}; const float reach = std::max(std::hypot(eye.x, eye.y), 1.f);
+        const auto nearer = [&](int i) { return (eye.x * sides[i].x + eye.y * sides[i].y) / reach; };
+        if (ia.pointerSheetIndex() < 1) for (int i = 0; i < 4; ++i) if (nearer(i) > nearer(benchSide) + 0.2f) { benchSide = i; toolsStill = 0; }
+        const V3 out = norm(rotate(ia.model.rot, sides[benchSide])), up = norm(rotate(ia.model.rot, V3{0, 0, 1}));
+        const V3 z = norm(out * 0.64f + up * 0.77f), y = norm(up * 0.64f - out * 0.77f), x = cross(y, z);
+        V3 edge = mid + V3{sides[benchSide].x * half.x, sides[benchSide].y * half.y, 0}; edge.z = plateMin.z;
+        const V3 top = apply(ia.model, edge) + out * 0.07f - up * 0.03f; const Pose base{ia.panel.pose.pos, ia.panel.pose.rot, 1}, back = inverse(base);
+        const float icon = 0.025f, gap = 0.005f; const float size = any[1] ? row[1].h : any[0] ? row[0].h : 1; float at = 0, wide = 0;
+        std::vector<Sheet> now = {window}; const auto put = [&](Sheet s, float right, float down) { s.local = s.home = compose(back, Pose{top + x * right - y * down, fromBasis(x, y, z), 1}); now.push_back(s); };
+        for (int r : {0, 1}) if (any[r]) { row[r].pxPerM = size / icon; wide = std::max(wide, row[r].w / row[r].pxPerM); }
+        for (int r : {0, 1}) if (any[r]) {
+            const float w = row[r].w / row[r].pxPerM, h = row[r].h / row[r].pxPerM; put(row[r], r == 0 ? (w - wide) / 2 : 0, at + h / 2);
+            if (r == 0 && any[2]) { row[2].pxPerM = row[2].h / h; put(row[2], (wide - row[2].w / row[2].pxPerM) / 2, at + h / 2); }
+            at += h + gap;
+        }
+        if (any[3]) { Sheet& o = row[3]; o.pxPerM = window.pxPerM * 1.4f; put(o, -(wide + o.w / o.pxPerM) / 2 - 0.02f, at - gap - o.h / o.pxPerM / 2); }
+        if (any[4] && row[4].w < window.w * 0.5f && row[4].h < window.h * 0.75f) { Sheet& d = row[4]; d.pxPerM = window.pxPerM * 1.4f; put(d, 0, -0.03f - d.h / d.pxPerM / 2); }      // (a large one stays in the window)
+        sheets = now;
+        const auto place = [&](const Tool& t, V3* p) { for (size_t k = 1; k < sheets.size(); ++k) { const Sheet& s = sheets[k]; const float u = t.x + t.w / 2, v = t.y + t.h / 2;
+            if (u > s.x && v > s.y && u < s.x + s.w && v < s.y + s.h) { *p = apply(compose(base, s.local), V3{(u - s.x - s.w / 2) / s.pxPerM, (s.y + s.h / 2 - v) / s.pxPerM, 0}); return true; } } return false; };
+        // the name of the button a hand points at or is about to touch, over both rows
+        for (int i = 0; i < 2; ++i) { float px, py; int s; if (!ia.pointsAt(i, &s, &px, &py) || s < 1) continue;
+            for (const Tool& t : tools) { V3 p; if (t.name != "options" && t.name != "dialog" && px >= t.x && py >= t.y && px < t.x + t.w && py < t.y + t.h && place(t, &p)) ia.overlay.hints.push_back({apply(inverse(ia.model), top + x * dot(p - top, x) + y * 0.008f), t.name}); } }
+        if (toolsStill < 0.5f && (toolsStill += dt) >= 0.5f) {            // (a line of the log holds 1024 characters)
+            std::string l; int n = 0; char b[160];
+            for (const Tool& t : tools) { V3 p; if (!place(t, &p)) continue; std::snprintf(b, sizeof b, "; %s at %.4f %.4f %.4f", t.name.c_str(), p.x, p.y, p.z); l += b; if (++n % 12 == 0) { LOG("tools %d%s", n / 12, l.c_str()); l.clear(); } }
+            LOG("tools %d%s", 0, l.c_str());
+        }
+    }
+    std::vector<Tool> tools; int toolsSeen = 0, benchSide = 0; float toolsStill = 0;
+
     /** Where the plane is, beside it, while it is held. */
     void cutLabel() {
         double c[3], n[3]; char b[96]; if (!orca_ar_cut_plane(c, n)) return;
@@ -384,7 +433,7 @@ struct App {
 
     /** Every frame, after pointer(). */
     void hands(float dt) {
-        frameTime = dt; moveWork(); showBrush(); showLayers(); stand(dt);
+        frameTime = dt; moveWork(); showBrush(); showLayers(); stand(dt); bench(dt);
         const float view = ia.model.scale * 1000; const Pose inv = inverse(ia.model); ar::GrabHand g[2];
         for (int i = 0; i < 2; ++i) {
             const Interaction::FreeHand& f = ia.freeHands[i];
@@ -649,6 +698,12 @@ extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeV
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeRedraw(JNIEnv*, jobject) { gRedraw = true; }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeStatus(JNIEnv* env, jobject, jstring s) {
     const char* c = env->GetStringUTFChars(s, nullptr); { std::lock_guard<std::mutex> l(gStatusLock); gStatus = c; } env->ReleaseStringUTFChars(s, c);
+}
+extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeTools(JNIEnv* env, jobject, jfloatArray at, jstring names) {
+    std::vector<float> v(env->GetArrayLength(at)); env->GetFloatArrayRegion(at, 0, (jsize)v.size(), v.data());
+    const char* c = env->GetStringUTFChars(names, nullptr); std::istringstream in(c); env->ReleaseStringUTFChars(names, c);
+    std::vector<Tool> t; std::string n; for (size_t i = 0; i + 3 < v.size() && std::getline(in, n); i += 4) t.push_back({n, v[i], v[i + 1], v[i + 2], v[i + 3]});
+    std::lock_guard<std::mutex> l(gToolsLock); gTools = std::move(t); ++gToolsSeen;
 }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeKeyboard(JNIEnv*, jobject, jint layout) { gKeyboard = layout; }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeEdit(JNIEnv*, jobject, jboolean window) { gEdit = window ? 1 : 0; }

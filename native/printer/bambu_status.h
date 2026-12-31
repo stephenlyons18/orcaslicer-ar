@@ -1,5 +1,7 @@
 // What a Bambu printer reports, put together. The big ones send everything each time, P1 and A1 only what changed.
 #pragma once
+#include <cmath>
+#include <cstdlib>
 #include <nlohmann/json.hpp>
 #include <string>
 
@@ -29,7 +31,7 @@ public:
     json summary() const {
         json r = {{"state", str(state, "gcode_state")}, {"job", str(state, "subtask_name")}, {"file", str(state, "gcode_file")}};
         for (auto [from, to] : {std::pair{"mc_percent", "percent"}, {"mc_remaining_time", "minutes_left"}, {"layer_num", "layer"}, {"total_layer_num", "layers"}, {"nozzle_temper", "nozzle"},
-                                {"nozzle_target_temper", "nozzle_target"}, {"bed_temper", "bed"}, {"bed_target_temper", "bed_target"}, {"chamber_temper", "chamber"}, {"spd_lvl", "speed"}, {"print_error", "error"}})
+                                {"nozzle_target_temper", "nozzle_target"}, {"bed_temper", "bed"}, {"bed_target_temper", "bed_target"}, {"chamber_temper", "chamber"}, {"stg_cur", "stage"}, {"spd_lvl", "speed"}, {"print_error", "error"}})
             if (auto i = state.find(from); i != state.end() && (i->is_number() || i->is_string())) r[to] = num(state, from, 0);
         for (const char* k : {"nozzle_diameter", "wifi_signal"}) if (state.contains(k)) r[k] = str(state, k);
         if (failed) r["refused"] = str(answer, "command") + (str(answer, "reason").empty() ? "" : ": " + str(answer, "reason"));
@@ -44,6 +46,16 @@ public:
             for (const json& x : *t) if (x.is_object()) r["trays"].push_back(tray(x, slot((int)num(unit, "id", 0), (int)num(x, "id", 0))));
         }
         if (auto v = state.find("vt_tray"); v != state.end() && v->is_object()) r["spool"] = tray(*v, 254);
+        // the control part of the panel. Fans come as 0..15 (Orca: DevFan)
+        for (auto [from, to] : {std::pair{"cooling_fan_speed", "fan_part"}, {"big_fan1_speed", "fan_aux"}, {"big_fan2_speed", "fan_chamber"}})
+            if (state.contains(from)) r[to] = (int)std::lround(std::floor(num(state, from, 0) / 1.5) * 10);
+        if (auto l = state.find("lights_report"); l != state.end() && l->is_array()) for (const json& x : *l) if (x.is_object() && str(x, "node") == "chamber_light") r["light"] = str(x, "mode") == "on";
+        // Orca's is_axis_at_home: 0 or nothing said counts as homed (here -1), else one bit for each axis
+        const long long home = (long long)num(state, "home_flag", 0); r["homed"] = home == 0 ? -1 : (int)(home & 7);
+        r["changing"] = ((int)num(state, "ams_status", 0) >> 8) == 1;                       // AMS_STATUS_MAIN_FILAMENT_CHANGE
+        const unsigned long long fun = std::strtoull(str(state, "fun").c_str(), nullptr, 16);
+        r["json_home"] = (fun >> 32 & 1) != 0; r["json_move"] = (fun >> 38 & 1) != 0; r["json_bed"] = (fun >> 39 & 1) != 0;
+        if (auto u = ams.find("ams"); u != ams.end() && u->is_array()) { r["ams"] = json::array(); for (const json& x : *u) if (x.is_object()) r["ams"].push_back({{"id", (int)num(x, "id", 0)}, {"humidity", num(x, "humidity", -1)}, {"temp", num(x, "temp", -1)}}); }
         if (ams.contains("tray_now")) r["tray_now"] = (int)num(ams, "tray_now", 255);
         if (auto m = info.find("module"); m != info.end() && m->is_array()) for (const json& x : *m) if (x.is_object() && str(x, "name") == "ota") r["firmware"] = str(x, "sw_ver");
         return r;
@@ -63,7 +75,9 @@ private:
         return none;
     }
     static json tray(const json& x, int id) {
-        json t = {{"id", id}, {"type", str(x, "tray_type")}, {"color", str(x, "tray_color")}}; if (x.contains("remain")) t["remain"] = num(x, "remain", -1); return t;
+        json t = {{"id", id}, {"type", str(x, "tray_type")}, {"color", str(x, "tray_color")}}; if (x.contains("remain")) t["remain"] = num(x, "remain", -1);
+        for (auto [from, to] : {std::pair{"nozzle_temp_min", "temp_min"}, {"nozzle_temp_max", "temp_max"}}) if (x.contains(from)) t[to] = num(x, from, 0);
+        return t;
     }
 };
 
