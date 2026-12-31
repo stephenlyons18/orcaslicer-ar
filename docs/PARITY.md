@@ -53,7 +53,7 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Printer list, switching the printer | panel | sim |
 | Add primitives | panel | sim |
 | Import and save files (STL, 3MF, STEP, OBJ, SVG) | panel: a file window of our own, with the app's Models folder and the folders you allowed (allowing one opens the headset's own window, once) | sim |
-| Import ZIP archives, AMF, configs | panel, the same window | no |
+| Import ZIP archives, AMF, configs | panel, the same window | sim: a process preset; ZIP and AMF no |
 | Open with, share: a model from the browser or the headset's file window | native; after Orca's question about an unsaved project | sim (open with) |
 | Restore an unsaved project | panel; set aside when the headset's menu opens too, as the app is often quit from there; also after an undo | sim |
 | Clone, copy, paste, delete, select all | panel; seen on the plate in the room | sim |
@@ -71,7 +71,7 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | An opened G-code file | shown on the plate, exported again as it is; **missing:** sending it to a printer | sim |
 | G-code preview, layer slider | native: the print stands on the plate; hold it to put its top layer there, by ray or by hand, layer by layer with the stick; the window's slider follows | sim |
 | The headset's own models of its controllers, when no camera shows the real ones | native, where the headset offers them; else our Touch models, or a dot | sim |
-| Calibration prints | panel | no |
+| Calibration prints | panel | sim: the temperature tower, up to the temperatures in the G-code; the others no |
 | Bambu printer in the local network: find it, connect, watch it (state, stage, layer, time left, temperatures, fans, humidity, spools) | panel, the Device tab, laid out as on the desktop | sim, with a simulated printer |
 | Its camera | panel: P1 and A1 series; **missing:** the video stream of X1, P2S and H2 (the tab says so) | sim, with a simulated printer |
 | Its controls: light, fans, nozzle and bed temperature, print speed, axes and homing, extruder, AMS load and unload | panel; what heats or moves asks first, and is refused while it prints or is paused; **missing:** nozzle, axes and filament of printers with two nozzles | sim, with a simulated printer |
@@ -129,10 +129,10 @@ engine's command, nobody has pressed it. A real keyboard's shortcuts work as on 
 
 | Feature | In AR | Tested |
 | ------- | ----- | ------ |
-| Save, delete and reset presets, search in them, simple / advanced / expert | panel | no |
+| Save, delete and reset presets, search in them, simple / advanced / expert | panel | sim: a process preset changed, taken back, saved, chosen, deleted; search and the modes no |
 | G-code editor with placeholders, own bed shape, IDEX / IQEX modes | panel | no |
 | Create a printer | panel | no |
-| Filaments of the project: add, remove, merge, colour, split a colour | panel | no |
+| Filaments of the project: add, remove, merge, colour, split a colour | panel | sim: add, choose, remove; merge and colours no |
 | Mixed filaments | panel | no |
 | Flushing volumes, purge mode | panel | no |
 | Colours of a textured model when it is imported | panel | no |

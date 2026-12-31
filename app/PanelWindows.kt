@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.LocalContentColor
@@ -26,6 +27,7 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import org.orcaport.mobile.ui.desk
 
 /*
  * Dialogs, menus and popups on the headset's floating panel. The panel shows one Android window; a real dialog or menu
@@ -75,7 +77,7 @@ fun Dialog(onDismissRequest: () -> Unit, properties: DialogProperties = DialogPr
 @Composable
 fun AlertDialog(onDismissRequest: () -> Unit, confirmButton: @Composable () -> Unit, modifier: Modifier = Modifier, dismissButton: (@Composable () -> Unit)? = null,
                 icon: (@Composable () -> Unit)? = null, title: (@Composable () -> Unit)? = null, text: (@Composable () -> Unit)? = null,
-                shape: Shape = AlertDialogDefaults.shape, containerColor: Color = AlertDialogDefaults.containerColor, properties: DialogProperties = DialogProperties()) {
+                shape: Shape = RoundedCornerShape(6.dp), containerColor: Color = desk().panel, properties: DialogProperties = DialogProperties()) {
     if (LocalPanelWindows.current == null) {
         androidx.compose.material3.AlertDialog(onDismissRequest, confirmButton, modifier, dismissButton, icon, title, text, shape, containerColor, properties = properties); return
     }

@@ -738,8 +738,8 @@ ON_PLATE = "Statistics of All Plates"
 def all_plates(s):
     """Two plates, both sliced: their statistics together."""
     a = everything(s); s.choose("#toolbar_add_plate"); time.sleep(1.2); rest_on(s, (60, 60, 0)); s.choose("Add Primitive", "Cube"); s.wait(lambda: s.selected()[5] > 0, 8, "the second cube"); n = s.log().count("a print of")
-    s.controllers(); s.face(); s.tap(*s.find("#sidebutton_dropdown", 0)); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-slice-menu.png", step=2); s.choose("Slice all"); s.wait(lambda: s.has(ON_PLATE), 90, "the button for all plates"); check(s.log().count("a print of") > n, "nothing was sliced")
-    s.choose(ON_PLATE); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-all-plates.png", step=2); check(s.has("Total cost:") and s.has("*13.17g"), "two cubes of 6.58 g together"); s.choose("OK", "Prepare")
+    s.controllers(); s.face(); s.tap(*s.find("#sidebutton_dropdown", 0)); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-slice-menu.png", step=2); k = s.log().count("slicing ended"); s.choose("Slice all"); time.sleep(3); check(s.has("Slice all") and s.has("Prepare") and s.log().count("slicing ended") == k and not s.has(ON_PLATE), "choosing it sliced already"); s.choose("Slice all"); s.wait(lambda: s.has(ON_PLATE), 90, "the button for all plates"); check(s.log().count("a print of") > n, "nothing was sliced")
+    s.choose(ON_PLATE); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-all-plates.png", step=2); check(s.has("Total cost:") and s.has("*13.17g"), "two cubes of 6.58 g together"); s.choose("OK", "Prepare"); s.tap(*s.find("#sidebutton_dropdown", 0)); time.sleep(0.5); s.choose("Slice plate"); time.sleep(0.5); check(s.has("Slice plate") and not s.has("Slice all"), "back to one plate")
     s.undo(); s.undo(); near(everything(s), a, 0.01, "one plate again")
 
 
@@ -930,7 +930,7 @@ def printer(s):
         def connect(code): s.tap(0.27, 0.334); time.sleep(1.5); s.tap(0.247, 0.4165); typed(s, (0.46, 0.4795), LETTERS, code); s.tap(0.30, 0.5395)
         device(); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); connect("1111"); s.wait(lambda: "printer Failed" in s.log(), 10, "the refused code"); s.panel_shot(f"{s.out}/{s.headset}-printer-code.png", step=2)
         s.tap(0.378, 0.15); time.sleep(0.8); connect("12345678"); s.wait(lambda: "printer reports" in s.log(), 10, "the printer's status"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-printer.png", step=2)
-        k = s.log().count("a print of"); s.tap(0.805, 0.081); s.wait(lambda: s.log().count("a print of") > k, 60, "the print"); s.controllers(); s.face(); s.tap(0.857, 0.081); time.sleep(0.8); s.tap(0.865, 0.14); time.sleep(1); s.panel_shot(f"{s.out}/{s.headset}-print-question.png", step=2)
+        k = s.log().count("a print of"); s.tap(0.805, 0.081); s.wait(lambda: s.log().count("a print of") > k, 60, "the print"); s.controllers(); s.face(); s.tap(0.857, 0.081); time.sleep(0.8); s.tap(0.865, 0.14); time.sleep(1); check(s.has("Print") and not s.has("Print now"), "choosing it in the menu opened the window already"); s.tap(*PRINT); time.sleep(1); check(s.has("Print now"), "the window that asks"); s.panel_shot(f"{s.out}/{s.headset}-print-question.png", step=2)
         s.tap(*NOW); time.sleep(1); check(not files() and not commands(), "sent without the confirmation of the plate")
         s.tap(*PLATE); s.tap(*NOW); s.wait(files, 20, "the file"); check(not commands(), "started at once"); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-sending.png", step=2); s.tap(*CANCEL); time.sleep(6); check(not commands(), "started after a cancel")
         s.tap(*PRINT); time.sleep(1); s.tap(*PLATE); s.tap(*NOW); s.wait(commands, 30, "the start"); j = json.loads(p("got"))[-1]["print"]; name = j["file"]; check(j["command"] == "project_file" and j["ams_mapping"] == [0] and j["use_ams"] and j["param"] in json.loads(p("inside"))[name], f"the start: {j}")
@@ -966,7 +966,7 @@ def skip(s):
     with FakePrinter(s, "03900A000000001") as p:
         s.start(); cube(s); s.choose("#instance_add"); time.sleep(0.5); s.choose("#toolbar_arrange", "Arrange"); time.sleep(1.5); sent = lambda: [j["print"] for j in json.loads(p("got")) if "print" in j]
         s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); s.tap(0.27, 0.334); time.sleep(1.5); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer")
-        k = s.log().count("a print of"); s.choose("Slice plate"); s.wait(lambda: s.log().count("a print of") > k, 60, "the print"); s.controllers(); s.face(); s.tap(0.857, 0.081); time.sleep(0.8); s.tap(0.865, 0.14); time.sleep(1); s.tap(0.313, 0.475); s.tap(0.665, 0.688)
+        k = s.log().count("a print of"); s.choose("Slice plate"); s.wait(lambda: s.log().count("a print of") > k, 60, "the print"); s.controllers(); s.face(); s.tap(0.857, 0.081); time.sleep(0.8); s.tap(0.865, 0.14); time.sleep(1); s.tap(0.965, 0.081); time.sleep(1); s.tap(0.313, 0.475); s.tap(0.665, 0.688)
         s.wait(sent, 30, "the start"); job = sent()[0]["subtask_name"]; p("live on"); s.choose("Device")
         says(p, "RUNNING", subtask_name=job); check(not s.has("Skip objects"), "offered on a printer that cannot skip"); says(p, "RUNNING", subtask_name=job, fun="2000000000000", plate_idx=1); s.choose("Skip objects"); s.wait(lambda: s.has("*(1)") and s.has("*(2)"), 15, "both objects of the file")
         s.panel_shot(f"{s.out}/{s.headset}-skip.png", step=1); s.choose("Skip…"); check(s.has("Choose an object first.") and len(sent()) == 1, "nothing was chosen"); s.choose("*(2)"); s.panel_shot(f"{s.out}/{s.headset}-skip-chosen.png", step=1); s.choose("Skip…"); check(len(sent()) == 1, "skipped without a question")
@@ -974,6 +974,37 @@ def skip(s):
         s.choose("Skip objects"); s.wait(lambda: s.has("*(2): skipped"), 15, "the skipped one"); s.panel_shot(f"{s.out}/{s.headset}-skip-after.png", step=1); s.choose("*(1)", "Skip…"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-skip-last.png", step=1); s.choose("Skip"); s.wait(lambda: s.has("Nothing would be left to print*"), 5, "the refusal of the last one"); check(len(sent()) == 2, f"more than was asked for: {sent()[2:]}")
         log = s.adb("logcat", "-d"); check("12345678" not in log and "03900A" not in log, "the code or the serial number is in the log")
     s.start(); cube(s)
+
+
+def presets(s):
+    """A changed setting is marked, counts for the print, can be taken back, or saved as a preset of one's own: that one is chosen, listed, and deleted again."""
+    field = lambda: (lambda y: min((t for t in s.texts() if re.fullmatch(r"\d+\.\d+", t[4]) and 0.19 < t[0] < 0.3), key=lambda t: abs((t[1] + t[3]) / 2 - y)))(s.find("Layer height")[1]); height = lambda: field()[4]; own = "0.20mm Standard @BBL A1 - Copy"
+    s.controllers(); s.face(); change = lambda to: typed(s, (lambda t: ((t[0] + t[2]) / 2, (t[1] + t[3]) / 2))(field()), NUMBERS, ["CLEAR", *to]); change("0.16"); check(height() == "0.16" and any(t[4] == "* 0.20mm Standard" for t in s.texts()), "the change is not marked"); s.choose("#undo"); check(height() == "0.2" and s.has("0.20mm Standard"), "the change is not taken back")
+    change("0.16"); s.choose("#save"); time.sleep(0.6); s.panel_shot(f"{s.out}/{s.headset}-save-preset.png", step=2); check(s.has(own), "the name the desktop proposes"); s.choose("Save"); time.sleep(1); check(s.has(own) and height() == "0.16" and not any(t[4].startswith("* ") for t in s.texts()), "the preset of one's own")
+    k = s.log().count("slicing ended"); s.choose("Slice plate"); s.wait(lambda: s.log().count("slicing ended") > k, 60, "the slice"); time.sleep(0.6); check(exported(s), "no G-code"); g = s.adb("shell", f"cat /sdcard/Android/media/{s.PACKAGE}/Models/*.gcode"); check("; layer_height = 0.16" in g and f"; print_settings_id = {own}" in g, "the print is not made with it"); s.choose("Prepare"); time.sleep(0.6)
+    s.choose(own); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-presets.png", step=2); check(s.has("User presets") and s.has("System presets"), "both kinds in the list"); s.choose("0.20mm Standard"); time.sleep(1); check(height() == "0.2", "back to the system's")
+    s.choose("0.20mm Standard"); time.sleep(0.8); s.choose(own); time.sleep(1); check(height() == "0.16", "chosen again"); s.choose("#cross"); time.sleep(0.4); s.panel_shot(f"{s.out}/{s.headset}-delete-preset.png", step=2); s.choose("Cancel"); check(s.has(own), "deleted after a cancel"); s.choose("#cross", "Delete"); time.sleep(1); check(not s.has("*- Copy") and height() == "0.2", "it is still there")
+
+
+def calibration(s):
+    """The temperature tower as the desktop makes it: 230 to 190 degrees in steps of 5, each printed at its own temperature."""
+    s.choose("Calibration"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-calibration.png", step=2); s.choose("Temperature"); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-calibration-temp.png", step=2); check(s.has("230") and s.has("190"), "the desktop's temperatures"); s.choose("OK"); s.choose("No")          # "Would you like to save?"
+    s.wait(lambda: s.selected()[5] > 80 or everything(s)[5] > 80, 20, "the tower"); look(s); s.shot(f"{s.out}/{s.headset}-tower.png", step=1); k = s.log().count("slicing ended"); s.choose("Slice plate"); s.wait(lambda: s.log().count("slicing ended") > k, 100, "the slice"); time.sleep(0.6); check(exported(s), "no G-code")
+    heat = [int(x) for x in re.findall(r"^M104 S(\d+)", s.adb("shell", f"cat /sdcard/Android/media/{s.PACKAGE}/Models/*.gcode"), re.M)]; steps = [t for i, t in enumerate(heat) if t in range(190, 231, 5) and (i == 0 or t != heat[i - 1])]
+    check([t for t in range(230, 189, -5) if t in steps] == list(range(230, 189, -5)), f"the temperatures: {heat}"); s.start(); cube(s)
+
+
+def filaments(s):
+    """A second filament joins the project, gets another preset, and leaves again; one is always left."""
+    names = lambda: [t[4] for t in s.texts() if t[0] < 0.3 and 0.45 < t[1] < 0.55 and re.match("Bambu|Generic", t[4])]; one = names(); s.choose("#add_filament"); s.wait(lambda: len(names()) == 2, 5, "two filaments")
+    s.tap(*s.find(one[0])); time.sleep(0.8); s.choose("Bambu PETG HF"); s.wait(lambda: names() == [one[0], "Bambu PETG HF"], 5, "the second one as PETG"); s.panel_shot(f"{s.out}/{s.headset}-filaments.png", step=2); check(s.has("Flushing volumes"), "no flushing volumes for two filaments")
+    s.choose("#delete_filament"); s.wait(lambda: names() == one, 5, "one filament again"); check(not s.has("#delete_filament"), "the last one could be removed")
+
+
+def configs(s):
+    """A process preset from the desktop's file is imported, and can be chosen."""
+    put(s, "mine.json", json.dumps({"type": "process", "name": "Mine 0.12", "from": "User", "inherits": "0.20mm Standard @BBL A1", "layer_height": "0.12", "print_settings_id": "Mine 0.12", "version": "2.3.0.0"}).encode()); s.choose("File", "Import", "Import Configs"); time.sleep(1); s.tap(0.45, 0.264); time.sleep(0.4); s.tap(0.81, 0.83); time.sleep(1.5)
+    s.panel_shot(f"{s.out}/{s.headset}-configs.png", step=2); check(s.has("Import result"), "no result is told"); s.choose("OK", "0.20mm Standard"); time.sleep(0.8); s.choose("Mine 0.12"); time.sleep(1); check(s.has("0.12"), "its layer height"); s.choose("#cross", "Delete"); time.sleep(1); check(not s.has("Mine 0.12"), "it is still there")
 
 
 def ams(s):
@@ -1080,7 +1111,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, skip, ams, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, presets, filaments, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, skip, ams, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
 
 
 def main():
