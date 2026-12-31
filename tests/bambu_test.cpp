@@ -1,4 +1,4 @@
-// The Bambu client against tests/fake_printer.py: usage bambu_test <mqtt port> <ftps port> <control port> <ca.pem> <folder>
+// The Bambu client against tests/fake_printer.py: usage bambu_test <mqtt port> <ftps port> <control port> <ca.pem> <folder> <camera port> <picture>
 #include "../native/printer/bambu.h"
 #include "../native/printer/bambu_status.h"
 #include "../native/printer/bambu_commands.h"
@@ -34,8 +34,62 @@ struct Watched {                                 // a connection and what it sai
     Error last;
 };
 
+static void controls() {
+    const json idle = {{"state", "IDLE"}, {"nozzle", 25}, {"homed", 7}, {"tray_now", 255}, {"trays", {{{"id", 0}, {"type", "PLA"}, {"temp_min", 190}, {"temp_max", 230}}, {{"id", 1}, {"type", ""}}, {{"id", 5}, {"type", "PETG"}, {"temp_min", 230}, {"temp_max", 270}}}}};
+    auto with = [&](json more) { json s = idle; s.update(more); return s; };
+    const std::string p1s = "Bambu Lab P1S", a1 = "Bambu Lab A1", mini = "Bambu Lab A1 mini";
+    auto why = [](const json& w, const json& s, const std::string& m) { const Order o = order(w, s, 7, m); CHECK(o.why.empty() != o.line.empty(), "a reason and a line: %s", w.dump().c_str()); return o.why; };
+    auto sent = [](const json& w, const json& s, const std::string& m) { const Order o = order(w, s, 7, m); CHECK(o.why.empty(), "%s: %s", w.dump().c_str(), o.why.c_str()); return o.line.empty() ? json::object() : json::parse(o.line); };
+    auto gcode = [&](const json& w, const json& s, const std::string& m) { const json j = sent(w, s, m).value("print", json::object()); CHECK(j.value("command", "") == "gcode_line", "%s", j.dump().c_str()); return j.value("param", ""); };
+    const json x10 = {{"act", "move"}, {"axis", "X"}, {"mm", 10}}, y1 = {{"act", "move"}, {"axis", "Y"}, {"mm", -1}}, z10 = {{"act", "move"}, {"axis", "Z"}, {"mm", 10}}, home = {{"act", "home"}};
+    // as the desktop sends them
+    CHECK(gcode(home, idle, p1s) == "G28 \n", "home"); CHECK(gcode(x10, idle, p1s) == "M211 S \nM211 X1 Y1 Z1\nM1002 push_ref_mode\nG91 \nG1 X10.0 F3000\nM1002 pop_ref_mode\nM211 R\n", "move");
+    CHECK(gcode(z10, idle, p1s).find("G1 Z10.0 F900") != std::string::npos, "z"); CHECK(gcode(z10, idle, a1).find("G1 Z-10.0 F900") != std::string::npos, "an A1 moves the other way"); CHECK(gcode(y1, idle, a1).find("G1 Y1.0 ") != std::string::npos, "y"); CHECK(gcode(x10, idle, a1).find("X10.0") != std::string::npos, "x");
+    { const json j = sent(z10, with({{"json_move", true}}), a1)["print"]; CHECK(j["command"] == "xyz_ctrl" && j["axis"] == "Z" && j["dir"] == -1 && j["mode"] == 1 && j["sequence_id"] == "7", "%s", j.dump().c_str()); }
+    CHECK(sent(home, with({{"json_home", true}}), p1s)["print"]["command"] == "back_to_center", "home"); CHECK(sent({{"act", "bed"}, {"to", 60}}, with({{"json_bed", true}}), p1s)["print"]["temp"] == 60, "bed");
+    CHECK(gcode({{"act", "bed"}, {"to", 60}}, idle, p1s) == "M140 S60\n", "bed"); CHECK(gcode({{"act", "nozzle"}, {"to", 220}}, idle, p1s) == "M104 S220\n", "nozzle"); CHECK(gcode({{"act", "fan"}, {"fan", "aux"}, {"to", 50}}, idle, p1s) == "M106 P2 S128 \n", "fan");
+    { const json j = sent({{"act", "light"}, {"on", true}}, idle, p1s)["system"]; CHECK(j["command"] == "ledctrl" && j["led_mode"] == "on" && j["led_node"] == "chamber_light", "light"); }
+    CHECK(sent({{"act", "speed"}, {"to", 3}}, with({{"state", "RUNNING"}}), p1s)["print"]["param"] == "3", "speed"); CHECK(gcode({{"act", "extrude"}, {"mm", -10}}, with({{"nozzle", 200}}), p1s) == "M83 \nG0 E-10.0 F900\n", "extrude");
+    { const json j = sent({{"act", "load"}, {"tray", 5}}, with({{"tray_now", 0}}), p1s)["print"]; CHECK(j["command"] == "ams_change_filament" && j["target"] == 5 && j["ams_id"] == 1 && j["slot_id"] == 1 && j["curr_temp"] == 210 && j["tar_temp"] == 250, "%s", j.dump().c_str()); }
+    { const json j = sent({{"act", "unload"}}, with({{"tray_now", 0}}), p1s)["print"]; CHECK(j["target"] == 255 && j["slot_id"] == 255 && j["ams_id"] == 0, "%s", j.dump().c_str()); }
+    // and what is never sent
+    for (const char* st : {"RUNNING", "PREPARE", "SLICING", "PAUSE", "SOMETHING"}) for (const json& w : {home, x10, z10, json{{"act", "load"}, {"tray", 0}}, json{{"act", "unload"}}}) CHECK(!why(w, with({{"state", st}}), p1s).empty(), "%s in %s", w.dump().c_str(), st);
+    for (const char* st : {"RUNNING", "PREPARE", "SLICING", "SOMETHING"}) CHECK(!why({{"act", "extrude"}, {"mm", 10}}, with({{"state", st}, {"nozzle", 220}}), p1s).empty(), "extrude in %s", st);
+    for (const json& w : {home, x10, json{{"act", "light"}, {"on", true}}, json{{"act", "nozzle"}, {"to", 200}}, json{{"act", "bed"}, {"to", 50}}}) { CHECK(!why(w, json::object(), p1s).empty(), "nothing known: %s", w.dump().c_str()); CHECK(!why(w, idle, "").empty(), "an unknown model: %s", w.dump().c_str()); }
+    CHECK(!why(x10, with({{"homed", 6}}), p1s).empty() && why(x10, with({{"homed", 1}}), p1s).empty() && !why(z10, with({{"homed", 3}}), p1s).empty() && why(home, with({{"homed", 0}}), p1s).empty(), "axes that are not homed");
+    for (int to : {-1, 301}) CHECK(!why({{"act", "nozzle"}, {"to", to}}, idle, p1s).empty(), "nozzle %d", to);
+    CHECK(!why({{"act", "bed"}, {"to", 101}}, idle, p1s).empty() && !why({{"act", "bed"}, {"to", 81}}, idle, mini).empty() && why({{"act", "bed"}, {"to", 0}}, idle, mini).empty(), "bed");
+    CHECK(!why({{"act", "fan"}, {"fan", "chamber"}, {"to", 50}}, idle, a1).empty() && !why({{"act", "fan"}, {"fan", "part"}, {"to", 101}}, idle, a1).empty(), "fans");
+    CHECK(!why({{"act", "extrude"}, {"mm", 10}}, with({{"nozzle", 169}}), p1s).empty() && !why({{"act", "extrude"}, {"mm", 100}}, with({{"nozzle", 200}}), p1s).empty(), "extrude");
+    CHECK(!why({{"act", "move"}, {"axis", "X"}, {"mm", 50}}, idle, p1s).empty() && !why({{"act", "move"}, {"axis", "E"}, {"mm", 10}}, idle, p1s).empty(), "moves");
+    CHECK(!why({{"act", "load"}, {"tray", 1}}, idle, p1s).empty() && !why({{"act", "load"}, {"tray", 3}}, idle, p1s).empty() && !why({{"act", "load"}, {"tray", 0}}, with({{"tray_now", 0}}), p1s).empty() && !why({{"act", "load"}, {"tray", 0}}, with({{"changing", true}}), p1s).empty(), "load");
+    CHECK(!why({{"act", "speed"}, {"to", 2}}, idle, p1s).empty() && !why({{"act", "speed"}, {"to", 5}}, with({{"state", "RUNNING"}}), p1s).empty(), "speed");
+    CHECK(!why({{"act", "nozzle"}, {"to", 200}}, idle, "Bambu Lab H2D").empty() && !why(home, idle, "Bambu Lab H2D").empty(), "two nozzles");
+    CHECK(!why({{"act", "nozzle"}}, idle, p1s).empty() && !why({{"act", "move"}, {"axis", 3}, {"mm", 10}}, idle, p1s).empty(), "half a request");
+    // what the panel shows of a report
+    Status s; s.report(R"({"print":{"command":"push_status","msg":0,"gcode_state":"IDLE","cooling_fan_speed":"15","big_fan1_speed":"8","lights_report":[{"node":"chamber_light","mode":"on"}],"home_flag":261,"ams_status":256,"fun":"4100001000","ams":{"ams":[{"id":"0","humidity":"4","temp":"24.5","tray":[{"id":"0","tray_type":"PLA","nozzle_temp_min":"190","nozzle_temp_max":"230"}]}]}}})");
+    const json j = s.summary(); CHECK(j["fan_part"] == 100 && j["fan_aux"] == 50 && !j.contains("fan_chamber") && j["light"] == true && j["homed"] == 5 && j["changing"] == true, "%s", j.dump().c_str());
+    CHECK(j["json_move"] == true && j["json_home"] == true && j["json_bed"] == false && j["trays"][0]["temp_max"] == 230 && j["ams"][0]["humidity"] == 4, "%s", j.dump().c_str());
+}
+
+static void camera(const Printer& p, const std::string& roots, const std::string& picture, Control& tell) {
+    std::ifstream f(picture, std::ios::binary); const std::string want((std::istreambuf_iterator<char>(f)), {});
+    struct Seen { std::mutex m; std::condition_variable cv; int good = 0, bad = 0; std::vector<Error> said; };
+    auto run = [&](const Printer& q, const std::string& r, auto done, int ms = 6000) { auto s = std::make_shared<Seen>();
+        Camera c(q, r, [s, &want](const std::string& j) { std::lock_guard<std::mutex> l(s->m); ++(j == want ? s->good : s->bad); s->cv.notify_all(); }, [s](const Error& e) { std::lock_guard<std::mutex> l(s->m); s->said.push_back(e); s->cv.notify_all(); });
+        std::unique_lock<std::mutex> l(s->m); const bool ok = s->cv.wait_for(l, std::chrono::milliseconds(ms), [&] { return done(*s); }); l.unlock(); CHECK(ok, "the camera: %d %d %zu %s", s->good, s->bad, s->said.size(), s->said.empty() ? "" : s->said.back().text.c_str()); };
+    run(p, "", [](Seen& s) { return s.good >= 3 && !s.bad && !s.said[0]; });
+    Printer q = p; q.pins = {"00"}; run(q, roots, [](Seen& s) { return s.good >= 1; });                                   // another certificate, but the maker's for this serial
+    auto logins = [&] { return json::parse(tell("logins")).size(); }; const size_t before = logins();
+    run(q, "", [](Seen& s) { return !s.said.empty() && s.said[0].why == Why::WrongPrinter; }); q.serial = "01P00B000000002"; run(q, roots, [](Seen& s) { return !s.said.empty() && s.said[0].why == Why::WrongPrinter; });
+    CHECK(logins() == before, "the code went to a stranger");
+    q = p; q.code = "wrong"; run(q, "", [](Seen& s) { return !s.said.empty() && s.said[0].why == Why::Refused && !s.good; });
+    q = p; q.camera = 1; run(q, "", [](Seen& s) { return !s.said.empty() && s.said[0].why == Why::Unreachable; });
+}
+
 int main(int n, char** v) {
-    if (n < 6) return 2;
+    if (n < 8) return 2;
+    controls();
     const int mqtt = std::atoi(v[1]), ftps = std::atoi(v[2]); Control tell(std::atoi(v[3])); const std::string ca = v[4], dir = v[5], host = "127.0.0.1";
     auto got = [&](const char* what) { return json::parse(tell(what)); };
 
@@ -138,5 +192,6 @@ int main(int n, char** v) {
         CHECK(possible(Act::Pause, "RUNNING") && !possible(Act::Pause, "PAUSE") && !possible(Act::Pause, "IDLE") && possible(Act::Resume, "PAUSE") && !possible(Act::Resume, "RUNNING"), "pause and resume");
         CHECK(possible(Act::Stop, "PREPARE") && possible(Act::Stop, "PAUSE") && !possible(Act::Stop, "IDLE") && !possible(Act::Stop, "FINISH") && !possible(Act::Stop, ""), "stop");
     }
+    tell("reset"); { Printer p = good; p.camera = std::atoi(v[6]); camera(p, ca, v[7], tell); }
     std::printf("%d checks, %d failed\n", checks, failed); return failed != 0;
 }

@@ -312,8 +312,8 @@ def object_loss(s):
     s.becomes(shifted(a, 40, 0), 0.3, "the object after the loss"); s.undo(); s.becomes(a, 0.01, "the object after one undo")
 
 
-TOOL = {"Variable layer height": 0.5917, "Move": 0.6226, "Rotate": 0.648, "Scale": 0.674, "Lay on face": 0.6996, "Cut": 0.7245, "Mesh boolean": 0.75, "Support painting": 0.776,
-        "Seam painting": 0.801, "Fuzzy skin painting": 0.827, "Color painting": 0.852, "Texture displacement": 0.877, "Text": 0.9025, "Measure": 0.928, "Assemble": 0.953, "Brim ears": 0.979}
+TOOL = {"Variable layer height": 0.5824, **{n: round(0.6123 + 0.02452 * i, 4) for i, n in enumerate(("Move", "Rotate", "Scale", "Lay on face", "Cut", "Mesh boolean", "Support painting", "Seam painting",
+        "Fuzzy skin painting", "Color painting", "Texture displacement", "Text", "Measure", "Assemble", "Brim ears"))}, "Assembly view": 0.9855}
 
 
 def tool(s, name):
@@ -338,6 +338,38 @@ def cut(s):
 
 
 def painted(s): m = re.findall(r"painted (\S+) mm2", s.log()); return [float(v) for v in m]
+
+
+def tools_at(s):
+    """The toolbar's buttons at the bed: name -> place in the room."""
+    m = re.findall(r": tools (\d+)(.*)", s.log()); up = FLOOR.get(s.headset, 0); ends = [i for i, (n, _) in enumerate(m) if n == "0"]
+    if not ends: return {}
+    last = m[ends[-2] + 1 if len(ends) > 1 else 0:ends[-1] + 1]                      # a list ends with its line 0
+    return {n: (float(x), float(y) + up, float(z)) for n, x, y, z in re.findall(r"; ([^;]+?) at (\S+) (\S+) (\S+?)(?=;|\s|$)", "".join(l.strip() for _, l in last))}
+
+
+def toolbar(s):
+    """The whole 3D toolbar stands at the bed's front edge, with undo and the open tool's options: each tool opens and closes there, by ray and by fingertip, and works on the object."""
+    s.controllers(); s.face(); s.wait(lambda: len(tools_at(s)) >= 28, 5, "the toolbar at the bed"); at = tools_at(s); a = s.selected(); p = s.plate()
+    want = ["Add", "Add plate", "Auto orient", "Arrange all objects", "Add instance", "Remove instance", "Split to objects", "Split to parts", "Variable layer height", "Undo", "Redo", "Assembly View", "Text shape", *[t for t in TOOL if t not in ("Text", "Variable layer height", "Assembly view")]]
+    check(not (gone := [n for n in want if n not in at]), f"not at the bed: {gone}"); check(all(p[2] + 0.128 < q[2] < p[2] + 0.30 and p[1] - 0.15 < q[1] < p[1] - 0.02 for n, q in at.items() if n != "options"), f"not at its front edge: {at}")
+    check(min(math.dist(at[m], at[n]) for m in at for n in at if m < n) > 0.018, "the buttons are too close to each other for a fingertip")
+    def ray(name): q = tools_at(s)[name]; s.at("R", (q[0] + 0.03, q[1] + 0.2, q[2] + 0.2)); s.aim("R", q); s.frames(6); s.click("R"); s.frames(4)
+    def touch(name):
+        q = tools_at(s)[name]; d = (0.0, -0.77, -0.64)
+        for k in (0.05, 0.03, 0.015, 0.004, -0.004, -0.006, 0.01, 0.03, 0.06): s.send("tip", "R", *[u - v * k for u, v in zip(q, d)], *d); s.frames(3)
+        s.at("L", (-0.4, 1.0, 0.1))
+    opened = lambda: "options" in tools_at(s)
+    s.head(0, 1.6, 0, 0, -0.6); s.at("R", (0.2, 1.4, -0.1)); s.aim("R", at["Cut"]); s.frames(40); s.shot(f"{s.out}/{s.headset}-toolbar.png", step=1)
+    for name in ("Move", "Rotate", "Scale", "Cut", "Mesh boolean", "Support painting", "Seam painting", "Fuzzy skin painting", "Color painting", "Measure", "Assemble", "Brim ears", "Variable layer height"):
+        ray(name); s.wait(opened, 5, f"the options of {name} at the bed")
+        if name == "Cut": s.frames(10); s.shot(f"{s.out}/{s.headset}-toolbar-cut.png", step=1)
+        ray(name); s.wait(lambda: not opened(), 5, f"{name} closing")
+    check(s.selected() == a, "opening tools changed the object"); near(s.settled(), p, 0.0005, "the bed meanwhile")
+    ray("Add instance"); s.wait(lambda: s.selected() != a, 8, "one more copy"); ray("Undo"); s.becomes(a, 0.01, "the object after undo at the bed")
+    if "hands" not in LACKS.get(s.headset, ()):
+        s.bare(); touch("Cut"); s.wait(opened, 5, "the options after a touch"); s.shot(f"{s.out}/{s.headset}-toolbar-touch.png", step=1); touch("Cut"); s.wait(lambda: not opened(), 5, "Cut closing by a touch"); s.controllers()
+    s.head(); near(s.settled(), p, 0.0005, "the bed after touching its toolbar")
 
 
 def paint(s, put=lambda s, p: s.at("R", p), what="trigger"):
@@ -468,12 +500,12 @@ def boolean(s):
 
 def assembly(s):
     """The assembly view stands in the room without its bed. What is moved there stays where it was on the plate."""
-    a = s.selected(); s.controllers(); s.face(); drag_panel(s, (0.9, 0.138), (0.5, 0.138)); s.tap(0.984, 0.138); time.sleep(1); look(s); ray_drag(s, (128, 128, 25.6), (160, 128, 25.6)); b = s.selected(); s.shot(f"{s.out}/{s.headset}-assembly.png", step=1)
+    a = s.selected(); s.controllers(); s.face(); s.tap(TOOL["Assembly view"], 0.138); time.sleep(1); look(s); ray_drag(s, (128, 128, 25.6), (160, 128, 25.6)); b = s.selected(); s.shot(f"{s.out}/{s.headset}-assembly.png", step=1)
     check(b[0] - a[0] > 15 and b[2] == a[2], f"dragging in the assembly view did not move it: {b}"); s.controllers(); s.face(); s.tap(0.375, 0.138); time.sleep(0.8); look(s)
     if not any(s.selected()): tap_at(s, (128, 128, 25.6))
     s.becomes(a, 0.01, "the object's place on the plate"); s.undo(); time.sleep(0.4)
     if not any(s.selected()): look(s); tap_at(s, (128, 128, 25.6))
-    s.becomes(a, 0.01, "the object after undo"); s.controllers(); s.face(); drag_panel(s, (0.55, 0.138), (0.95, 0.138))
+    s.becomes(a, 0.01, "the object after undo"); s.controllers(); s.face()
 
 
 def section(s):
@@ -541,6 +573,14 @@ def everything(s): edit(s, "select all"); return s.selected()
 
 
 def size(b): return [round(b[k + 3] - b[k], 2) for k in range(3)]
+
+
+def shortcuts(s):
+    """A real keyboard: Delete removes the selected object, Ctrl+Z brings it back, Esc deselects; in a field the keys type."""
+    s.controllers(); s.face(); a = s.selected(); key = lambda *k: (s.adb("shell", "input", "keycombination" if len(k) > 1 else "keyevent", *k), time.sleep(0.5))
+    key("KEYCODE_FORWARD_DEL"); s.wait(lambda: not any(s.selected()), 5, "the deleted object"); key("KEYCODE_CTRL_LEFT", "KEYCODE_Z"); s.wait(lambda: any(s.selected()) or s.log().count("selected from") > 1, 5, "the object back")
+    if not any(s.selected()): look(s); tap_at(s, (128, 128, 25.6)); s.controllers(); s.face()
+    s.becomes(a, 0.01, "the object after Ctrl+Z"); key("KEYCODE_ESCAPE"); s.wait(lambda: not any(s.selected()), 5, "nothing selected after Esc"); look(s); tap_at(s, (128, 128, 25.6)); s.becomes(a, 0.01, "the object selected again"); s.controllers(); s.face()
 
 
 def objects(s):
@@ -703,9 +743,9 @@ def two_nozzles(s):
 class FakePrinter:
     """tests/fake_printer.py on this computer; the simulated headset reaches it as 127.0.0.1. Never a real printer."""
     FILES = 18990
-    def __init__(self, s):
-        self.s, self.dir = s, tempfile.mkdtemp(); self.p = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_printer.py"), self.dir, str(self.FILES)], stdout=subprocess.PIPE, text=True)
-        mqtt, ftps, self.control = map(int, self.p.stdout.readline().split()); self.ports = {8883: mqtt, 990: ftps, self.FILES: self.FILES}
+    def __init__(self, s, *serial):
+        self.s, self.dir = s, tempfile.mkdtemp(); self.p = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_printer.py"), self.dir, str(self.FILES), *serial], stdout=subprocess.PIPE, text=True)
+        mqtt, ftps, self.control, camera = map(int, self.p.stdout.readline().split()); self.ports = {8883: mqtt, 990: ftps, 6000: camera, self.FILES: self.FILES}
         for there, here in self.ports.items(): s.adb("reverse", f"tcp:{there}", f"tcp:{here}")
     def __call__(self, line):
         with socket.create_connection(("127.0.0.1", self.control), 5) as c: f = c.makefile("rw"); f.write(line + "\n"); f.flush(); return f.readline().strip()
@@ -715,26 +755,54 @@ class FakePrinter:
         self.p.kill(); self.p.wait(); shutil.rmtree(self.dir)
 
 
+def typed(s, at, keys, names):
+    """Types into the field at that place of the window."""
+    n = s.log().count("keyboard for"); s.tap(*at); s.wait(lambda: s.log().count("keyboard for") > n, 5, "the keyboard"); s.at("R", (0.2, 1.5, -0.4)); s.head(0, 1.6, -0.2); s.frames(4); type_keys(s, keys, [*names, "OK"]); time.sleep(0.6); s.controllers(); s.face()
+
+
+def yes(s):
+    at = s.green((0.35, 0.35, 0.7, 0.75)); check(at, "no question"); s.tap(*at); time.sleep(0.8)
+
+
+def says(p, state, **more): p("report " + json.dumps({"print": {"command": "push_status", "msg": 1, "gcode_state": state, "subtask_name": "Cube", "mc_percent": 12, "mc_remaining_time": 21, "layer_num": 15, "total_layer_num": 128, **more}})); time.sleep(0.8)
+
+
 def printer(s):
     """A Bambu printer in the local network, played by tests/fake_printer.py: a wrong code is told, the right one connects; nothing is sent or started before the confirmation, and then
     once, with the file that was sent; a cancel after the upload still counts; pausing, going on, stopping, and what the printer refuses."""
     with FakePrinter(s) as p:
-        s.start(); cube(s); device = lambda: (s.controllers(), s.face(), s.tap(0.31, 0.081), time.sleep(0.8)); commands = lambda: [j["print"]["command"] for j in json.loads(p("got")) if "print" in j]; files = lambda: json.loads(p("files")); PRINT, NOW, PLATE = (0.965, 0.081), (0.665, 0.688), (0.313, 0.475)
-        def typed(at, keys, text): n = s.log().count("keyboard for"); s.tap(*at); s.wait(lambda: s.log().count("keyboard for") > n, 5, "the keyboard"); s.at("R", (0.2, 1.5, -0.4)); s.head(0, 1.6, -0.2); s.frames(4); type_keys(s, keys, [*text, "OK"]); time.sleep(0.6); s.controllers(); s.face()
-        def connect(code): s.tap(0.27, 0.35); time.sleep(1.5); s.tap(0.247, 0.432); typed((0.46, 0.495), LETTERS, code); s.tap(0.30, 0.555)
-        def says(state, **more): p("report " + json.dumps({"print": {"command": "push_status", "msg": 1, "gcode_state": state, "subtask_name": "Cube", "mc_percent": 12, "mc_remaining_time": 21, "layer_num": 15, "total_layer_num": 128, **more}})); time.sleep(0.8)
-        def yes(): at = s.green((0.35, 0.4, 0.7, 0.75)); check(at, "no question"); s.tap(*at); time.sleep(0.8)
-        device(); typed((0.46, 0.29), NUMBERS, "127.0.0.1"); connect("1111"); s.wait(lambda: "printer Failed" in s.log(), 10, "the refused code"); s.panel_shot(f"{s.out}/{s.headset}-printer-code.png", step=2)
-        s.tap(0.38, 0.281); time.sleep(0.8); connect("12345678"); s.wait(lambda: "printer reports" in s.log(), 10, "the printer's status"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-printer.png", step=2)
+        s.start(); cube(s); device = lambda: (s.controllers(), s.face(), s.tap(0.31, 0.081), time.sleep(0.8)); commands = lambda: [j["print"]["command"] for j in json.loads(p("got")) if "print" in j]; files = lambda: json.loads(p("files")); PRINT, NOW, PLATE, CANCEL, PAUSE, STOP = (0.965, 0.081), (0.665, 0.688), (0.313, 0.475), (0.047, 0.782), (0.045, 0.834), (0.124, 0.834)
+        def connect(code): s.tap(0.27, 0.334); time.sleep(1.5); s.tap(0.247, 0.4165); typed(s, (0.46, 0.4795), LETTERS, code); s.tap(0.30, 0.5395)
+        device(); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); connect("1111"); s.wait(lambda: "printer Failed" in s.log(), 10, "the refused code"); s.panel_shot(f"{s.out}/{s.headset}-printer-code.png", step=2)
+        s.tap(0.378, 0.15); time.sleep(0.8); connect("12345678"); s.wait(lambda: "printer reports" in s.log(), 10, "the printer's status"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-printer.png", step=2)
         k = s.log().count("a print of"); s.tap(0.805, 0.081); s.wait(lambda: s.log().count("a print of") > k, 60, "the print"); s.controllers(); s.face(); s.tap(0.857, 0.081); time.sleep(0.8); s.tap(0.865, 0.14); time.sleep(1); s.panel_shot(f"{s.out}/{s.headset}-print-question.png", step=2)
         s.tap(*NOW); time.sleep(1); check(not files() and not commands(), "sent without the confirmation of the plate")
-        s.tap(*PLATE); s.tap(*NOW); s.wait(files, 20, "the file"); check(not commands(), "started at once"); time.sleep(0.8); s.tap(0.262, 0.438); time.sleep(6); check(not commands(), "started after a cancel")
+        s.tap(*PLATE); s.tap(*NOW); s.wait(files, 20, "the file"); check(not commands(), "started at once"); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-sending.png", step=2); s.tap(*CANCEL); time.sleep(6); check(not commands(), "started after a cancel")
         s.tap(*PRINT); time.sleep(1); s.tap(*PLATE); s.tap(*NOW); s.wait(commands, 30, "the start"); j = json.loads(p("got"))[-1]["print"]; name = j["file"]; check(j["command"] == "project_file" and j["ams_mapping"] == [0] and j["use_ams"] and j["param"] in json.loads(p("inside"))[name], f"the start: {j}")
-        says("RUNNING"); s.panel_shot(f"{s.out}/{s.headset}-printing.png", step=2); s.tap(0.26, 0.498); time.sleep(0.8); check(commands() == ["project_file", "pause"], f"pause: {commands()}")
-        says("PAUSE"); s.tap(0.26, 0.498); time.sleep(0.8); check(len(commands()) == 2, "it goes on without a question"); yes(); check(commands()[2:] == ["resume"], f"going on: {commands()}")
-        says("RUNNING"); s.tap(0.34, 0.498); time.sleep(0.8); check(len(commands()) == 3, "stopped without a question"); yes(); check(commands()[3:] == ["stop"], f"the stop: {commands()}")
-        before = s.picture_of((0.2, 0.45, 0.8, 0.65)); p('report {"print":{"command":"stop","sequence_id":"9","result":"FAIL","reason":"not now"}}'); time.sleep(0.8); check(s.changed(before, (0.2, 0.45, 0.8, 0.65)) > 0.002, "a refusal is not shown")
-        says("FAILED"); check(len(commands()) == 4, f"more than was asked for: {commands()}"); log = s.adb("logcat", "-d"); check("12345678" not in log and "FAKE00A" not in log, "the code or the serial number is in the log")
+        says(p, "RUNNING"); s.panel_shot(f"{s.out}/{s.headset}-printing.png", step=2); s.tap(*PAUSE); time.sleep(0.8); check(commands() == ["project_file", "pause"], f"pause: {commands()}")
+        says(p, "PAUSE"); s.tap(*PAUSE); time.sleep(0.8); check(len(commands()) == 2, "it goes on without a question"); yes(s); check(commands()[2:] == ["resume"], f"going on: {commands()}")
+        says(p, "RUNNING"); s.tap(*STOP); time.sleep(0.8); check(len(commands()) == 3, "stopped without a question"); yes(s); check(commands()[3:] == ["stop"], f"the stop: {commands()}")
+        before = s.picture_of((0, 0.7, 0.5, 1)); p('report {"print":{"command":"stop","sequence_id":"9","result":"FAIL","reason":"not now"}}'); time.sleep(0.8); check(s.changed(before, (0, 0.7, 0.5, 1)) > 0.002, "a refusal is not shown")
+        says(p, "FAILED"); check(len(commands()) == 4, f"more than was asked for: {commands()}"); log = s.adb("logcat", "-d"); check("12345678" not in log and "FAKE00A" not in log, "the code or the serial number is in the log")
+    s.start(); cube(s)
+
+
+def control(s):
+    """The Device tab as on the desktop: the camera's picture, and the printer's light, fans, heat, axes and filament. What heats or moves asks first; what the printer must not do now is not sent."""
+    with FakePrinter(s, "03900A000000001") as p:
+        p("live on"); s.start(); sent = lambda: [(j["system"]["led_mode"] if "system" in j else j["print"].get("param") or f'{j["print"]["command"]} {j["print"]["target"]}').strip() for j in json.loads(p("got"))]
+        def press(*at): s.tap(*at); time.sleep(0.8)
+        def now(n, what, last=None): got = sent(); check(len(got) == n and (last is None or last in got[-1]), f"{what}: {got}")
+        LAMP, NOZZLE, FAN, HOME, X10, FEED, SLOT, LOAD = (0.953, 0.151), (0.72, 0.2134), (0.809, 0.3217), (0.9143, 0.3355), (0.959, 0.312), (0.689, 0.569), (0.566, 0.76), (0.561, 0.8716)
+        s.controllers(); s.face(); press(0.31, 0.081); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); press(0.27, 0.334); time.sleep(0.7); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785)
+        s.wait(lambda: "camera picture 640 x 360" in s.log(), 15, "the camera's picture"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-device.png", step=1); now(0, "sent without being asked")
+        press(*LAMP); now(1, "the light", "off"); press(*FAN); now(2, "the fan", "M106 P1 S26")
+        press(*X10); now(2, "moved without a question"); yes(s); now(2, "moved before the axes were homed"); press(*HOME); now(3, "homing", "G28"); press(*X10); now(4, "the X axis", "G1 X10.0 F3000"); press(*FEED); now(4, "fed with a cold nozzle")
+        typed(s, NOZZLE, NUMBERS, ["CLEAR", *"400"]); now(4, "too hot"); typed(s, NOZZLE, NUMBERS, ["CLEAR", *"220"]); now(4, "heated without a question"); s.panel_shot(f"{s.out}/{s.headset}-device-question.png", step=1); yes(s); now(5, "the nozzle", "M104 S220")
+        press(*FEED); now(6, "the extruder", "G0 E10.0"); press(*SLOT); press(*LOAD); now(6, "loaded without a question"); yes(s); now(7, "loading", "ams_change_filament 0"); s.panel_shot(f"{s.out}/{s.headset}-device-after.png", step=1)
+        says(p, "RUNNING"); s.panel_shot(f"{s.out}/{s.headset}-device-printing.png", step=1)
+        for at in (HOME, X10, FEED, LOAD): press(*at)
+        now(7, "moved during a print"); check("12345678" not in (log := s.adb("logcat", "-d")) and "03900A" not in log, "the code or the serial number is in the log")
     s.start(); cube(s)
 
 
@@ -824,7 +892,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, objects, plates, svg, slicing, cancel, outdated, two_nozzles, printer, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, toolbar, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, svg, slicing, cancel, outdated, two_nozzles, printer, control, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
 
 
 def main():

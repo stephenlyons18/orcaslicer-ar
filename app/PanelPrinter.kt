@@ -64,6 +64,13 @@ object Bambu {
     @JvmStatic private external fun order(serial: String, what: ByteArray): ByteArray
     fun order(p: SavedPrinter, act: String, job: JSONObject = JSONObject()): String = JSONObject(String(order(p.serial, JSONObject(job.toString()).put("act", act).toString().toByteArray()))).optString("text")
 
+    @JvmStatic external fun camera(host: String, serial: String, code: String, pins: Array<String>, roots: ByteArray)
+    @JvmStatic external fun cameraOff()
+    @JvmStatic private external fun abilities(serial: String): ByteArray
+    fun can(p: SavedPrinter) = JSONObject(String(abilities(p.serial)))
+    @Keep @JvmStatic fun onPicture(jpeg: ByteArray) = PrinterCamera.picture(jpeg)
+    @Keep @JvmStatic fun onCamera(error: ByteArray) = PrinterCamera.state(JSONObject(String(error)).optString("text"))
+
     enum class State { Off, Connecting, Connected, Waiting, Failed }
     var state by mutableStateOf(State.Off); private set
     var problem by mutableStateOf(""); private set
@@ -170,27 +177,33 @@ private suspend fun listen(ctx: Context, found: (Heard) -> Unit) = withContext(D
 @Composable
 fun PrinterPanel(app: AppState, profile: String) {
     val ctx = androidx.compose.ui.platform.LocalContext.current; val store = remember { PrinterStore(ctx) }
-    var saved by remember(profile) { mutableStateOf(store.get(profile)) }; var again by remember { mutableIntStateOf(0) }; var edit by remember(profile) { mutableStateOf(false) }
+    var saved by remember(profile) { mutableStateOf(store.get(profile)) }; var again by remember { mutableIntStateOf(0) }; var edit by remember(profile) { mutableStateOf(false) }; var forgetting by remember { mutableStateOf(false) }
     val p = saved
     // connected while its profile is chosen, also with another tab open (AppState outlives this screen)
     LaunchedEffect(profile, saved, again) {
         val code = p?.let { store.code(profile) }
         withContext(Dispatchers.IO) { if (p != null && code != null) Bambu.connect(p.host, p.serial, code, p.pins.toTypedArray()) else Bambu.disconnect() }
     }
-    Box(Modifier.fillMaxSize().background(desk().header).padding(24.dp).verticalScroll(rememberScrollState()), Alignment.TopCenter) {
-        Column(Modifier.width(720.dp).background(desk().panel, RoundedCornerShape(6.dp)).padding(20.dp), Arrangement.spacedBy(14.dp)) {
-            if (p == null || edit || store.code(profile) == null) Connect(profile, p) { q, code -> store.put(profile, q, code); saved = q; edit = false; again++ }
-            else Connected(p, { again++ }, { edit = true }) { store.forget(profile); saved = null }
-            if (p != null && !edit) PrintControls(p)
-            Sending.running?.let { j ->
-                Text("Sending ${j.name}", style = deskText(14, FontWeight.Bold))
-                LinearProgressIndicator(progress = { Sending.part }, Modifier.fillMaxWidth(), color = OrcaColors.accent); PanelButton("Cancel") { Sending.cancel() }
-            }
-            if (Printing.busy && Sending.running == null && !Printing.given) PanelButton("Cancel") { Sending.cancel() }
-            if (Sending.said.isNotEmpty()) Text(Sending.said, style = deskText(14))
-            if ((Sending.asked != null || Printing.asked != null) && p == null) Text("Connect to your printer first, then send the plate.", style = deskText(14, color = OrcaColors.warning))
+    val sending: @Composable ColumnScope.() -> Unit = {
+        Sending.running?.let { j ->
+            Text("Sending ${j.name}", style = deskText(14, FontWeight.Bold))
+            LinearProgressIndicator(progress = { Sending.part }, Modifier.fillMaxWidth(), color = OrcaColors.accent); PanelButton("Cancel") { Sending.cancel() }
+        }
+        if (Printing.busy && Sending.running == null && !Printing.given) PanelButton("Cancel") { Sending.cancel() }
+        if (Sending.said.isNotEmpty()) Text(Sending.said, style = deskText(14))
+        if ((Sending.asked != null || Printing.asked != null) && p == null) Text("Connect to your printer first, then send the plate.", style = deskText(14, color = OrcaColors.warning))
+    }
+    Box(Modifier.fillMaxSize().background(desk().header).padding(12.dp).verticalScroll(rememberScrollState()), Alignment.TopCenter) {
+        if (p == null || edit || store.code(profile) == null) Column(Modifier.width(720.dp).background(desk().panel, RoundedCornerShape(6.dp)).padding(20.dp), Arrangement.spacedBy(14.dp)) {
+            Connect(profile, p) { q, code -> store.put(profile, q, code); saved = q; edit = false; again++ }; sending()
+        } else DeviceView(p, { store.code(profile) }, sending) {
+            Bambu.status?.optString("firmware")?.takeIf { it.isNotEmpty() }?.let { Text(it, style = deskText(12, color = desk().textDim)) }
+            if (Bambu.state == Bambu.State.Failed || Bambu.state == Bambu.State.Off) PanelButton("Try again", primary = true) { again++ }
+            if (Bambu.state != Bambu.State.Connected) PanelButton("Change address or code") { edit = true }
+            PanelButton("Forget") { forgetting = true }
         }
     }
+    if (forgetting && p != null) DeskDialog("Forget ${p.name}?", { forgetting = false }, { forgetting = false; store.forget(profile); saved = null }, "Forget", "Cancel") { Text("Its address and access code are removed from this headset.", style = deskText(14)) }
     Printing.asked?.let { a -> if (p != null) PrintDialog(app, p, profile, a) { store.code(profile) } }
     val job = Sending.asked
     if (job != null && p != null) DeskDialog("Send to ${p.name}?", { Sending.asked = null }, {
@@ -243,52 +256,6 @@ private fun Connect(profile: String, old: SavedPrinter?, done: (SavedPrinter, St
         }
     }
     if (problem.isNotEmpty()) Text(problem, style = deskText(14, color = OrcaColors.warning))
-}
-
-@Composable
-private fun Connected(p: SavedPrinter, retry: () -> Unit, change: () -> Unit, forget: () -> Unit) {
-    val c = desk(); var asking by remember { mutableStateOf(false) }; val s = Bambu.status
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Text(p.name, Modifier.weight(1f), style = deskText(18, FontWeight.Bold))
-        PanelButton("Forget this printer") { asking = true }
-    }
-    Text(when (Bambu.state) {
-        Bambu.State.Connected -> "Connected"
-        Bambu.State.Connecting -> "Connecting to ${p.host}…"
-        Bambu.State.Waiting -> "The connection is lost; trying again. ${Bambu.problem}"
-        Bambu.State.Failed -> Bambu.problem
-        Bambu.State.Off -> "Not connected"
-    }, style = deskText(14, color = if (Bambu.state == Bambu.State.Connected || Bambu.state == Bambu.State.Connecting) c.textDim else OrcaColors.warning))
-    if (Bambu.state != Bambu.State.Connected) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (Bambu.state == Bambu.State.Failed || Bambu.state == Bambu.State.Off) PanelButton("Try again", primary = true, onClick = retry)
-        PanelButton("Change address or code", onClick = change)
-    }
-    if (s != null && s.optString("state").isNotEmpty()) {
-        val job = s.optString("job")
-        Text(when (s.optString("state")) { "RUNNING" -> "Printing"; "PAUSE" -> "Paused"; "FINISH" -> "Finished"; "FAILED" -> "Stopped"; "PREPARE" -> "Preparing"; "SLICING" -> "Slicing"; "IDLE" -> "Ready"; else -> s.optString("state") }
-            + if (job.isEmpty()) "" else ": $job", style = deskText(16, FontWeight.Bold))
-        if (s.optString("state") in setOf("RUNNING", "PAUSE", "PREPARE") && s.has("percent")) {
-            LinearProgressIndicator(progress = { (s.optDouble("percent") / 100).toFloat().coerceIn(0f, 1f) }, Modifier.fillMaxWidth(), color = OrcaColors.accent)
-            Text(listOfNotNull("${s.optInt("percent")} %", if (s.has("layer") && s.optInt("layers") > 0) "layer ${s.optInt("layer")} of ${s.optInt("layers")}" else null,
-                if (s.has("minutes_left")) s.optInt("minutes_left").let { if (it >= 60) "${it / 60} h ${it % 60} min left" else "$it min left" } else null).joinToString("   "), style = deskText(14))
-        }
-        fun heat(now: String, want: String) = if (!s.has(now)) null else "${s.optDouble(now).toInt()} °C" + if (s.optDouble(want, 0.0) > 0) " of ${s.optDouble(want).toInt()}" else ""
-        Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-            for ((label, value) in listOf("Nozzle" to heat("nozzle", "nozzle_target"), "Bed" to heat("bed", "bed_target"), "Chamber" to heat("chamber", ""), "Firmware" to s.optString("firmware").ifEmpty { null }))
-                if (value != null) Column { Text(label, style = deskText(12, color = c.textDim)); Text(value, style = deskText(14)) }
-        }
-        val trays = s.optJSONArray("trays") ?: JSONArray()
-        if (trays.length() > 0 || s.has("spool")) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            for (t in List(trays.length()) { trays.getJSONObject(it) } + listOfNotNull(s.optJSONObject("spool")?.takeIf { it.optString("type").isNotEmpty() }))
-                Row(Modifier.border(if (t.optInt("id") == s.optInt("tray_now", 255)) 2.dp else 1.dp, if (t.optInt("id") == s.optInt("tray_now", 255)) OrcaColors.accent else c.border, RoundedCornerShape(4.dp)).padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                    Box(Modifier.size(18.dp).background(rgba(t.optString("color")), CircleShape).border(1.dp, c.border, CircleShape))
-                    Text(t.optString("type").ifEmpty { "empty" }, style = deskText(13))
-                }
-        }
-        val hms = s.optJSONArray("hms") ?: JSONArray()
-        for (i in 0 until hms.length()) Text("The printer reports ${hms.getString(i)}: see its screen", style = deskText(14, color = OrcaColors.warning))
-    }
-    if (asking) DeskDialog("Forget ${p.name}?", { asking = false }, { asking = false; forget() }, "Forget", "Cancel") { Text("Its address and access code are removed from this headset.", style = deskText(14)) }
 }
 
 /** RRGGBBAA, as the printer writes it */

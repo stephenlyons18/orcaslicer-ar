@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
+#include "bambu_control.h"
 
 namespace bambu {
 
@@ -70,10 +71,11 @@ inline bool possible(Act a, const std::string& state) {
 }
 
 /** What the panel asks for, checked against the printer's last report: a reason it cannot be, or the line to send. The only way to a command.
- *  what: {"act": "start" | "check" | "pause" | "resume" | "stop", ...Job}; "check" gives the reason only. */
+ *  what: {"act": "start" | "check" | "pause" | "resume" | "stop", ...Job}; "check" gives the reason only; or a control() request. */
 struct Order { std::string why, line; };
-inline Order order(const nlohmann::json& what, const nlohmann::json& status, int sequence) try {
+inline Order order(const nlohmann::json& what, const nlohmann::json& status, int sequence, const std::string& model = "") try {
     const std::string wish = what.at("act");
+    if (isControl(wish)) { const Reply c = control(what, status, model, sequence); return {c.why, c.line}; }
     if (wish == "start" || wish == "check") {
         Job j; j.file = what.value("file", ""); j.title = what.value("title", ""); j.plate = what.at("plate"); 
         const auto& nozzles = what.at("nozzles");

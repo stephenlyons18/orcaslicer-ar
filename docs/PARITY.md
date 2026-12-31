@@ -21,6 +21,7 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Turn, move and zoom the view | native: a fist or grip closed at the bed carries it, two of them also turn and size it; real size, smaller and larger with buttons under the window | sim |
 | Select an object | native: tap it with the ray, or pinch at it | sim |
 | Context menu | native: B / Y at an object or the plate, or thumb and middle finger; a press that rests on the empty plate, and on an object with controllers that have no such button; the menu opens on the panel | sim |
+| The 3D toolbar: every button of it, undo, redo and the open tool's options | native: stands at the bed's front edge, by fingertip or ray; the same buttons as in the window | sim |
 | Move | native: pinch or trigger at the object or with the ray; one undo step | sim |
 | Scale, turn about the vertical | native: a second hand joins; size, percentage and angle are shown | sim |
 | Move, Rotate, Scale tools: handles, exact numbers | ray at the handles; numbers typed on the panel | sim |
@@ -70,7 +71,10 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | G-code preview, layer slider | native: the print stands on the plate; hold it to put its top layer there, by ray or by hand, layer by layer with the stick; the window's slider follows | sim |
 | The headset's own models of its controllers, when no camera shows the real ones | native, where the headset offers them; else our Touch models, or a dot | sim |
 | Calibration prints | panel | no |
-| Bambu printer in the local network: find it, connect, watch it (state, layer, time left, temperatures, spools) | panel, the Device tab | sim, with a simulated printer |
+| Bambu printer in the local network: find it, connect, watch it (state, stage, layer, time left, temperatures, fans, humidity, spools) | panel, the Device tab, laid out as on the desktop | sim, with a simulated printer |
+| Its camera | panel: P1 and A1 series; **missing:** the video stream of X1, P2S and H2 (the tab says so) | sim, with a simulated printer |
+| Its controls: light, fans, nozzle and bed temperature, print speed, axes and homing, extruder, AMS load and unload | panel; what heats or moves asks first, and is refused while it prints or is paused; **missing:** nozzle, axes and filament of printers with two nozzles | sim, with a simulated printer |
+| Printer parts, print and safety options, storage and time-lapse files, AMS slot settings, firmware, HMS texts | **missing** | |
 | Send the sliced plate to it | panel: "Send" in the menu of the export button | sim, with a simulated printer |
 | Start it, with the spool for each filament; pause, go on, stop | panel: "Print" in the same menu; a start needs a confirmation naming printer, plate and filaments; **missing:** printers with two nozzles (send the file, start it on their screen) | sim, with a simulated printer |
 | Other printers (OctoPrint, Klipper and so on) | panel | no |
@@ -78,7 +82,7 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 ## Smaller features, from the desktop's menus and screens
 
 Found by reading the desktop's and the app's source side by side (2026-12-29, B14). **no** here means: the app has the button and the
-engine's command, nobody has pressed it. The keyboard shortcuts named on the desktop's menus do not work in AR.
+engine's command, nobody has pressed it. A real keyboard's shortcuts work as on the desktop (sim: Delete, Ctrl+Z, Esc).
 
 ### Objects and plates
 
@@ -130,7 +134,7 @@ engine's command, nobody has pressed it. The keyboard shortcuts named on the des
 | Flushing volumes, purge mode | panel | no |
 | Colours of a textured model when it is imported | panel | no |
 | Preferences, language | panel; what belongs to a mouse, a window or the desktop's system is left out | no |
-| Create a filament of your own | **missing:** the wizard's button only closes the wizard | |
+| Create a filament of your own | panel: the wizard's button opens the filament settings, saved there under a new name; **missing:** the desktop's guided dialog | no |
 | Compare presets | **missing** | |
 | Which nozzle prints which filament, chosen by hand (filament grouping) | **missing:** the slicer chooses, or the project's own choice is kept | |
 
@@ -148,7 +152,7 @@ engine's command, nobody has pressed it. The keyboard shortcuts named on the des
 | Speed Dial, tip of the day, network test, troubleshooting, 3D benchmark, configuration folder, about | panel | no |
 | Keyboard shortcuts with a real keyboard | **missing:** the help lists them, but the headset's activity does not read the keys | |
 | Check for updates | panel, by hand only: it looks for the phone app this one is built from | no |
-| Design tab (the experimental CAD) | **missing:** Preferences shows its switch, which does nothing | |
+| Design tab (the experimental CAD) | **missing**; its switch is not shown in the Preferences | |
 | Bambu Cloud, the model mall, the Multi-device and Calibration tabs | **missing:** they need Bambu's network plug-in, which Android does not have | |
 | 3D mouse, several windows | **missing**; the hands and the room take their place | |
 
