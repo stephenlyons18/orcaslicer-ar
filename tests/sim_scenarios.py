@@ -926,7 +926,7 @@ class FakePrinter:
     FILES = 18990
     def __init__(self, s, *serial):
         self.s, self.dir = s, tempfile.mkdtemp(); self.p = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_printer.py"), self.dir, str(self.FILES), *serial], stdout=subprocess.PIPE, text=True)
-        mqtt, ftps, self.control, camera = map(int, self.p.stdout.readline().split()); self.ports = {8883: mqtt, 990: ftps, 6000: camera, self.FILES: self.FILES}
+        mqtt, ftps, self.control, camera, video = map(int, self.p.stdout.readline().split()); self.ports = {8883: mqtt, 990: ftps, 6000: camera, 322: video, self.FILES: self.FILES}
         for there, here in self.ports.items(): s.adb("reverse", f"tcp:{there}", f"tcp:{here}")
     def __call__(self, line):
         with socket.create_connection(("127.0.0.1", self.control), 5) as c: f = c.makefile("rw"); f.write(line + "\n"); f.flush(); return f.readline().strip()
@@ -984,6 +984,21 @@ def control(s):
         says(p, "RUNNING"); s.panel_shot(f"{s.out}/{s.headset}-device-printing.png", step=1)
         for at in (HOME, X10, FEED, LOAD): press(*at)
         now(7, "moved during a print"); check("12345678" not in (log := s.adb("logcat", "-d")) and "03900A" not in log, "the code or the serial number is in the log")
+    s.start(); cube(s)
+
+
+def camera(s):
+    """The video of an X1, P2S or H2: with Liveview off the tab says so and asks for nothing; on, the video runs in the tab; a drop is told and it comes back; another tab ends it; a code that the camera refuses is told."""
+    with FakePrinter(s, "03900A000000001") as p:
+        asked = lambda: [q[0].split(" ")[0] for q in json.loads(p("asked"))]; shown = lambda: s.log().count("camera picture 640 x 360"); place = lambda: next((t for t in s.texts() if t[4] == "Camera"), None)
+        s.start(); s.controllers(); s.face(); s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); s.tap(0.27, 0.334); time.sleep(1.5); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer")
+        says(p, "IDLE", ipcam={"ipcam_dev": "1", "rtsp_url": "disable"}); s.wait(lambda: s.has("LAN Only Liveview is off.*"), 10, "that Liveview is off"); s.panel_shot(f"{s.out}/{s.headset}-camera-off.png", step=2); check(not asked(), f"asked for a video that is off: {asked()}")
+        n = shown(); says(p, "IDLE", ipcam={"rtsp_url": "rtsps://127.0.0.1/streaming/live/1"}); s.wait(lambda: shown() > n, 20, "the video"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-camera-video.png", step=1)
+        l, t, r, b, _ = s.wait(place, 5, "the video's place"); row = s.picture_of((l, t + (b - t) * 0.9, r, t + (b - t) * 0.95))[:60]; bars = [row[10 * i + 5] > 128 for i in range(6)]; check(bars == [False, True, True, False, False, True], f"the clip's six colours: {row}")      # red, green, yellow, blue, magenta, cyan
+        a = s.picture_of((l, t, r, b)); s.wait(lambda: s.changed(a, (l, t, r, b)) > 0.005, 10, "movement in the video")
+        n = shown(); p("drop_video"); s.wait(lambda: s.has("The camera's picture is interrupted.") or shown() > n, 10, "a word about the drop"); s.wait(lambda: shown() > n, 20, "the video again")
+        s.choose("Prepare"); s.wait(lambda: asked()[-1] == "TEARDOWN", 10, "the end of the video with another tab open"); p("code 87654321"); s.controllers(); s.face(); s.tap(0.31, 0.081); s.wait(lambda: s.has("The camera does not accept this access code.*"), 15, "the refused code"); s.panel_shot(f"{s.out}/{s.headset}-camera-code.png", step=2)
+        check(set(asked()) <= {"OPTIONS", "DESCRIBE", "SETUP", "PLAY", "GET_PARAMETER", "TEARDOWN"} and not json.loads(p("got")), f"more than the video was asked for: {asked()} {p('got')}"); log = s.adb("logcat", "-d"); check("12345678" not in log and "03900A" not in log and "12345678" not in p("asked"), "the code or the serial number is in the log, or readable in a request")
     s.start(); cube(s)
 
 
@@ -1132,7 +1147,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, presets, filaments, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, warnings, ams, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, presets, filaments, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, camera, warnings, ams, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
 
 
 def main():
