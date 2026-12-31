@@ -13,20 +13,49 @@ namespace bambu {
 
 /** A filament of the project and where the printer takes it from. */
 struct Feed {
-    static constexpr int Holder = 254;           // the spool beside the printer, without an AMS
+    static constexpr int Holder = 254;           // the spool beside the printer, without an AMS; with two nozzles the right one's
+    static constexpr int Left = 253;             // the left nozzle's
     bool used = true;                            // by the plate that is printed
     std::string type;                            // "PLA", as in the profile
     int tray = -1;                               // unit * 4 + slot, or Holder
+    int side = 0;                                // the nozzle it was sliced for: 1 left, 2 right (Orca's filament_map); 0 not told
+    int hardness = 0;                            // what the nozzle needs for it
+    bool holder() const { return tray == Holder || tray == Left; }
 };
+
+/** A nozzle of a printer with two, as the plate was sliced for it. */
+struct Side { double diameter = 0; std::string flow; };
 
 struct Job {
     std::string file;                            // its name on the printer's storage, from upload()
     std::string title;
     int plate = 1;                               // counted from 1
     double nozzle = 0.4;                         // what it was sliced for
+    std::vector<Side> sides;                     // of a printer with two nozzles: left, right
+    nlohmann::json hardness;                     // of the nozzles, by type
     std::vector<Feed> feeds;                     // every filament of the project, in its order
     bool leveling = true, flow = false, vibration = false, timelapse = false;
 };
+
+/** Whether the two nozzles are the ones the plate was sliced for: SelectMachineDialog::CheckErrorExtruderNozzleWithSlicing and is_nozzle_hrc_matched, for the nozzles that print. */
+inline std::string refuseNozzles(const Job& job, const nlohmann::json& s) {
+    const nlohmann::json none = nlohmann::json::array(), has = s.value("nozzles", none);
+    if (has.size() != 2 || s.value("nozzle_reading", false) || !s.value("nozzle_flows", false)) return "The printer does not say which nozzles it has.";
+    for (size_t i = 0; i < job.feeds.size(); ++i) {
+        const Feed& f = job.feeds[i]; if (!f.used) continue;
+        const std::string which = "Filament " + std::to_string(i + 1) + " (" + f.type + ")"; if (f.side != 1 && f.side != 2) return which + ": the slice does not say which nozzle prints it.";
+        const std::string name = f.side == 1 ? "left nozzle" : "right nozzle"; const Side& want = job.sides[f.side - 1]; const int id = 2 - f.side; nlohmann::json n;      // the printer counts from the right
+        for (const auto& x : has) if (x.value("id", -1) == id) n = x;
+        const std::string flow = n.is_object() ? n.value("flow", "") : "", type = n.is_object() ? n.value("type", "") : ""; const double d = n.is_object() ? n.value("diameter", 0.0) : 0;
+        if (flow.empty() || type.empty() || d <= 0) return "The printer does not say what its " + name + " is.";
+        if (((int)n.value("stat", 0.0) >> 1 & 3) != 0) return "The printer reports a problem with its " + name + ".";
+        if (flow != want.flow) return "The plate is sliced for a " + name + " with " + want.flow + ", the printer has " + flow + ".";
+        if (std::fabs(d - want.diameter) > 0.001) { char b[120]; std::snprintf(b, sizeof b, "The plate is sliced for a %.1f mm %s, the printer has a %.1f mm one.", want.diameter, name.c_str(), d); return b; }
+        if (!job.hardness.is_object() || !job.hardness.contains(type)) return "It is not known how hard the " + name + " is.";
+        if (std::abs(f.hardness) > std::abs((int)job.hardness.at(type))) return which + " needs a harder nozzle than the " + name + " (" + type + ").";
+    }
+    return "";
+}
 
 /** Why this job cannot be started now, for the user; empty: it can. s: Status::summary(). Anything not known is a reason, not a guess. */
 inline std::string refuse(const Job& job, const nlohmann::json& s) {
@@ -34,33 +63,43 @@ inline std::string refuse(const Job& job, const nlohmann::json& s) {
     if (state.empty()) return "The printer has not said yet what it is doing.";
     if (state != "IDLE" && state != "FINISH" && state != "FAILED") return "The printer is busy.";
     if (s.value("error", 0.0) != 0) return "The printer reports an error. Look at its screen first.";
-    const std::string nozzle = s.value("nozzle_diameter", ""); const double has = std::strtod(nozzle.c_str(), nullptr);
-    if (has <= 0) return "The printer does not say which nozzle it has.";
-    if (std::fabs(has - job.nozzle) > 0.001) { char b[120]; std::snprintf(b, sizeof b, "The plate is sliced for a %.1f mm nozzle, the printer has a %.1f mm one.", job.nozzle, has); return b; }
+    const bool two = !job.sides.empty(); const std::string nozzle = s.value("nozzle_diameter", ""); const double has = std::strtod(nozzle.c_str(), nullptr);
+    if (two) { if (std::string why = refuseNozzles(job, s); !why.empty()) return why; }
+    else if (has <= 0) return "The printer does not say which nozzle it has.";
+    else if (std::fabs(has - job.nozzle) > 0.001) { char b[120]; std::snprintf(b, sizeof b, "The plate is sliced for a %.1f mm nozzle, the printer has a %.1f mm one.", job.nozzle, has); return b; }
     if (job.file.empty() || job.plate < 1) return "Nothing was sent to the printer yet.";
-    bool any = false, ams = false, holder = false;
+    bool any = false, ams[2] = {}, holder[2] = {};
     for (size_t i = 0; i < job.feeds.size(); ++i) {
         const Feed& f = job.feeds[i]; if (!f.used) continue;
-        any = true; const std::string which = "Filament " + std::to_string(i + 1) + " (" + f.type + ")"; nlohmann::json tray;
-        if (f.tray == Feed::Holder) { holder = true; tray = s.value("spool", nlohmann::json::object()); }
-        else { ams = true; for (const auto& t : s.value("trays", nlohmann::json::array())) if (t.value("id", -1) == f.tray) tray = t; }
-        if (!((f.tray >= 0 && f.tray < 16) || (f.tray >= 128 && f.tray < 136) || f.tray == Feed::Holder) || (f.tray != Feed::Holder && tray.is_null())) return which + " has no spool chosen.";
+        any = true; const std::string which = "Filament " + std::to_string(i + 1) + " (" + f.type + ")"; nlohmann::json tray; const int left = two && f.side == 1;
+        if (f.holder()) { holder[left] = true; tray = s.value(f.tray == Feed::Left ? "spool_left" : "spool", nlohmann::json::object()); }
+        else { ams[left] = true; for (const auto& t : s.value("trays", nlohmann::json::array())) if (t.value("id", -1) == f.tray) tray = t; }
+        if (!((f.tray >= 0 && f.tray < 16) || (f.tray >= 128 && f.tray < 136) || f.tray == Feed::Holder || (two && f.tray == Feed::Left)) || (!f.holder() && tray.is_null())) return which + " has no spool chosen.";
+        if (two && !f.holder() && !tray.value("bound", false)) return which + ": the printer does not say which nozzle this AMS leads to.";
+        if (two && (f.holder() ? f.tray == Feed::Left : tray.value("nozzle", -1) == 1) != (left == 1)) return which + ": the chosen spool does not lead to the " + (left ? "left" : "right") + " nozzle, for which it was sliced.";
         const std::string type = tray.is_object() ? tray.value("type", "") : "";
-        if (type.empty() && f.tray != Feed::Holder) return which + ": the chosen slot is empty.";
+        if (type.empty() && !f.holder()) return which + ": the chosen slot is empty.";
         // the holder's spool is often not entered on the printer: then the confirmation's words have to do
         if (!type.empty() && type != f.type) return which + ": the chosen spool is " + type + ".";
     }
     if (!any) return "The plate uses no filament.";
-    if (ams && holder) return "A print takes its filament from the AMS or from the spool holder, not from both.";
+    if (two) { if ((ams[0] && holder[0]) || (ams[1] && holder[1])) return "A nozzle takes its filament from the AMS or from its spool holder, not from both."; }
+    else if (ams[0] && holder[0]) return "A print takes its filament from the AMS or from the spool holder, not from both.";
     return "";
 }
 
 inline std::string start(const Job& job, int sequence) {
-    nlohmann::json map = nlohmann::json::array(); bool ams = false;
-    for (const Feed& f : job.feeds) { const bool slot = f.used && f.tray >= 0 && f.tray != Feed::Holder; map.push_back(slot ? f.tray : -1); ams = ams || slot; }
-    return nlohmann::json{{"print", {{"command", "project_file"}, {"sequence_id", std::to_string(sequence)}, {"param", "Metadata/plate_" + std::to_string(job.plate) + ".gcode"},
+    nlohmann::json map = nlohmann::json::array(), map2 = nlohmann::json::array(); bool ams = false;
+    for (const Feed& f : job.feeds) {
+        const bool slot = f.used && f.tray >= 0 && !f.holder(); map.push_back(slot ? f.tray : -1); ams = ams || slot;
+        const int unit = !f.used ? 255 : f.tray == Feed::Left ? 254 : f.tray == Feed::Holder ? 255 : f.tray >= 128 ? f.tray : f.tray / 4, place = !f.used ? 255 : f.holder() || f.tray >= 128 ? 0 : f.tray % 4;
+        map2.push_back({{"ams_id", unit}, {"slot_id", place}});
+    }
+    nlohmann::json j = {{"print", {{"command", "project_file"}, {"sequence_id", std::to_string(sequence)}, {"param", "Metadata/plate_" + std::to_string(job.plate) + ".gcode"},
         {"url", "ftp:///" + job.file}, {"file", job.file}, {"subtask_name", job.title}, {"project_id", "0"}, {"profile_id", "0"}, {"task_id", "0"}, {"subtask_id", "0"}, {"bed_type", "auto"},
-        {"bed_leveling", job.leveling}, {"flow_cali", job.flow}, {"vibration_cali", job.vibration}, {"layer_inspect", false}, {"timelapse", job.timelapse}, {"use_ams", ams}, {"ams_mapping", map}}}}.dump();
+        {"bed_leveling", job.leveling}, {"flow_cali", job.flow}, {"vibration_cali", job.vibration}, {"layer_inspect", false}, {"timelapse", job.timelapse}, {"use_ams", ams}, {"ams_mapping", map}}}};
+    if (!job.sides.empty()) j["print"]["ams_mapping2"] = map2;             // which spool holder is only in there
+    return j.dump();
 }
 
 enum class Act { Pause, Resume, Stop };
@@ -101,10 +140,15 @@ inline Order order(const nlohmann::json& what, const nlohmann::json& status, int
     if (wish == "start" || wish == "check") {
         Job j; j.file = what.value("file", ""); j.title = what.value("title", ""); j.plate = what.at("plate"); 
         const auto& nozzles = what.at("nozzles");
-        if (nozzles.size() != 1) return {"A print on a printer with several nozzles cannot be started from here yet. Send it, and start it on the printer's screen.", ""};
-        j.nozzle = nozzles.at(0);
+        // two nozzles: only where all of it is known. Not with a nozzle rack or a Filament Track Switch, whose assignment the printer works out itself, nor with two kinds of flow in one nozzle
+        static const std::vector<std::string> Two = {"Bambu Lab H2D", "Bambu Lab H2D Pro", "Bambu Lab X2D"}; const auto flows = what.value("flows", std::vector<std::string>());
+        const bool plain = std::all_of(flows.begin(), flows.end(), [](const std::string& f) { return f == "Standard" || f == "High Flow" || f == "TPU High Flow" || f == "E3D High Flow"; });
+        const bool two = nozzles.size() == 2 && flows.size() == 2 && plain && std::find(Two.begin(), Two.end(), model) != Two.end() && what.value("extruders", std::vector<int>()) == std::vector<int>{1, 0} && what.contains("switch") && what["switch"] == false && !status.value("rack", false) && !status.value("track_switch", false);
+        if (nozzles.size() != 1 && !two) return {"A print on a printer with several nozzles cannot be started from here yet. Send it, and start it on the printer's screen.", ""};
+        if (nozzles.size() == 1 && status.value("nozzles", nlohmann::json::array()).size() > 1) return {"The plate is sliced for one nozzle, the printer has several.", ""};
+        j.nozzle = nozzles.at(0); if (two) { for (int i : {0, 1}) j.sides.push_back({nozzles.at(i), flows[i]}); j.hardness = what.value("hardness", nlohmann::json::object()); }
         j.leveling = what.value("leveling", true); j.flow = what.value("flow", false); j.vibration = what.value("vibration", false); j.timelapse = what.value("timelapse", false);
-        for (const auto& f : what.at("feeds")) j.feeds.push_back({f.at("used"), f.at("type"), f.value("tray", -1)});
+        for (const auto& f : what.at("feeds")) j.feeds.push_back({f.at("used"), f.at("type"), f.value("tray", -1), f.value("side", 0), two ? f.at("hardness").get<int>() : 0});
         if (wish == "check" && j.file.empty()) j.file = "-";                                  // it is sent after the check
         if (std::string why = refuse(j, status); !why.empty()) return {why, ""};
         return {"", wish == "start" ? start(j, sequence) : ""};

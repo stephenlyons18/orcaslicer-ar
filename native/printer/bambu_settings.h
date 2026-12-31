@@ -39,7 +39,9 @@ inline Order slotOrder(const nlohmann::json& what, const nlohmann::json& s, cons
     if (!beside && !t.value("there", false)) return {"This slot is empty."};
     if (t.value("tagged", false)) return {"The printer reads this spool's tag itself, so it cannot be set."};
     if (s.value("changing", false)) return {"The printer is changing the filament."};
-    const std::string nozzle = s.value("nozzle_diameter", ""); const double across = std::strtod(nozzle.c_str(), nullptr); if (across <= 0) return {"The printer does not say which nozzle it has."};
+    const std::string nozzle = s.value("nozzle_diameter", ""); double across = std::strtod(nozzle.c_str(), nullptr);
+    for (const json& x : s.value("nozzles", json::array())) if (x.value("id", -1) == (id == 253 ? 1 : id == 254 ? 0 : t.value("nozzle", 0)) && x.value("diameter", 0.0) > 0) across = x["diameter"];      // of the nozzle it leads to
+    if (across <= 0) return {"The printer does not say which nozzle it has."};
 
     const int ams = beside ? id + 1 : id < 128 ? id / 4 : id, slot = beside || id >= 128 ? 0 : id % 4;      // the holder is 255 to the printer, that of the left nozzle 254
     json set = {{"command", "ams_filament_setting"}, {"ams_id", ams}, {"slot_id", slot}, {"tray_id", beside ? 254 : slot}};

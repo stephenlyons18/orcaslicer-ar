@@ -58,7 +58,7 @@ public:
             const std::string about = str(unit, "info"), full = str(ams, "tray_exist_bits"); const int id = (int)num(unit, "id", 0), kind = about.empty() ? 1 : bits(about, 0, 4); int feeds = about.empty() ? 0 : bits(about, 8, 4);
             if (feeds == 14) { if (!bits(str(state, "aux"), 29)) continue; feeds = 0; }      // not set up yet: the desktop does not show it either; behind a Filament Track Switch it feeds both
             for (const json& x : *t) if (x.is_object()) {
-                const int i = (int)num(x, "id", 0); json y = tray(x, slot(id, i)); y["nozzle"] = feeds;
+                const int i = (int)num(x, "id", 0); json y = tray(x, slot(id, i)); y["nozzle"] = feeds; if (!about.empty()) y["bound"] = true;      // the unit says so itself
                 y["there"] = kind < 4 && id < 128 ? bits(full, id * 4 + i) == 1 : id >= 128 && bits(full, 16 + id - 128) == 1; r["trays"].push_back(y);
             }
         }

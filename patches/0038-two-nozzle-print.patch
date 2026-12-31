@@ -1,0 +1,30 @@
+diff --git a/mobile/core/src/Device.cpp b/mobile/core/src/Device.cpp
+index 6562902..c9daa46 100644
+--- a/mobile/core/src/Device.cpp
++++ b/mobile/core/src/Device.cpp
+@@ -225,14 +225,23 @@ static json bambu_job(const json &a)
+     const std::vector<std::string> types = strings("filament_type"), colours = strings("filament_colour"), names = strings("filament_settings_id");
+     const std::vector<unsigned int> used = ps.print->extruders(true);
+     json feeds = json::array();
++    // for a printer with two nozzles: which one prints the filament (1 the left, 2 the right), and what it asks of it; SelectMachineDialog reads the same
++    const std::vector<int> sides = ps.print->get_filament_maps();
+     for (size_t i = 0; i < types.size(); ++i)
+         feeds.push_back({{"used", std::find(used.begin(), used.end(), unsigned(i)) != used.end()}, {"type", types[i]},
+-                         {"colour", i < colours.size() ? colours[i] : ""}, {"name", i < names.size() ? names[i] : ""}});
++                         {"colour", i < colours.size() ? colours[i] : ""}, {"name", i < names.size() ? names[i] : ""},
++                         {"side", i < sides.size() ? sides[i] : 0}, {"hardness", Core::get().preset_bundle->get_required_hrc_by_filament_type(types[i])}});
+     json nozzles = json::array();
+     if (const auto *o = c.option<ConfigOptionFloats>("nozzle_diameter")) for (double d : o->values) nozzles.push_back(d);
++    json flows = json::array(), extruders = json::array(), hardness;
++    if (const auto *o = dynamic_cast<const ConfigOptionEnumsGeneric *>(c.option("nozzle_volume_type"))) for (int v : o->values) flows.push_back(get_nozzle_volume_type_string(NozzleVolumeType(v)));
++    if (const auto *o = c.option<ConfigOptionInts>("physical_extruder_map")) for (int v : o->values) extruders.push_back(v);
++    for (const auto &[name, type] : {std::pair<const char *, NozzleType>{"Hardened Steel", ntHardenedSteel}, {"Stainless Steel", ntStainlessSteel}, {"Tungsten Carbide", ntTungstenCarbide}, {"Brass", ntBrass}, {"E3D", ntE3D}})
++        hardness[name] = Print::get_hrc_by_nozzle_type(type);
++    const auto *track = c.option<ConfigOptionBool>("has_filament_switcher");
+     const auto &def = print_config_def.options.at("curr_bed_type");
+     const size_t bed = size_t(ps.print->config().curr_bed_type.value) - 1;   // btDefault has no label
+-    return {{"feeds", feeds}, {"nozzles", nozzles}, {"bed", bed < def.enum_labels.size() ? _u8L(def.enum_labels[bed]) : ""}, {"model", c.opt_string("printer_model")},
++    return {{"feeds", feeds}, {"nozzles", nozzles}, {"flows", flows}, {"extruders", extruders}, {"hardness", hardness}, {"switch", track && track->value}, {"bed", bed < def.enum_labels.size() ? _u8L(def.enum_labels[bed]) : ""}, {"model", c.opt_string("printer_model")},
+             {"time", ps.result.print_statistics.modes[0].time}, {"weight", ps.print->print_statistics().total_weight}};
+ }
+ 
