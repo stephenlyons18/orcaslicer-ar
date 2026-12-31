@@ -769,8 +769,8 @@ def frame(s):
     ray_drag(s, ends[0], tuple(far)); s.wait(lambda: s.selected()[5] > 0, 5, "the smaller frame's selection"); c = s.selected(); check(c[3 + wide] - c[wide] < 27, f"it only touched one of them: {c}"); near(s.settled(), p, 0.0005, "the bed meanwhile")
     if "hands" not in LACKS.get(s.headset, ()):                      # the same with a bare hand; its place follows from the head, so from a step back: close up it would be at the bed
         s.controllers(); s.face(); s.choose("#check_on"); clear(); s.controllers(); s.face(); s.choose("#check_off"); s.bare(); s.head(); s.at("L", (-0.5, 1.0, 0.1))
-        point = lambda q: s.aim("R", s.room(q)); point(ends[0]); s.frames(20); s.press("R", "pinch"); s.frames(6)
-        for i in range(1, 13): point([u + (v - u) * i / 12 for u, v in zip(*ends)]); s.frames(2)
+        point = lambda q: s.aim("R", s.room(q)); point(ends[0]); s.frames(20); s.press("R", "pinch")                                        # (a press that rests 0.7 s would open the menu)
+        for i in range(3, 13): point([u + (v - u) * i / 12 for u, v in zip(*ends)]); s.frames(2)
         s.frames(20); s.release("R", "pinch"); s.wait(lambda: s.selected()[5] > 0, 5, "the frame of a bare hand"); near(s.selected(), b, 0.01, "both objects, by hand"); near(s.settled(), p, 0.0005, "the bed, by hand")
     s.controllers(); s.face(); s.choose("#check_on"); s.start(); cube(s)
 
