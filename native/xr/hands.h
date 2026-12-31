@@ -2,9 +2,8 @@
 //
 //   pinch (thumb + index) ......... trigger: touch the UI / the app's 3D view, tap = click, pinch + move = drag
 //   pinch (thumb + middle) ........ B / Y: the view's context menu (a right click)
-//   fist (held 0.3 s) ............. grip: grab and move the model / a window / the build plate (two fists: scale + turn)
-//   both hands pinching ........... pinch to zoom: scale and turn the model between the hands
-//   left palm towards you + pinch . menu (Quest's own menu gesture)
+//   fist (every finger closed) .... grip: at the bed it holds the bed (two fists: turn + resize), at an object the object
+//   left palm towards you + pinch . held 0.7 s: everything back in front of you
 //   index finger on a window ...... touches it directly (poke), as on a touch screen
 #pragma once
 #include "xmath.h"
@@ -22,12 +21,34 @@ enum HandJoint {
     kHandJoints = 26
 };
 
-struct HandInput;
+struct HandInput {
+    bool active = false;        // pose tracked this frame
+    Pose aim, grip;             // world (stage) space, scale 1; aim points down -Z
+    float select = 0;           // trigger value 0..1
+    float squeeze = 0;          // grip value 0..1 (0 on controllers without one)
+    float stickX = 0, stickY = 0;
+    bool menu = false;          // menu / A / X button
+    bool menuHeld = false;      // it has been held long enough already (the hand gesture times itself)
+    bool context = false;       // B / Y button: the view's context menu
+    bool noContext = false;     // this controller has no such button
+    bool noGrip = false;        // nor a grip: at the bed its trigger holds the bed
+    // a tracked hand (no controller in it): its joints (world; radius in m), the rest read from them (handGestures)
+    bool hand = false;
+    Pose joints[kHandJoints]; float radii[kHandJoints] = {};
+    bool runtimeAim = false;    // aim and pinch strengths from the runtime (XR_FB_hand_tracking_aim)
+    float pinchIndex = 0, pinchMiddle = 0; bool menuGesture = false, systemGesture = false;
+    /** The system's own pinch and grasp for this hand (XR_EXT_hand_interaction: what the headset's own UI uses). */
+    bool sysGestures = false; float sysPinch = 0, sysGrasp = 0;
+    bool noRay = false;         // no ray shown or used (the palm turned to the eyes: the menu gesture)
+    bool steady = true;         // the hand is seen, not guessed (no gesture starts on a guess)
+    float closing = 0;          // how near thumb and index are to a pinch, 0..1
+    bool poke = false;          // the index finger is at a window, touching it directly (set by Interaction; no ray shown)
+};
 
 /** Gesture state of one hand between frames (hysteresis, the smoothed ray). */
 struct HandGestures {
     bool pinch = false, middle = false, fist = false, palmUp = false, init = false;
-    float fistT = 0;            // how long the hand has been closed without pinching
+    float fistT = 0, pinchT = 0, middleT = 0, menuT = 0;   // how long each has been about to change; the menu gesture: held
     V3 dir{0, 0, -1};
 };
 

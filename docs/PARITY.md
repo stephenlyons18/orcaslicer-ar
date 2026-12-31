@@ -18,7 +18,7 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | ------- | ----- | ------ |
 | Switch between room and window | the bar under the window, or the button in it; remembered | sim |
 | Printer's bed, plate icons, build volume | native: solid, true size | sim |
-| Turn, move and zoom the view | native: fist or grip holds the plate, two of them turn and (FIT VIEW) size it | sim |
+| Turn, move and zoom the view | native: a fist or grip closed at the bed carries it, two of them also turn and size it; real size, smaller and larger with buttons under the window | sim |
 | Select an object | native: tap it with the ray, or pinch at it | sim |
 | Context menu | native: B / Y at an object or the plate, or thumb and middle finger; a press that rests on the empty plate, and on an object with controllers that have no such button; the menu opens on the panel | sim |
 | Move | native: pinch or trigger at the object or with the ray; one undo step | sim |

@@ -126,7 +126,7 @@ class Sim:
         self.shot(path, 0, step, box); W, H = self.picture[:2]; self.crop = (int(box[0] * W), int(box[1] * H), int(box[2] * W), int(box[3] * H))
 
     def tap(self, u, v, hand="R", i=0, what="trigger"):
-        self.aim(hand, self.window(u, v, i)); self.frames(4); self.click(hand, what); self.frames(3)
+        self.aim(hand, self.window(u, v, i)); self.frames(14 if what == "pinch" else 4); self.click(hand, what); self.frames(3)      # (a bare hand's ray is steadied: it settles within 0.2 s)
 
     def green(self, box=(0, 0, 1, 1), i=0, least=300):
         """The middle of the largest patch of Orca's green in a part of the panel, or None. Buttons are found by it: they move."""

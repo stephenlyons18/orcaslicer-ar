@@ -1,24 +1,23 @@
 // What the user does in XR, independent of OpenXR: hands in, model / panel poses, highlights and callbacks out. The OpenXR
 // session (xr_session) and the headset-free preview both feed it HandInput every frame.
 //
-//   ray on the UI panel:  trigger = touch (tap, drag)   grip = move the panel (with sheets: that window)
-//                         thumbstick up/down = scroll
+//   ray on the UI panel:  trigger = touch (tap, drag)   thumbstick up/down = scroll
+//   bar on top of it:     trigger, grip, pinch or fist held there moves that window; nothing else does
 //   ray on the model:     trigger click = pick the face / edge (into the document's selection)
-//                         grip, or trigger held = grab: the model follows the hand (move + rotate)
-//   both hands grabbing:  scale and turn the model between the hands
-//   thumbstick (not on the panel): up/down scales, left/right turns the model
-//   menu / A / X:         onMenu (the app shows / recentres the panel, or switches documents)
+//   a hand at the bed:    grip or fist closed there carries it, both hands also turn and resize it (hold.h). Closed anywhere
+//                         else it does nothing, and the thumbstick and the ray never move the bed
+//   menu / A / X, held:   onMenu (the app shows / recentres the panel, or switches documents)
 //
 // With `host` on (OrcaSlicer XR) the scene is the app's own: it draws it for each eye and says where a ray hits it.
 // With `onViewport` set the space around the panel is the app's 3D view: the trigger anywhere off the panel
 // is a finger on that view (tap, drag, double tap) and pointing is a hovering mouse, so every tool of the app (picking,
-// the sketcher, Draft points, drag arrows) works on the model in the room; the grip moves the model,
+// the sketcher, Draft points, drag arrows) works on the model in the room;
 // B / Y opens the view's context menu. The app sends back what its view draws: preselection, overlay, the sketch.
-//   scale badge (under the panel): shows the model's scale; its button switches true size (1 mm = 1 mm) on / off
+//   holding (hold.h): the bed moves only while a grip or fist that closed at it holds it; the window only by the bar on top
+//   badge (under the panel): the bed's size, smaller / real size / larger
 //   hands (no controllers): see hands.h; pinch = trigger, fist = grip, an index finger touches the windows directly
 //   build plate: a tabletop on the model's ground plane (FreeCAD's XY plane) around its origin, with a grid and the axes;
-//                the model stands on it. Its rim is a handle: grip on the rim picks the table up and carries it (it
-//                turns with your wrist and stays level), trigger on the rim slides it along where the ray points
+//                the model stands on it
 #pragma once
 #include <functional>
 #include <map>
@@ -26,31 +25,12 @@
 #include <vector>
 #include "gltf_model.h"
 #include "hands.h"
+#include "hold.h"
 #include "renderer.h"
 #include "scene.h"
 #include "xmath.h"
 
 namespace oxr {
-
-struct HandInput {
-    bool active = false;        // pose tracked this frame
-    Pose aim, grip;             // world (stage) space, scale 1; aim points down -Z
-    float select = 0;           // trigger value 0..1
-    float squeeze = 0;          // grip value 0..1 (0 on controllers without one)
-    float stickX = 0, stickY = 0;
-    bool menu = false;          // menu / A / X button
-    bool context = false;       // B / Y button: the view's context menu
-    bool noContext = false;     // this controller has no such button
-    // a tracked hand (no controller in it): its joints (world; radius in m), the rest read from them (handGestures)
-    bool hand = false;
-    Pose joints[kHandJoints]; float radii[kHandJoints] = {};
-    bool runtimeAim = false;    // aim and pinch strengths from the runtime (XR_FB_hand_tracking_aim)
-    float pinchIndex = 0, pinchMiddle = 0; bool menuGesture = false, systemGesture = false;
-    /** The system's own pinch and grasp for this hand (XR_EXT_hand_interaction: what the headset's own UI uses). */
-    bool sysGestures = false; float sysPinch = 0, sysGrasp = 0;
-    bool noRay = false;         // no ray shown or used (the palm turned to the eyes: the menu gesture)
-    bool poke = false;          // the index finger is at a window, touching it directly (set by Interaction; no ray shown)
-};
 
 /** One part of the UI image shown as its own flat surface: the pixel rectangle (x y w h) at a pose relative to the panel,
  *  `pxPerM` pixels per metre. */
@@ -121,13 +101,15 @@ public:
     std::function<void()> onMenu;
     /** A short vibration of a held controller: something was pressed, taken or let go (strength 0..1). Never for bare hands. */
     std::function<void(int hand, float strength, float seconds)> onHaptic;
-    /** True size: the model at its real size, 1 mm = 1 mm. Scaling gestures then only move and turn it (free scaling
-     *  outside this mode snaps to 1:1 on the way through). Toggled by the scale badge under the panel. */
-    bool trueScale = false;
-    void setTrueScale(bool on);
+    /** The bed at its real size, 1 mm = 1 mm. */
+    bool realSize() const { return std::fabs(model.scale / 0.001f - 1) < 0.005f; }
+    /** The view of the bed resized about its middle, where it stands: a step smaller (-1) or larger (1), or real size (0). */
+    void resize(int step);
     /** The model moves so that its point `to` is where `from` was. */
-    void recentre(V3 from, V3 to) { model.pos = model.pos + apply(model, from) - apply(model, to); fitPose.pos = fitPose.pos + apply(fitPose, from) - apply(fitPose, to); }
-    bool grabbing() const { return grab[0].on || grab[1].on; }
+    void recentre(V3 from, V3 to) { model.pos = model.pos + apply(model, from) - apply(model, to); }
+    bool grabbing() const { return bedHold.holding(); }
+    /** May a grip at one of the app's objects take hold of it, as a pinch does? (Not while a tool would use the press.) */
+    std::function<bool()> gripTakes;
     float floorY = 0;            // world height of the floor (0 in stage space)
     /** Passthrough (the headset's cameras: your room behind the model and the UI). `passthroughAvailable` is set by the
      *  session; the badge's PASSTHROUGH button switches `passthrough`. */
@@ -136,14 +118,15 @@ public:
     bool touchModel[2] = {false, false};
     /** Draws the headset's own model of what this hand holds; false: it has none now. */
     std::function<bool(Renderer&, int hand, const M4& vp, V3 eye)> deviceModel;
-    /** "1:1", "1:4.2", "3:1": world size : real size. */
+    /** "1:1", or the size of the bed in the room in percent of the real one. */
     std::string scaleText() const;
     /** Shows how high the printer can print, as an outline over its bed; the badge's VOLUME button. */
     bool volume = true;
     /** The app's view is edited in its window, as on a screen, instead of in the room: nothing stands there meanwhile. The
      *  badge asks with onEditInWindow; the app sets this. */
     bool inWindow = false; std::function<void(bool)> onEditInWindow;
-    /** Centre of a badge button (world), for scripted tests: 0 TRUE SIZE / FIT VIEW, 1 PASSTHROUGH, 2 VOLUME, 3 EDIT IN WINDOW / ROOM. */
+    /** Centre of a badge button (world), for scripted tests: 0 REAL SIZE, 1 PASSTHROUGH, 2 VOLUME, 3 EDIT IN WINDOW / ROOM,
+     *  4 smaller, 5 larger. */
     V3 badgeButton(int b = 0) const;
     // ---- the app's 3D view (see the top)
     std::function<void(int action, V3 o, V3 d, float depthMm)> onViewport;   // 0 press 1 drag 2 release 3 hover 4 leave 5 cancel; model mm
@@ -216,11 +199,15 @@ private:
     bool pokeAt(V3 tip, float* depth, Pose* aim) const;
     void handInput(HandInput hands[2], float dt);
     void feel(const HandInput hands[2], int hand, float strength) { if (onHaptic && !hands[hand].hand) onHaptic(hand, strength, 0.012f); }
-    bool pinchZoom = false;
     GltfModel handModel[2], ctrlModel[2];
-    struct Grab { bool on = false; Pose handStart, objStart; float t = 0; V3 aimStart; bool panel = false, plate = false; bool slide = false; V3 slideStart; int sheet = -1; };
-    Grab grab[2];
-    bool twoHand = false; float twoDist = 0; Pose twoModel; V3 twoMid, twoDir;
+    BedHold bedHold; WindowHold windowHold; SteadyAim steadyAim[2]; Button gripButton[2]; V3 pinchAt[2];
+    bool atBed(V3 p, bool edgeOnly = false) const;      // world. edgeOnly: not over or under its middle (controllers whose trigger also works on the objects there)
+    bool bedHot = false, barHot = false;      // a hand could take it now
+    bool gripPress[2] = {false, false};       // this grip is an object's press
+    float menuT[2] = {0, 0}; bool menuDone[2] = {false, false};
+    /** The bar over the window's top edge. */
+    Pose barPose() const; float barWidth() const; bool barRay(const Pose& aim, float* t) const; bool atBar(V3 p) const;
+    void drawBar(Renderer& r, const M4& vp); GLuint barTex[2] = {0, 0};
     bool offWindows[2] = {false, false};      // where the trigger was pressed
     bool seen[2] = {false, false}, stale[2] = {false, false};   // stale: it came (back) into view already pressed: no new press
     bool prevTrig[2] = {false, false}, prevSqueeze[2] = {false, false}, prevMenu[2] = {false, false};
@@ -228,7 +215,6 @@ private:
     float secondX = 0, secondY = 0; int secondSheet = -1;
     int hoverHand = -1; float hoverX = 0, hoverY = 0;
     float triggerT[2] = {0, 0}; V3 triggerStart[2]; bool triggerOnModel[2] = {false, false};
-    Pose fitPose; bool fitSaved = false;
     bool placedEmpty = false; Pose placeHead;  // placed before the document had a shape: size it again when it gets one      // the pose to return to when true size is switched off
     V3 viewer{0, 1.6f, 0};
     bool triggerOnBadge[2] = {false, false}; int badgeHot = -1;    // the badge button pointed at, as badgeButton
@@ -239,11 +225,9 @@ private:
     float depthMm(int hand, const Pose& aim) const;
     GLuint badgeTex = 0; std::string badgeDrawn;
     Pose badgePose() const;
-    float lowestY() const;
-    struct Target { bool panel = false, badge = false, rim = false, keys = false; float ku = 0, kv = 0; float t = 1e30f; float px = 0, py = 0; int sheet = -1; ElemRef elem; V3 point; };
-    std::map<int, GLuint> plateTexs; bool rimHot = false;    // plate textures by cell count (and highlight)
+    struct Target { bool panel = false, badge = false, bar = false, keys = false; float ku = 0, kv = 0; float t = 1e30f; float px = 0, py = 0; int sheet = -1; ElemRef elem; V3 point; };
+    std::map<int, GLuint> plateTexs;         // plate textures by cell count
     Pose platePose() const;
-    bool rimRay(const Pose& aim, float* t) const;
     Target target[2];
     HandInput last[2];
     Target aimAt(const Pose& aim) const;
