@@ -121,17 +121,19 @@ private fun Check(on: Boolean, label: String, change: (Boolean) -> Unit) = Row(h
 
 /** Pause at once; going on and stopping only after a question that names the printer and what it prints. */
 @Composable
-internal fun PrintControls(p: SavedPrinter) {
+internal fun PrintControls(p: SavedPrinter, code: () -> String?) {
     val s = Bambu.status ?: return; val state = s.optString("state"); var asking by remember { mutableStateOf("") }; var problem by remember(state) { mutableStateOf("") }
     val job = s.optString("job").ifEmpty { "this print" }
     if (state in setOf("RUNNING", "PAUSE", "PREPARE", "SLICING")) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (state == "RUNNING") PanelButton("Pause") { problem = Bambu.order(p, "pause") }
         if (state == "PAUSE") PanelButton("Go on") { asking = "resume" }
         PanelButton("Stop the print") { asking = "stop" }
+        if (s.optBoolean("can_skip") && state in setOf("RUNNING", "PAUSE")) PanelButton("Skip objects") { asking = "skip" }
     }
     val refused = s.optString("refused"); if (refused.isNotEmpty()) Text("${p.name} refuses: $refused", style = deskText(14, color = OrcaColors.warning))
     if (problem.isNotEmpty()) Text(problem, style = deskText(14, color = OrcaColors.warning))
-    if (asking.isNotEmpty()) DeskDialog(if (asking == "stop") "Stop $job on ${p.name}?" else "Go on with $job on ${p.name}?", { asking = "" }, { problem = Bambu.order(p, asking); asking = "" }, if (asking == "stop") "Stop it" else "Go on", "Cancel") {
+    if (asking == "skip") SkipDialog(p, code) { asking = "" }
+    else if (asking.isNotEmpty()) DeskDialog(if (asking == "stop") "Stop $job on ${p.name}?" else "Go on with $job on ${p.name}?", { asking = "" }, { problem = Bambu.order(p, asking); asking = "" }, if (asking == "stop") "Stop it" else "Go on", "Cancel") {
         Text(if (asking == "stop") "A stopped print cannot be continued." else "The printer heats up again and moves.", style = deskText(14))
     }
 }

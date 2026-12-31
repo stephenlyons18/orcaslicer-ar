@@ -78,6 +78,7 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Printer parts, print and safety options, storage and time-lapse files, AMS slot settings, firmware, HMS texts | **missing** | |
 | Send the sliced plate to it | panel: "Send" in the menu of the export button | sim, with a simulated printer |
 | Start it, with the spool for each filament; pause, go on, stop | panel: "Print" in the same menu; a start needs a confirmation naming printer, plate and filaments; **missing:** printers with two nozzles (send the file, start it on their screen) | sim, with a simulated printer |
+| Skip objects during a print | panel: "Skip objects" on the Device tab, chosen in the plate's picture or the list, read from the printed file on the printer; asks with the printer's and the objects' names; the last object cannot be skipped | sim, with a simulated printer |
 | Other printers (OctoPrint, Klipper and so on) | panel | no |
 
 ## Smaller features, from the desktop's menus and screens

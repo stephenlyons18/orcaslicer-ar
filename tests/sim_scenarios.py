@@ -961,6 +961,21 @@ def control(s):
     s.start(); cube(s)
 
 
+def skip(s):
+    """One of two objects is left out of a running print: read back from the file the app itself sent. Nothing is skipped before the question, and a skipped one stays skipped."""
+    with FakePrinter(s, "03900A000000001") as p:
+        s.start(); cube(s); s.choose("#instance_add"); time.sleep(0.5); s.choose("#toolbar_arrange", "Arrange"); time.sleep(1.5); sent = lambda: [j["print"] for j in json.loads(p("got")) if "print" in j]
+        s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); s.tap(0.27, 0.334); time.sleep(1.5); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer")
+        k = s.log().count("a print of"); s.choose("Slice plate"); s.wait(lambda: s.log().count("a print of") > k, 60, "the print"); s.controllers(); s.face(); s.tap(0.857, 0.081); time.sleep(0.8); s.tap(0.865, 0.14); time.sleep(1); s.tap(0.313, 0.475); s.tap(0.665, 0.688)
+        s.wait(sent, 30, "the start"); job = sent()[0]["subtask_name"]; p("live on"); s.choose("Device")
+        says(p, "RUNNING", subtask_name=job); check(not s.has("Skip objects"), "offered on a printer that cannot skip"); says(p, "RUNNING", subtask_name=job, fun="2000000000000", plate_idx=1); s.choose("Skip objects"); s.wait(lambda: s.has("*(1)") and s.has("*(2)"), 15, "both objects of the file")
+        s.panel_shot(f"{s.out}/{s.headset}-skip.png", step=1); s.choose("Skip…"); check(s.has("Choose an object first.") and len(sent()) == 1, "nothing was chosen"); s.choose("*(2)"); s.panel_shot(f"{s.out}/{s.headset}-skip-chosen.png", step=1); s.choose("Skip…"); check(len(sent()) == 1, "skipped without a question")
+        s.panel_shot(f"{s.out}/{s.headset}-skip-question.png", step=1); s.choose("Cancel"); check(len(sent()) == 1, "skipped after a cancel"); s.choose("Skip…", "Skip"); time.sleep(0.8); check(len(sent()) == 2 and sent()[1]["command"] == "skip_objects" and len(sent()[1]["obj_list"]) == 1, f"the order: {sent()[1:]}")
+        s.choose("Skip objects"); s.wait(lambda: s.has("*(2): skipped"), 15, "the skipped one"); s.panel_shot(f"{s.out}/{s.headset}-skip-after.png", step=1); s.choose("*(1)", "Skip…"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-skip-last.png", step=1); s.choose("Skip"); s.wait(lambda: s.has("Nothing would be left to print*"), 5, "the refusal of the last one"); check(len(sent()) == 2, f"more than was asked for: {sent()[2:]}")
+        log = s.adb("logcat", "-d"); check("12345678" not in log and "03900A" not in log, "the code or the serial number is in the log")
+    s.start(); cube(s)
+
+
 def ams(s):
     """What the printer has loaded becomes the project's filaments, after a look at the list. Without a connected printer it says so."""
     with FakePrinter(s, "03900A000000001") as p:
@@ -1065,7 +1080,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, ams, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, skip, ams, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
 
 
 def main():

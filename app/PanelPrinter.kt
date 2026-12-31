@@ -64,6 +64,7 @@ object Bambu {
     @JvmStatic private external fun order(serial: String, what: ByteArray): ByteArray
     fun order(p: SavedPrinter, act: String, job: JSONObject = JSONObject()): String = JSONObject(String(order(p.serial, JSONObject(job.toString()).put("act", act).toString().toByteArray()))).optString("text")
 
+    @JvmStatic external fun printed(host: String, serial: String, code: String, pins: Array<String>, to: String): ByteArray
     @JvmStatic external fun camera(host: String, serial: String, code: String, pins: Array<String>, roots: ByteArray)
     @JvmStatic external fun cameraOff()
     @JvmStatic private external fun abilities(serial: String): ByteArray

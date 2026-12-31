@@ -76,6 +76,7 @@ class Printer:
         if m and m[4]: return {"bed_target_temper": int(m[5]), "bed_temper": int(m[5])}
         if m and m[1] == "4": return {"nozzle_target_temper": int(m[3]), "nozzle_temper": int(m[3])}
         if m: return {{"1": "cooling_fan_speed", "2": "big_fan1_speed", "3": "big_fan2_speed"}[m[2]]: str(-(-int(m[3]) * 15 // 255))}
+        if j.get("print", {}).get("command") == "skip_objects": return {"s_obj": j["print"]["obj_list"]}
         if j.get("print", {}).get("command") == "ams_change_filament": return {"ams": {"tray_now": str(j["print"]["target"])}}
 
     @staticmethod
@@ -130,6 +131,11 @@ class Printer:
                         if self.cut and len(data) > 100000: d.close(); s.close(); return
                     self.files[a] = data; say("226 done")
                     # some printers never answer the end of the data connection: neither does this one
+                elif c == "RETR":
+                    if a not in self.files: say("550 no"); listener.close(); continue
+                    say("150 go"); d, _ = listener.accept(); listener.close(); d = context.wrap_socket(d, server_side=True)
+                    if not d.session_reused: say("522 SSL connection failed: session reuse required"); d.close(); continue
+                    d.sendall(self.files[a][:100000] if self.cut else self.files[a]); d.close(); say("226 done")
                 elif c == "SIZE": say(f"213 {len(self.files[a])}" if a in self.files else "550 no")
                 elif c == "DELE": self.files.pop(a, None); say("250 gone")
                 elif c == "QUIT": say("221 bye"); return
@@ -171,6 +177,7 @@ class Printer:
             elif c == "got": r = json.dumps(self.got)
             elif c == "files": r = json.dumps({k: [len(v), hashlib.md5(v).hexdigest()] for k, v in self.files.items()})
             elif c == "inside": r = json.dumps({k: zipfile.ZipFile(io.BytesIO(v)).namelist() for k, v in self.files.items() if k.endswith(".3mf")})
+            elif c == "copy": k, _, n = a.partition(" "); self.files[n] = self.files[k]; r = "ok"
             elif c == "logins": r = json.dumps(self.logins)
             elif c == "resumed": r = str(self.resumed)
             else: r = "what?"
