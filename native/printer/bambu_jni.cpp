@@ -72,8 +72,8 @@ FN(void, cameraOff)(JNIEnv*, jclass) { std::unique_ptr<bambu::Camera> old; { std
 /** bambu::order() to the printer with this serial and no other: {"text": why not, or empty} */
 FN(jbyteArray, order)(JNIEnv* e, jclass, jstring serial, jbyteArray what) {
     static std::atomic<int> sequence{1000}; json s = json::object(); const std::string who = text(e, serial); { std::lock_guard<std::mutex> l(gSeenLock); if (gSeenOf == who) s = gSeen; }
-    bambu::Order o = bambu::order(json::parse(text(e, what), nullptr, false), s, ++sequence, bambu::modelOf(who));
-    if (o.why.empty() && !o.line.empty()) { std::lock_guard<std::mutex> l(gLock); if (!gLink || gLink->serial() != who || !gLink->send(o.line)) o.why = "The connection to the printer is lost. Nothing was started or stopped."; }
+    bambu::Order o = bambu::order(json::parse(text(e, what), nullptr, false), s, sequence += 2, bambu::modelOf(who));
+    if (o.why.empty() && !o.line.empty()) { std::lock_guard<std::mutex> l(gLock); if (!gLink || gLink->serial() != who || !bambu::give(*gLink, o)) o.why = "The connection to the printer is lost. Nothing was started or stopped."; }
     return bytes(e, json{{"text", o.why}});
 }
 FN(jbyteArray, upload)(JNIEnv* e, jclass, jstring host, jstring serial, jstring code, jobjectArray pins, jstring file, jbyteArray name, jobject progress) {

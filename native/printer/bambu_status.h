@@ -9,6 +9,15 @@
 
 namespace bambu {
 
+/** n bits of a hexadecimal text of any length, counted from its end: how the newer reports carry their flags (Orca's DevUtil::get_flag_bits). */
+inline int bits(const std::string& hex, int from, int n = 1) {
+    int r = 0; for (int i = 0; i < n; ++i) {
+        const int at = (int)hex.size() - 1 - (from + i) / 4; if (at < 0) break;
+        const char c = hex[(size_t)at]; const int v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : 0; r |= (v >> (from + i) % 4 & 1) << i;
+    }
+    return r;
+}
+
 class Status {
 public:
     using json = nlohmann::json;
@@ -45,9 +54,25 @@ public:
         r["trays"] = json::array();
         const json ams = obj(state, "ams"); if (auto u = ams.find("ams"); u != ams.end() && u->is_array()) for (const json& unit : *u) {
             const auto t = unit.is_object() ? unit.find("tray") : unit.end(); if (!unit.is_object() || t == unit.end() || !t->is_array()) continue;
-            for (const json& x : *t) if (x.is_object()) r["trays"].push_back(tray(x, slot((int)num(unit, "id", 0), (int)num(x, "id", 0))));
+            // Orca's DevFilaSystemParser: what the unit is and which nozzle it feeds (0 the right or only one, 1 the left), and which slots hold something
+            const std::string about = str(unit, "info"), full = str(ams, "tray_exist_bits"); const int id = (int)num(unit, "id", 0), kind = about.empty() ? 1 : bits(about, 0, 4); int feeds = about.empty() ? 0 : bits(about, 8, 4);
+            if (feeds == 14) { if (!bits(str(state, "aux"), 29)) continue; feeds = 0; }      // not set up yet: the desktop does not show it either; behind a Filament Track Switch it feeds both
+            for (const json& x : *t) if (x.is_object()) {
+                const int i = (int)num(x, "id", 0); json y = tray(x, slot(id, i)); y["nozzle"] = feeds;
+                y["there"] = kind < 4 && id < 128 ? bits(full, id * 4 + i) == 1 : id >= 128 && bits(full, 16 + id - 128) == 1; r["trays"].push_back(y);
+            }
         }
-        if (auto v = state.find("vt_tray"); v != state.end() && v->is_object()) r["spool"] = tray(*v, 254);
+        // the spools beside the printer: one, or one for each nozzle (255 the right, 254 the left one)
+        if (auto v = state.find("vir_slot"); v != state.end() && v->is_array()) { for (const json& x : *v) if (x.is_object()) { if (num(x, "id", 0) == 255) r["spool"] = tray(x, 254); else if (num(x, "id", 0) == 254) r["spool_left"] = tray(x, 253); } }
+        else if (auto o = state.find("vt_tray"); o != state.end() && o->is_object()) r["spool"] = tray(*o, 254);
+        // for the printer's windows (bambu_settings.h): the flags as they came
+        json& raw = r["raw"] = json::object(); for (const char* k : {"cfg", "fun", "fun2", "aux", "stat"}) if (state.contains(k)) raw[k] = str(state, k);
+        for (const char* k : {"flag3", "home_flag", "cali_version"}) if (state.contains(k)) raw[k] = (long long)num(state, k, -1);
+        r["nozzles"] = nozzles(); if (const json z = obj(obj(state, "device"), "nozzle"); z.contains("state")) r["nozzle_reading"] = ((int)num(z, "state", 0) & 15) == 1;
+        const auto flag = [&](const char* k, int bit) { return raw.contains(k) && bits(raw[k], bit) == 1; }; const bool np = raw.contains("cfg") && raw.contains("fun") && raw.contains("aux") && raw.contains("stat");
+        r["nozzle_flows"] = np || raw.contains("flag3"); r["rack"] = np && flag("fun", 60); r["track_switch"] = flag("aux", 29);      // H2C's nozzle rack; the Filament Track Switch
+        // may the user's own filaments go into a slot (Orca's is_support_user_preset)
+        const auto own = state.find("support_user_preset"); r["user_presets"] = np ? flag("fun", 11) : own != state.end() && own->is_boolean() ? own->get<bool>() : ((long long)num(state, "home_flag", 0) >> 22 & 1) == 1;
         // the control part of the panel. Fans come as 0..15 (Orca: DevFan)
         for (auto [from, to] : {std::pair{"cooling_fan_speed", "fan_part"}, {"big_fan1_speed", "fan_aux"}, {"big_fan2_speed", "fan_chamber"}})
             if (state.contains(from)) r[to] = (int)std::lround(std::floor(num(state, from, 0) / 1.5) * 10);
@@ -80,9 +105,30 @@ private:
         if (i->is_string()) { const std::string s = i->get<std::string>(); char* e = nullptr; const double v = std::strtod(s.c_str(), &e); return e != s.c_str() ? v : none; }
         return none;
     }
+    /** The nozzles in use, not those in a rack: 0 the right or only one, 1 the left (Orca's DevNozzleSystemParser, the newer report and the older one). */
+    json nozzles() const {
+        const auto one = [](int id, double across, const std::string& code) {
+            static const std::pair<const char*, const char*> old[] = {{"hardened_steel", "Hardened Steel"}, {"stainless_steel", "Stainless Steel"}, {"tungsten_carbide", "Tungsten Carbide"}, {"brass", "Brass"}, {"E3D", "E3D"}};
+            std::string type, flow = "Standard"; bool known = code == "undefine"; for (auto [k, v] : old) if (code == k) { type = v; known = true; }
+            if (!known && code.size() >= 4) {                      // "HS01": the flow and the material
+                const char f = code[1]; const std::string m = code.substr(2, 2); if (f == 'H' || f == 'E') flow = "High Flow"; else if (f == 'U') flow = "TPU High Flow"; else if (f == 'B') flow = "E3D High Flow";
+                type = m == "00" ? "Stainless Steel" : m == "01" ? "Hardened Steel" : m == "05" ? "Tungsten Carbide" : "";
+            } else if (code == "N/A") flow = "";
+            return json{{"id", id}, {"diameter", std::round(across * 10) / 10}, {"type", type}, {"flow", flow}};
+        };
+        json r = json::array(); const json z = obj(obj(state, "device"), "nozzle");
+        if (auto i = z.find("info"); i != z.end() && i->is_array()) {
+            for (const json& x : *i) if (x.is_object() && ((int)num(x, "id", 0) >> 4 & 15) != 1) { json n = one((int)num(x, "id", 0) & 15, num(x, "diameter", 0), str(x, "type")); n["stat"] = (int)num(x, "stat", 0); r.push_back(n); }
+        } else if (state.contains("nozzle_type") && state.contains("nozzle_diameter")) {
+            r.push_back(one(0, num(state, "nozzle_diameter", 0), str(state, "nozzle_type")));
+            if (state.contains("flag3") && ((int)num(state, "flag3", 0) >> 10 & 7) == 1) { r[0]["type"] = "E3D"; r[0]["flow"] = "High Flow"; }
+        }
+        return r;
+    }
     static json tray(const json& x, int id) {
         json t = {{"id", id}, {"type", str(x, "tray_type")}, {"color", str(x, "tray_color")}, {"filament", str(x, "tray_info_idx")}}; if (x.contains("remain")) t["remain"] = num(x, "remain", -1);
         for (auto [from, to] : {std::pair{"nozzle_temp_min", "temp_min"}, {"nozzle_temp_max", "temp_max"}}) if (x.contains(from)) t[to] = num(x, from, 0);
+        t["tagged"] = str(x, "tag_uid").find_first_not_of('0') != std::string::npos; if (x.contains("cali_idx")) t["cali"] = (int)num(x, "cali_idx", -1);      // Orca's IsBBL_Filament: read from the spool's tag
         return t;
     }
 };

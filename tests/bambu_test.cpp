@@ -72,6 +72,63 @@ static void controls() {
     CHECK(j["json_move"] == true && j["json_home"] == true && j["json_bed"] == false && j["trays"][0]["temp_max"] == 230 && j["ams"][0]["humidity"] == 4, "%s", j.dump().c_str());
 }
 
+/** A report that carries the state, as Status puts it together. */
+static json told(json more, json base = {{"gcode_state", "IDLE"}, {"nozzle_diameter", "0.4"}, {"nozzle_type", "stainless_steel"}}) { base.update({{"command", "push_status"}, {"msg", 0}}); base.update(more); Status s; s.report(json{{"print", base}}.dump()); return s.summary(); }
+static void refusal(const json& what, const json& s, const std::string& model, const char* part, int at) {
+    const Order o = order(what, s, 7, model); CHECK(o.line.empty() && o.then.empty() && o.why.find(part) != std::string::npos, "line %d: '%s', expected '%s'", at, o.why.c_str(), part);
+}
+#define NO(what, s, model, part) refusal(what, s, model, part, __LINE__)
+
+static void slots() {
+    const std::string p1s = "Bambu Lab P1S", x1c = "Bambu Lab X1 Carbon", h2d = "Bambu Lab H2D";
+    CHECK(bits("4100001000", 32) == 1 && bits("4100001000", 38) == 1 && bits("4100001000", 39) == 0 && bits("4100001000", 12) == 1 && bits("F1", 4, 4) == 15 && bits("", 3) == 0 && bits("80000000000000000000000000", 103) == 1, "bits of a long text");
+    const json ams = {{"tray_exist_bits", "1000b"}, {"ams", {{{"id", "0"}, {"tray", {{{"id", "0"}, {"tray_type", "PLA"}, {"tray_info_idx", "GFL99"}, {"tray_color", "00AE42FF"}, {"tag_uid", "0000000000000000"}, {"cali_idx", 42}}, {{"id", "1"}, {"tray_type", "PLA"}, {"tag_uid", "5B6C7D8E00000100"}}, {{"id", "2"}}, {{"id", "3"}}}}},
+        {{"id", "128"}, {"tray", {{{"id", "0"}}}}}}}};
+    const json flags = {{"ams", ams}, {"vt_tray", {{"id", "254"}, {"tray_type", "PETG"}, {"tray_info_idx", "GFG99"}}}, {"cali_version", 3}, {"flag3", 0}};
+    const auto with = [&](const json& more) { json f = flags; f.update(more); return told(f); };
+    const json idle = with(json::object()), set = {{"act", "slot"}, {"slot", 0}, {"filament", "GFG99"}, {"setting", "GFSG99"}, {"type", "PETG"}, {"min", 220}, {"max", 260}, {"color", "112233FF"}};
+    const auto as = [&](const json& more) { json w = set; w.update(more); return w; };
+    CHECK(idle["trays"][0]["there"] == true && idle["trays"][1]["tagged"] == true && idle["trays"][0]["tagged"] == false && idle["trays"][2]["there"] == false && idle["trays"][3]["there"] == true && idle["trays"][4]["id"] == 128 && idle["trays"][4]["there"] == true, "%s", idle["trays"].dump().c_str());
+
+    // AMSMaterialsSetting::on_select_ok, field by field, and the flow calibration right behind it
+    Order o = order(set, idle, 7, p1s);
+    CHECK(o.why.empty() && json::parse(o.line) == json({{"print", {{"command", "ams_filament_setting"}, {"sequence_id", "7"}, {"ams_id", 0}, {"slot_id", 0}, {"tray_id", 0}, {"tray_info_idx", "GFG99"}, {"setting_id", "GFSG99"}, {"tray_color", "112233FF"}, {"nozzle_temp_min", 220}, {"nozzle_temp_max", 260}, {"tray_type", "PETG"}}}}), "%s %s", o.why.c_str(), o.line.c_str());
+    CHECK(json::parse(o.then) == json({{"print", {{"command", "extrusion_cali_sel"}, {"sequence_id", "8"}, {"tray_id", 0}, {"ams_id", 0}, {"slot_id", 0}, {"cali_idx", -1}, {"filament_id", "GFG99"}, {"nozzle_diameter", "0.4"}}}}), "%s", o.then.c_str());
+    o = order(as({{"filament", "GFL99"}, {"type", "PLA"}}), idle, 7, p1s); CHECK(json::parse(o.then)["print"]["cali_idx"] == 42, "only the colour changed: %s", o.then.c_str());
+    o = order(as({{"slot", 3}}), idle, 7, p1s); CHECK(json::parse(o.line)["print"]["tray_id"] == 3 && json::parse(o.then)["print"]["tray_id"] == 3, "%s", o.line.c_str());
+    o = order(as({{"slot", 128}}), idle, 7, p1s); { const json j = json::parse(o.line)["print"]; CHECK(j["ams_id"] == 128 && j["slot_id"] == 0 && j["tray_id"] == 0 && json::parse(o.then)["print"]["tray_id"] == 512, "%s", o.line.c_str()); }
+    o = order(as({{"slot", 254}}), idle, 7, p1s); { const json j = json::parse(o.line)["print"], k = json::parse(o.then)["print"]; CHECK(j["ams_id"] == 255 && j["slot_id"] == 0 && j["tray_id"] == 254 && k["tray_id"] == 254 && k["ams_id"] == 255, "%s %s", o.line.c_str(), o.then.c_str()); }
+    CHECK(order(set, with({{"cali_version", nullptr}, {"flag3", 0}}), 7, p1s).then.empty(), "no calibration is chosen on a printer without any");
+    // the newer reports: a spool for each nozzle, and the colours as a list
+    const json two = with({{"cfg", "0"}, {"fun", "800"}, {"aux", "0"}, {"stat", "0"}, {"fun2", "800000"}, {"vt_tray", nullptr}, {"vir_slot", {{{"id", "254"}, {"tray_type", "ABS"}}, {{"id", "255"}, {"tray_type", "TPU"}}}}});
+    CHECK(two["spool"]["type"] == "TPU" && two["spool"]["id"] == 254 && two["spool_left"]["type"] == "ABS" && two["user_presets"] == true && idle["user_presets"] == false, "%s", two.dump().c_str());
+    o = order(as({{"slot", 253}}), two, 7, h2d); { const json j = json::parse(o.line)["print"], k = json::parse(o.then)["print"]; CHECK(j["ams_id"] == 254 && j["tray_id"] == 254 && j["cols"] == json({"112233FF"}) && j["ctype"] == 2 && k["tray_id"] == 254, "%s", o.line.c_str()); }
+    o = order(as({{"slot", 254}}), two, 7, h2d); CHECK(json::parse(o.then)["print"]["tray_id"] == 255, "%s", o.then.c_str());
+    // on_select_reset
+    const json clear = {{"act", "slot_clear"}, {"slot", 0}}; o = order(clear, idle, 7, p1s);
+    CHECK(json::parse(o.line) == json({{"print", {{"command", "ams_filament_setting"}, {"sequence_id", "7"}, {"ams_id", 0}, {"slot_id", 0}, {"tray_id", 0}, {"tray_info_idx", ""}, {"setting_id", ""}, {"tray_color", "FFFFFF00"}, {"nozzle_temp_min", 0}, {"nozzle_temp_max", 0}, {"tray_type", ""}}}}) && json::parse(o.then)["print"]["cali_idx"] == -1 && json::parse(o.then)["print"]["filament_id"] == "GFL99", "%s %s", o.line.c_str(), o.then.c_str());
+    const json old = with({{"cali_version", nullptr}}); { const json j = json::parse(order(clear, old, 7, p1s).then)["print"]; CHECK(j["command"] == "extrusion_cali_set" && j["tray_id"] == 0 && j["k_value"] == 0 && std::fabs(j["n_coef"].get<double>() - 1.4) < 1e-6, "%s", j.dump().c_str()); }
+    CHECK(json::parse(order(clear, old, 7, x1c).then)["print"]["command"] == "extrusion_cali_sel" && order({{"act", "slot_clear"}, {"slot", 254}}, old, 7, p1s).then.empty(), "the older firmwares");
+    // near misses
+    NO(set, json::object(), p1s, "not said yet"); NO(as({{"slot", 2}}), idle, p1s, "empty"); NO(as({{"slot", 1}}), idle, p1s, "tag"); NO(as({{"slot", 9}}), idle, p1s, "does not have"); NO(as({{"slot", 253}}), idle, p1s, "does not have");
+    NO(as({{"filament", ""}}), idle, p1s, "select the material"); NO(as({{"min", 0}}), idle, p1s, "select the material"); NO(as({{"max", 200}}), idle, p1s, "select the material"); for (const char* c : {"", "112233", "GG2233FF", "#112233F"}) NO(as({{"color", c}}), idle, p1s, "select the material");
+    NO(as({{"no", "TPU is not supported by AMS."}}), idle, p1s, "TPU is not"); NO(set, with({{"ams_status", 256}}), p1s, "changing"); NO(set, with({{"nozzle_diameter", ""}}), p1s, "nozzle"); { json w = set; w.erase("color"); NO(w, idle, p1s, "not complete"); }
+    for (const char* state : {"RUNNING", "PAUSE", "PREPARE", "SLICING"}) for (const json& w : {set, clear}) {
+        NO(w, with({{"gcode_state", state}}), p1s, "Setting AMS slot information while printing"); CHECK(order(w, with({{"gcode_state", state}, {"flag3", 8}}), 7, p1s).why.empty(), "a firmware that allows it, in %s", state);
+        json v = w; v["slot"] = 254; NO(v, with({{"gcode_state", state}}), p1s, "Setting Virtual slot information");
+    }
+    { json t = with({{"ams", {{"tray_exist_bits", "1"}, {"ams", {{{"id", "0"}, {"info", "0E01"}, {"tray", {{{"id", "0"}}}}}}}}}}); CHECK(t["trays"].empty(), "an AMS that no nozzle has yet"); t = with({{"ams", {{"tray_exist_bits", "1"}, {"ams", {{{"id", "0"}, {"info", "0101"}, {"tray", {{{"id", "0"}}}}}}}}}}); CHECK(t["trays"][0]["nozzle"] == 1, "the left nozzle's"); }
+}
+
+static void nozzles() {
+    const auto n = [](const json& more) { return told(more)["nozzles"]; };
+    CHECK(n(json::object()) == json({{{"id", 0}, {"diameter", 0.4}, {"type", "Stainless Steel"}, {"flow", "Standard"}}}), "%s", n(json::object()).dump().c_str());
+    { const json j = n({{"flag3", 1 << 10}}); CHECK(j[0]["type"] == "E3D" && j[0]["flow"] == "High Flow", "%s", j.dump().c_str()); }
+    const json two = n({{"device", {{"nozzle", {{"info", {{{"id", 0}, {"diameter", 0.4}, {"type", "HS01"}, {"stat", 0}}, {{"id", 1}, {"diameter", 0.6}, {"type", "HH05"}}, {{"id", 17}, {"diameter", 0.2}, {"type", "HS00"}}}}}}}}});
+    CHECK(two.size() == 2 && two[0]["type"] == "Hardened Steel" && two[0]["flow"] == "Standard" && two[1]["type"] == "Tungsten Carbide" && two[1]["flow"] == "High Flow" && two[1]["diameter"] == 0.6, "not the one in the rack: %s", two.dump().c_str());
+    { const json j = n({{"device", {{"nozzle", {{"info", {{{"id", 0}, {"diameter", 0.4}, {"type", "N/A"}}}}}}}}}); CHECK(j[0]["type"] == "" && j[0]["flow"] == "", "%s", j.dump().c_str()); }
+}
+
 static void camera(const Printer& p, const std::string& roots, const std::string& picture, Control& tell) {
     std::ifstream f(picture, std::ios::binary); const std::string want((std::istreambuf_iterator<char>(f)), {});
     struct Seen { std::mutex m; std::condition_variable cv; int good = 0, bad = 0; std::vector<Error> said; };
@@ -87,9 +144,29 @@ static void camera(const Printer& p, const std::string& roots, const std::string
     q = p; q.camera = 1; run(q, "", [](Seen& s) { return !s.said.empty() && s.said[0].why == Why::Unreachable; });
 }
 
+/** The printer's windows over a real connection: each thing arrives once, as it was built, and what is refused or asked for while nobody is there never does. */
+static void windows(const Printer& p, Control& tell) {
+    tell("reset"); tell("live on"); const std::string p1s = "Bambu Lab P1S"; const auto got = [&] { return json::parse(tell("got")); };
+    Watched w(p); CHECK(w.comes(State::Connected) && w.until([&] { return w.reports >= 2; }), "connects"); size_t sent = 0; int n = 100;
+    const auto now = [&] { std::lock_guard<std::mutex> l(w.m); return w.status.summary(); };
+    const auto ask = [&](const json& what, auto after, const char* name) {
+        const Order o = order(what, now(), n += 2, p1s); CHECK(o.why.empty() && give(*w.link, o), "%s: %s", name, o.why.c_str()); sent += o.then.empty() ? 1 : 2;
+        CHECK(w.until([&] { return after(w.status.summary()); }), "%s: the printer does not say so: %s", name, tell("got").c_str()); usleep(100000);
+        const json all = got(); CHECK(all.size() == sent && all[all.size() - (o.then.empty() ? 1 : 2)] == json::parse(o.line) && (o.then.empty() || all.back() == json::parse(o.then)), "%s: once, and as built: %s", name, all.dump().c_str());
+    };
+    const json petg = {{"act", "slot"}, {"slot", 0}, {"filament", "GFG99"}, {"setting", "GFSG99"}, {"type", "PETG"}, {"min", 220}, {"max", 260}, {"color", "112233FF"}};
+    ask(petg, [](const json& s) { return s["trays"][0]["type"] == "PETG" && s["trays"][0]["color"] == "112233FF" && s["trays"][0]["temp_max"] == 260; }, "a slot");
+    { json x = petg; x["slot"] = 254; x["type"] = "ABS"; ask(x, [](const json& s) { return s["spool"]["type"] == "ABS"; }, "the spool holder"); }
+    ask({{"act", "slot_clear"}, {"slot", 0}}, [](const json& s) { return s["trays"][0]["type"] == ""; }, "clearing a slot");
+    { json x = petg; x["slot"] = 1; const Order o = order(x, now(), 900, p1s); CHECK(o.why.find("empty") != std::string::npos && o.line.empty(), "an empty slot"); }
+    // lost: what was asked for meanwhile is refused and does not arrive later
+    const Order late = order(petg, now(), 902, p1s); tell("mute on"); tell("drop"); CHECK(w.comes(State::Waiting), "lost"); CHECK(!late.line.empty() && !give(*w.link, late), "to nobody");
+    tell("mute off"); CHECK(w.comes(State::Connected, 12000), "comes back"); usleep(300000); CHECK(got().size() == sent, "it arrived late: %s", tell("got").c_str()); tell("reset");
+}
+
 int main(int n, char** v) {
     if (n < 8) return 2;
-    controls();
+    controls(); slots(); nozzles();
     const int mqtt = std::atoi(v[1]), ftps = std::atoi(v[2]); Control tell(std::atoi(v[3])); const std::string ca = v[4], dir = v[5], host = "127.0.0.1";
     auto got = [&](const char* what) { return json::parse(tell(what)); };
 
@@ -213,6 +290,7 @@ int main(int n, char** v) {
         CHECK(possible(Act::Pause, "RUNNING") && !possible(Act::Pause, "PAUSE") && !possible(Act::Pause, "IDLE") && possible(Act::Resume, "PAUSE") && !possible(Act::Resume, "RUNNING"), "pause and resume");
         CHECK(possible(Act::Stop, "PREPARE") && possible(Act::Stop, "PAUSE") && !possible(Act::Stop, "IDLE") && !possible(Act::Stop, "FINISH") && !possible(Act::Stop, ""), "stop");
     }
+    windows(good, tell);
     tell("reset"); { Printer p = good; p.camera = std::atoi(v[6]); camera(p, ca, v[7], tell); }
     std::printf("%d checks, %d failed\n", checks, failed); return failed != 0;
 }
