@@ -11,7 +11,7 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 
 | Headset | State |
 | ------- | ----- |
-| Meta Quest 3S | test device; first run still to come |
+| Meta Quest 3S | test device; first tried on 2026-12-31, changes since then only on the simulated headset |
 | Other Quests, Steam Frame, Pico, Android XR (the same APK) | expected to work; untested |
 | PC VR through SteamVR, including a Steam Machine with a headset | planned; needs a desktop build |
 
@@ -21,6 +21,7 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | ---- | ----- |
 | Build toolchain (WSL / Linux) | works, from an empty machine to an APK |
 | Engine side: per-eye drawing, hand rays, live preview (`patches/`, `native/engine/`) | works on the simulated headset |
+| Holding the bed and the window: the bed moves only while a hand or controller holds it at the bed, the window only by the bar on top of it; real size (1:1) and larger or smaller with one press | works on the simulated headset; reworked after the first use on a Quest 3S |
 | Objects in your hands: pinch one to move it, a second hand scales and turns it, by hand, controller or ray | works on the simulated headset |
 | Headset differences: 15 controller profiles, bare hands, passthrough by layer or blend mode, or none | host-tested; three kinds of headset simulated |
 | Headset app: passthrough, plate in the room, hands, controllers, floating panel, first-run wizard | works on the simulated headset |
@@ -32,6 +33,18 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | Slicing and the preview: the print on the plate, its layers shown by holding it, G-code export ([compared with the desktop](docs/PARITY.md#the-g-code-against-the-desktop)) | works on the simulated headset |
 | Typing: a keyboard and a number pad in front of the window, by ray or fingertip | works on the simulated headset |
 | Bambu printers in the local network (LAN Only + Developer Mode): connect, watch, send the sliced plate, start, pause and stop it, each start after a confirmation naming printer, plate and filament | works on the simulated headset with a simulated printer; **never tried with a real printer** |
+
+## Holding things
+
+| What | With hands | With controllers |
+| ---- | ---------- | ---------------- |
+| Move the bed | make a fist at the bed, carry it, open the hand | hold the grip at the bed |
+| Turn or resize the bed | a fist of each hand at the bed; or **-**, **REAL SIZE**, **+** under the window | both grips at the bed; or the same buttons |
+| Move the window | pinch or fist at the bar on top of it, or pinch while pointing at the bar | trigger or grip at the bar, near or pointing at it |
+| Move an object | pinch it | trigger or grip at the object |
+| Everything back in front of you | turn the left palm towards you and hold a pinch | hold A, X or the menu button |
+
+Resizing the bed changes only how large you see it, never the model.
 
 ## Get it
 

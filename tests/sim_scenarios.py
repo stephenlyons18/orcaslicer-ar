@@ -86,13 +86,21 @@ class App(Sim):
         self.wait(lambda: all(abs(a - b) <= tol for a, b in zip(self.selected(), want)), 5, f"{what}: {[round(v, 1) for v in want]}, it is {self.selected()}")
 
     def badge(self, b):
-        """Presses a button of the bar under the panel: 0 size, 1 passthrough, 2 volume, 3 where to edit (Interaction::badgeButton)."""
-        width, buttons = 0.90, {3: 384, 0: 280, 2: 220, 1: 316}; x = 1800 - 16
+        """Presses a button of the bar under the panel: 0 real size, 1 passthrough, 2 volume, 3 where to edit, 4 smaller, 5 larger (Interaction::badgeButton)."""
+        width, buttons = 0.96, {3: 384, 5: 96, 0: 270, 4: 96, 2: 220, 1: 316}; x = 1920 - 16
         for k, w in buttons.items():
             x -= w
             if k == b: break
             x -= 16
         w = self.windows()[0]; self.aim("R", self.window(1 - (width - (x + buttons[b] / 2) / 2000) / w["size"][0], 1 + (0.018 + 0.03) / w["size"][1])); self.frames(4); self.click("R"); self.frames(4)
+
+    def edge(self, x=0.1, z=0.115):
+        """A place at the bed's front edge, off its middle."""
+        p = self.plate(); return [p[0] + x, p[1], p[2] + z]
+
+    def menu(self):
+        """The menu button, held: everything in front of the viewer."""
+        b = MENU.get(self.headset, "menu/click"); self.press("L", b); self.frames(45); self.release("L", b)
 
     def undo(self):
         """With the panel's button. A hand still at an object belongs to that object, so it is drawn back first."""
@@ -178,11 +186,14 @@ def hands(s):
 
 
 def grab(s, what="squeeze"):
-    """Held anywhere off the panel, the plate follows the hand exactly, and stays where it is let go."""
-    s.face(); a, p, q = s.plate(), (0.25, 1.0, -0.3), (0.35, 1.1, -0.35); s.hold("R", p, what=what); s.carry("R", p, q)
-    s.release("R", what); b = s.settled(); near(b[:3], [u + v - w for u, v, w in zip(a, q, p)], 0.012, "the plate after the move")
-    s.hold("R", q, what=what); s.carry("R", q, p); s.release("R", what); near(s.settled()[:3], a[:3], 0.02, "the plate moved back")
-
+    """The bed follows a hand that closes at it, and stays where it is let go. A hand that closes anywhere else, arrives closed, or only pinches moves nothing."""
+    s.face(); a = s.plate(); other = "pinch" if what == "fist" else "trigger"
+    for p, q in (((0.3, 1.5, -0.3), (0.45, 1.3, -0.4)), ((0.4, 1.12, -0.5), (0.1, 1.12, -0.5)), ((0.0, 1.4, -0.4), (0.1, 1.12, -0.5))):    # in the air; from beside and from above into the bed
+        s.hold("R", p, what=what); s.carry("R", p, q); s.carry("R", q, [q[0] - 0.1, q[1] + 0.1, q[2]]); s.release("R", what); near(s.settled(), a, 0.0005, "the bed, not held")
+    p = s.edge(); s.hold("R", p, what=other); s.carry("R", p, [p[0] + 0.1, p[1] + 0.1, p[2]]); s.release("R", other); near(s.settled(), a, 0.0005, "the bed after a pinch")
+    p = s.edge(); q = [p[0] + 0.1, p[1] + 0.1, p[2] + 0.05]; s.hold("R", p, what=what); s.carry("R", p, q); s.frames(20); s.release("R", what); b = s.settled()
+    near(b[:3], [u + v - w for u, v, w in zip(a, q, p)], 0.016, "the bed after the move"); near(b[3:], a[3:], 0.01, "its turn and size")
+    p = s.edge(); q = [p[0] - 0.1, p[1] - 0.1, p[2] - 0.05]; s.hold("R", p, what=what); s.carry("R", p, q); s.frames(20); s.release("R", what); near(s.settled()[:3], a[:3], 0.02, "the bed moved back")
 
 def grab_hand(s):
     """The same with a fist."""
@@ -190,13 +201,39 @@ def grab_hand(s):
 
 
 def two_hands(s):
-    """Both hands turn the plate. Its size stays real until FIT VIEW frees it."""
-    s.face(); a = s.plate(); l, r = (-0.2, 1.0, -0.3), (0.2, 1.0, -0.3); s.hold("L", l); s.hold("R", r)
-    for i in range(1, 13): k = i / 12; s.move("L", (-0.2 - 0.1 * k, 1.0, -0.3)); s.move("R", (0.2 + 0.1 * k, 1.0, -0.3)); s.frames(1)
-    s.frames(3); s.release("L", "squeeze"); s.release("R", "squeeze"); near(s.settled()[4:], a[4:], 0.001, "the size at 1:1")
-    a = s.settled(); s.hold("L", l); s.hold("R", r)                                          # the hands turn about their middle
-    for i in range(1, 13): t = 0.5 * i / 12; s.move("L", (-0.2 * math.cos(t), 1.0, -0.3 + 0.2 * math.sin(t))); s.move("R", (0.2 * math.cos(t), 1.0, -0.3 - 0.2 * math.sin(t))); s.frames(1)
-    s.frames(3); s.release("L", "squeeze"); s.release("R", "squeeze"); near(s.settled()[3:4], (a[3] + math.degrees(0.5),), 1.5, "the turn")
+    """Both hands at the bed turn and resize it; the buttons under the window resize it in steps and back to real size. Far from the bed they do nothing."""
+    s.face(); a = s.plate()
+    def both(l, r, l2, r2):
+        s.move("L", l); s.move("R", r); s.frames(4); s.press("L", "squeeze"); s.press("R", "squeeze"); s.frames(10)
+        for i in range(1, 17): k = i / 16; s.move("L", [u + (v - u) * k for u, v in zip(l, l2)]); s.move("R", [u + (v - u) * k for u, v in zip(r, r2)]); s.frames(1)
+        s.frames(25); s.release("L", "squeeze"); s.release("R", "squeeze"); return s.settled()
+    near(both((-0.3, 1.5, -0.3), (0.3, 1.5, -0.3), (-0.1, 1.5, -0.3), (0.1, 1.5, -0.3)), a, 0.0005, "the bed, both hands in the air")
+    l, r = s.edge(-0.1), s.edge(0.1); b = both(l, r, [l[0] + 0.05, l[1] + 0.05, l[2]], [r[0] + 0.05, r[1] + 0.05, r[2]]); near(b[4:], (1,), 0.0005, "the size after carrying it"); near(b[:2], (a[0] + 0.05, a[1] + 0.05), 0.013, "its place")
+    l, r = s.edge(-0.1), s.edge(0.1); b = both(l, r, [l[0] - 0.05, *l[1:]], [r[0] + 0.05, *r[1:]]); near(b[4:], (1.5 / 1.08,), 0.03, "the size after pulling"); near(b[3:4], (a[3],), 0.5, "its turn")
+    s.controllers(); s.face(); s.shot(f"{s.out}/{s.headset}-bed-larger.png", step=2); s.badge(0); near(s.settled()[4:], (1,), 0.0005, "real size again"); c = s.plate()
+    s.badge(5); near(s.settled()[4:], (1.5,), 0.0005, "a step larger"); s.badge(4); s.badge(4); near(s.settled()[4:], (0.75,), 0.0005, "two steps smaller"); s.badge(0); near(s.settled(), c, 0.001, "the bed after all the steps")
+    l, r = s.edge(-0.1), s.edge(0.1); m = [(u + v) / 2 for u, v in zip(l, r)]; t = 0.5; b = None                                                      # turned like a wheel
+    s.move("L", l); s.move("R", r); s.frames(4); s.press("L", "squeeze"); s.press("R", "squeeze"); s.frames(10)
+    for i in range(1, 17): t = 0.5 * i / 16; s.move("L", (m[0] - 0.1 * math.cos(t), m[1], m[2] + 0.1 * math.sin(t))); s.move("R", (m[0] + 0.1 * math.cos(t), m[1], m[2] - 0.1 * math.sin(t))); s.frames(1)
+    s.frames(25); s.release("L", "squeeze"); s.release("R", "squeeze"); b = s.settled(); near(b[3:4], (a[3] + math.degrees(0.5 - 0.09),), 1.5, "the turn"); near(b[4:], (1,), 0.0005, "the size after turning")
+    s.controllers(); s.head(); s.frames(5); s.menu(); near(s.settled()[:4], (0, 1.12, -0.62, 0), 0.03, "the bed in front again")
+
+
+def bar(s, what="trigger"):
+    """The window moves only by the bar at its top, and then smoothly, facing the viewer. Gripping or dragging elsewhere on it, or losing the hand, does not move it."""
+    s.face(); s.head(); w = s.windows()[0]; pos = lambda: s.windows()[0]["pos"]; a = pos(); bed = s.plate(); top = lambda: s.window(0.3, -0.03 / s.windows()[0]["size"][1])
+    def drag(at, by, press, n=16):
+        s.aim("R", at); s.frames(6); s.press("R", press); path = []
+        for i in range(1, n + 1): s.aim("R", [u + v * i / n for u, v in zip(at, by)]); s.frames(1); path.append(pos())
+        s.frames(25); return path
+    for u, v, press in ((0.5, 0.5, "squeeze"), (0.5, 0.035, "squeeze"), (0.7, 0.6, "trigger")):
+        if press == "squeeze" and "grip" in LACKS.get(s.headset, ()): continue
+        drag(s.window(u, v), (0.3, 0.1, 0), press); s.release("R", press); s.frames(5); near(pos(), a, 0.0005, f"the window, held at {u}, {v}")
+    path = drag(top(), (0.3, -0.25, 0), what); s.head(); s.frames(5); s.shot(f"{s.out}/{s.headset}-bar.png", step=2); b = pos()
+    check(b[0] > a[0] + 0.15 and b[1] < a[1] - 0.1, f"the bar does not move the window: {a}, {b}"); jump = max(math.dist(p, q) for p, q in zip([a, *path], path)); check(jump < 0.08, f"it jumps {jump:.3f} m in a frame")
+    s.send("track", "R", 0); s.frames(5); s.at("R", (0.6, 1.4, 0)); s.aim("R", (3, 1, -1)); s.send("track", "R", 1); s.frames(10); near(pos(), b, 0.005, "the window after a lost hand"); s.release("R", what)
+    s.aim("R", (0, 2, -2)); s.frames(10); near(pos(), b, 0.005, "the window, let go"); near(s.settled(), bed, 0.0005, "the bed meanwhile")
+    s.menu(); s.frames(5); near(pos(), a, 0.02, "the window back in its place")
 
 
 def middle(b): return [(b[i] + b[i + 3]) / 2 for i in range(3)]
@@ -712,15 +749,16 @@ def window(s):
 
 def tracking_loss(s):
     """A controller that drops out in the middle of a move: the plate stays where it was, also when the controller is back elsewhere."""
-    s.face(); p, q = (0.25, 1.0, -0.3), (0.3, 1.05, -0.3); s.hold("R", p); s.carry("R", p, q); s.send("track", "R", 0); s.frames(30); a = s.settled()
+    s.face(); p = s.edge(); q = [p[0] + 0.05, p[1] + 0.05, p[2]]; s.hold("R", p); s.carry("R", p, q); s.frames(20); s.send("track", "R", 0); s.frames(30); a = s.settled()
     s.move("R", (0.5, 1.6, -0.1)); s.send("track", "R", 1); s.frames(30); s.release("R", "squeeze"); b = s.settled(); near(b, a, 0.01, "the plate after the loss")
 
 
 def menu_button(s):
-    """The menu button puts everything in front of the viewer again."""
-    s.head(0.4, 1.5, 0.3, 0.6, -0.2); s.frames(5); s.click("L", MENU.get(s.headset, "menu/click")); b = s.settled(); f = (-math.sin(0.6), -math.cos(0.6))
+    """The menu button, held, puts everything in front of the viewer again; a short press moves nothing."""
+    a = s.plate(); s.head(0.4, 1.5, 0.3, 0.6, -0.2); s.frames(5); s.click("L", MENU.get(s.headset, "menu/click")); near(s.settled(), a, 0.0005, "the bed after a short press")
+    s.head(0.4, 1.5, 0.3, 0.6, -0.2); s.frames(5); s.menu(); b = s.settled(); f = (-math.sin(0.6), -math.cos(0.6))
     near(b[:3], (0.4 + f[0] * 0.62, 1.5 - 0.48, 0.3 + f[1] * 0.62), 0.03, "the plate"); near(b[3:4], (math.degrees(0.6),), 1, "its turn")
-    s.head(); s.frames(5); s.click("L", MENU.get(s.headset, "menu/click")); near(s.settled()[:3], (0, 1.12, -0.62), 0.03, "the plate back again")
+    s.head(); s.frames(5); s.menu(); near(s.settled()[:3], (0, 1.12, -0.62), 0.03, "the plate back again")
 
 
 def taken_off(s):
@@ -731,7 +769,7 @@ def taken_off(s):
 
 def system_menu(s):
     """The system's menu over the app in the middle of a move: the move ends, nothing jumps."""
-    s.face(); p = (0.25, 1.0, -0.3); s.hold("R", p); a = s.plate(); s.send("focus", 0); s.frames(10); s.move("R", (0.6, 1.5, 0)); s.frames(10)
+    s.face(); p = s.edge(); s.hold("R", p); a = s.plate(); s.send("focus", 0); s.frames(10); s.move("R", (0.6, 1.5, 0)); s.frames(10)
     s.send("focus", 1); s.frames(20); s.release("R", "squeeze"); near(s.settled(), a, 0.02, "the plate")
 
 
@@ -775,7 +813,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, objects, plates, svg, slicing, cancel, outdated, two_nozzles, printer, window, tabs, menus, hands, grab, grab_hand, two_hands, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, objects, plates, svg, slicing, cancel, outdated, two_nozzles, printer, window, tabs, menus, hands, grab, grab_hand, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, quit_from_menu, leave, open_with]
 
 
 def main():
@@ -802,7 +840,7 @@ def main():
                 try: s.shot(f"{o.out}/{headset}-{f.__name__}-failed.png", step=2)
                 except Exception: pass
                 if crash or "went away" in why: break
-                try: s.controllers(); s.head(); s.frames(3); s.click("L", MENU.get(s.headset, "menu/click"))       # a fair start for the next one
+                try: s.controllers(); s.head(); s.frames(3); s.menu()       # a fair start for the next one
                 except Exception: break
         s.close()
     print(f"{failed} failed"); sys.exit(bool(failed))

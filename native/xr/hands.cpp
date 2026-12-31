@@ -1,11 +1,12 @@
 #include "hands.h"
 #include <cmath>
-#include "interaction.h"
 
 namespace oxr {
 
 static V3 fwd(const Q& q) { return rotate(q, V3{0, 0, -1}); }
-static const float kFistHold = 0.3f;   // s (0.15 in orcaslicer-xr: resting hands picked things up)
+// s a gesture must last before it counts, and be over before it ends: a flicker of the tracking is neither
+static const float kFistHold = 0.2f, kFistOpen = 0.08f, kPinchHold = 0.025f, kPinchOpen = 0.045f;
+static const float kMenuHold = 0.7f;   // s the menu gesture lasts before everything comes back in front of the viewer
 static float clamp01(float v) { return std::max(0.f, std::min(1.f, v)); }
 
 V3 shoulderPoint(const Pose& head, bool left) {
@@ -25,26 +26,29 @@ static V3 dorsal(const HandInput& h, bool left) {
 
 void handGestures(HandInput& h, const Pose& head, bool left, HandGestures& g, float dt) {
     const Pose* j = h.joints;
-    // pinch: the system's own (what its UI reacts to) when it gives it, else from the fingertips
-    float dI = len(j[JThumbTip].pos - j[JIndexTip].pos), dM = len(j[JThumbTip].pos - j[JMiddleTip].pos);
-    if (h.sysGestures) g.pinch = g.pinch ? h.sysPinch > 0.5f : h.sysPinch > 0.9f;
-    else if (h.runtimeAim) g.pinch = g.pinch ? h.pinchIndex > 0.5f : h.pinchIndex > 0.9f;
-    else g.pinch = g.pinch ? dI < 0.032f : dI < 0.018f;
-    if (h.runtimeAim) g.middle = g.middle ? h.pinchMiddle > 0.5f : (h.pinchMiddle > 0.9f && !g.pinch);
-    else g.middle = g.middle ? dM < 0.032f : (dM < 0.018f && dI > 0.03f);
-    // grab: the system's grasp, else all four fingers curled into the palm (a pinch curls the others, never the index)
-    bool closed;
-    if (h.sysGestures) closed = g.fist ? h.sysGrasp > 0.5f : h.sysGrasp > 0.9f;
-    else {
-        float palmLen = std::max(len(j[JMiddleProx].pos - j[JWrist].pos), 0.04f), curl = 0;
-        for (int tip : {JIndexTip, JMiddleTip, JRingTip, JLittleTip}) curl += len(j[tip].pos - j[JPalm].pos);
-        curl /= 4 * palmLen;
-        closed = g.fist ? curl < 0.85f : curl < 0.6f && dI > 0.025f;
-    }
-    // a pinch wins: a grab starts only once the hand has stayed closed, not pinching, for kFistHold; held, it lasts until the
-    // hand opens (the thumb touching the index inside a fist is no pinch)
-    if (g.fist) g.fist = closed;
-    else { g.fistT = closed && !g.pinch && !g.middle ? g.fistT + dt : 0; g.fist = g.fistT >= kFistHold; }
+    // how far each fingertip is from the palm, in palm lengths: about 0.4 in a fist, 0.7 pinching or half closed, 1.5 stretched
+    const float palmLen = std::max(len(j[JMiddleProx].pos - j[JWrist].pos), 0.04f);
+    float tips[4]; int k = 0; for (int tip : {JIndexTip, JMiddleTip, JRingTip, JLittleTip}) tips[k++] = len(j[tip].pos - j[JPalm].pos) / palmLen;
+    const float farthest = std::max(std::max(tips[0], tips[1]), std::max(tips[2], tips[3])), mean = (tips[0] + tips[1] + tips[2] + tips[3]) / 4;
+    // pinch: the system's own strength (what its UI reacts to) when it gives one, and the fingertips must agree: they touch, and
+    // the finger is not on its way into a fist
+    const float dI = len(j[JThumbTip].pos - j[JIndexTip].pos), dM = len(j[JThumbTip].pos - j[JMiddleTip].pos);
+    const auto touching = [](bool was, float strength, float gap) {
+        if (strength >= 0) return was ? strength > 0.5f && gap < 0.055f : strength > 0.85f && gap < 0.035f;
+        return was ? gap < 0.032f : gap < 0.018f;
+    };
+    const float sI = h.sysGestures ? h.sysPinch : h.runtimeAim ? h.pinchIndex : -1, sM = h.runtimeAim ? h.pinchMiddle : -1;
+    const auto lasting = [dt](bool& on, float& t, bool now, float start, float end) {
+        if (now == on) { t = 0; return; }
+        if ((t += dt) >= (now ? start : end) - 1e-4f) { on = now; t = 0; }
+    };
+    h.closing = sI >= 0 ? sI : clamp01(1 - (dI - 0.018f) / 0.05f);
+    if (h.steady || g.pinch) lasting(g.pinch, g.pinchT, touching(g.pinch, sI, dI) && (g.pinch || tips[0] > 0.5f), kPinchHold, kPinchOpen);
+    if (h.steady || g.middle) lasting(g.middle, g.middleT, touching(g.middle, sM, dM) && !g.pinch && (g.middle || (tips[1] > 0.5f && dI > 0.03f)), kPinchHold, kPinchOpen);
+    // a fist: EVERY finger in the palm, for a moment, in full view, not pinching. A half closed or resting hand is none. The system's
+    // own grasp is not asked: it already reports a loosely curled hand. Held, it lasts until the hand opens.
+    const bool closed = g.fist ? mean < 0.8f && farthest < 1.0f : mean < 0.55f && farthest < 0.65f && !g.pinch && !g.middle;
+    if (h.steady || g.fist) lasting(g.fist, g.fistT, closed, kFistHold, kFistOpen);
     if (g.fist) g.pinch = g.middle = false;
     // the palm turned towards the eyes: Quest's menu gesture (left hand); no ray then
     V3 n = dorsal(h, left), toHead = norm(head.pos - j[JPalm].pos);
@@ -62,7 +66,8 @@ void handGestures(HandInput& h, const Pose& head, bool left, HandGestures& g, fl
     h.select = g.pinch && !menuPose && !h.systemGesture ? 1.f : 0.f;
     h.squeeze = g.fist ? 1.f : 0.f;
     h.context = g.middle && !menuPose;
-    h.menu = h.runtimeAim ? h.menuGesture : (menuPose && g.pinch);
+    // (held for a moment, also where the system knows this gesture: a palm that happens to face the eyes moves nothing)
+    g.menuT = left && g.palmUp && g.pinch ? g.menuT + dt : 0; h.menu = g.menuT > 0; h.menuHeld = g.menuT >= kMenuHold;
     h.stickX = h.stickY = 0;
     h.noRay = menuPose;
 }

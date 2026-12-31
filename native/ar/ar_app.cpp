@@ -469,6 +469,7 @@ struct App {
         ia.host.draw = [this](const M4& v, const M4&, const EyeView& e, float, float) { drawScene(v, e); };
         ia.onViewport = [this](int action, V3 o, V3 d, float) { pointer(action, o, d); };
         ia.onNear = [this](V3 at) { return nearWork(at); };
+        ia.gripTakes = [] { const int t = orca_ar_tool(); return t == ORCA_AR_NO_TOOL || t == ORCA_AR_PLACING; };
         ia.onHands = [this](float dt) { hands(dt); };
         ia.onKeyboard = [this](int hand, int action, float u, float v) { keyboardTouch(hand, action, u, v, frameTime); };
         ia.onContextMenu = [this](V3 o, V3 d) { contextMenu(o, d); };

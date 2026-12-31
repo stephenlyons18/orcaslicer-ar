@@ -424,6 +424,7 @@ void Headset::readHands(XrTime t, HandInput out[2]) {
         gi.action = aSelect; if (XR_SUCCEEDED(xrGetActionStateFloat(session, &gi, &f)) && f.isActive) h.select = f.currentState;
         f = {XR_TYPE_ACTION_STATE_FLOAT};
         gi.action = aSqueeze; if (XR_SUCCEEDED(xrGetActionStateFloat(session, &gi, &f)) && f.isActive) h.squeeze = f.currentState;
+        h.noGrip = h.active && !f.isActive;
         XrActionStateVector2f v{XR_TYPE_ACTION_STATE_VECTOR2F};
         gi.action = aStick; if (XR_SUCCEEDED(xrGetActionStateVector2f(session, &gi, &v)) && v.isActive) { h.stickX = v.currentState.x; h.stickY = v.currentState.y; }
         XrActionStateBoolean b{XR_TYPE_ACTION_STATE_BOOLEAN};
@@ -440,7 +441,7 @@ void Headset::readHands(XrTime t, HandInput out[2]) {
         if (XR_FAILED(locateJoints(trackers[i], &li, &locs)) || !locs.isActive) continue;
         if (!(jl[XR_HAND_JOINT_PALM_EXT].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) continue;
         float sysPinch = h.select, sysGrasp = h.squeeze;
-        h = {}; h.active = h.hand = true;
+        h = {}; h.active = h.hand = true; h.steady = (jl[XR_HAND_JOINT_PALM_EXT].locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT) != 0;
         if (handProfile[i]) { h.sysGestures = true; h.sysPinch = sysPinch; h.sysGrasp = sysGrasp; }
         for (int k = 0; k < kHandJoints && k < (int)XR_HAND_JOINT_COUNT_EXT; ++k) {
             h.joints[k] = toPose(jl[k].pose); h.radii[k] = jl[k].radius;

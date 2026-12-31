@@ -1,11 +1,13 @@
-# Handoff (2026-12-29)
+# Handoff (2026-12-31)
 
 Where the work stands, for a session on another machine. Delete this file once B3 runs on the headset.
 
 ## State
 
 B1 to B12, B14, B17 to B19 are in `dev`; B9 waits for its first real print. Tried on three kinds of simulated headset and with a
-simulated Bambu printer. **Nothing has run on a real headset or with a real printer.** Every merge to `dev` publishes the APK as `dev-build`.
+simulated Bambu printer. **First use on a Quest 3S on 2026-12-31:** the bed and
+the window jumped, and the hand closed too early; reworked in B23 to B26, not tried on the headset again yet. No print was started from the
+app on a real printer. Every merge to `dev` publishes the APK as `dev-build`.
 
 ## Next steps
 
@@ -27,9 +29,9 @@ simulated Bambu printer. **Nothing has run on a real headset or with a real prin
 
 ## Known gaps
 
-- The grab thresholds (8 mm, 5 %, 5 degrees, 12 mm reach; the cut plane 4 mm, 4 degrees; the brush 15 mm; the layers 15 mm, 3 mm) are guesses until someone wears it.
+- The grab thresholds (objects 8 mm, 5 %, 5 degrees, 12 mm reach; the bed 6 cm reach, 15 degrees, 8 %; a fist 0.2 s; the cut plane 4 mm, 4 degrees; the brush 15 mm; the layers 15 mm, 3 mm) are guesses until someone wears it.
 - The app's own keyboard (`native/ar/keyboard.h`) has Latin letters only, and no paste.
-- Controllers without a grip button (the plain Khronos profile) cannot move the plate (B15).
+- Controllers without a grip button hold the bed with the trigger.
 - After about 2.5 hours the emulator's graphics or Android's own services can stop: `tools/sim.sh stop`, then `start`.
 - `ninja -k 0` carries on after a failed dependency: check the log for `FAILED:`.
 
