@@ -170,6 +170,7 @@ private fun Controls(app: AppState, profile: String, p: SavedPrinter, s: JSONObj
             Key("Back 10", moves && !s.busy()) { move("extrude", "mm" to -10) }; Key("Feed 10", moves && !s.busy()) { move("extrude", "mm" to 10) }
             if (s.optDouble("nozzle", 0.0) < 170) Text("needs a nozzle of 170 °C", style = deskText(12, color = c.textDim))
         }
+        PrinterWindows(profile, p, s)
         if (said.isNotEmpty()) Text(said, style = deskText(14, FontWeight.Bold, OrcaColors.warning))
     }
     Filament(app, profile, p, s, moves) { title, text, yes, act, v -> question = Question(title, text, yes) { order(act, *v) } }
