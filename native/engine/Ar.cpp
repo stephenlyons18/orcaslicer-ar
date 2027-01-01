@@ -175,21 +175,22 @@ AR_API int  orca_ar_drag_start(void)
     return may_move() ? 2 : 0;
 }
 
-/** selection.rectangle {min:[x,y], max:[x,y]} (mm on the bed): adds the objects it touches, as the desktop's Shift + drag does.
+/** selection.rectangle {min:[x,y], max:[x,y], remove} (mm on the bed): adds the objects it touches, as the desktop's Shift + drag does, or takes them out.
  *  There the rectangle is on the screen; here it lies on the bed, so an object counts by its outline seen from above. */
 static nlohmann::json select_rectangle(const nlohmann::json &a)
 {
     Plater &p = Plater::get();
     const double x0 = a["min"][0], y0 = a["min"][1], x1 = a["max"][0], y1 = a["max"][1];
     const Polygons frame{Polygon({Point::new_scale(x0, y0), Point::new_scale(x1, y0), Point::new_scale(x1, y1), Point::new_scale(x0, y1)})};
+    const bool remove = a.value("remove", false);
     nlohmann::json items = nlohmann::json::array();
     for (int o = 0; o < int(p.model().objects.size()); ++o) {
         const ModelObject *mo = p.model().objects[o];
-        if (p.selection.count({o, -1, -1})) continue;
+        if (!remove && p.selection.count({o, -1, -1})) continue;
         for (const ModelInstance *mi : mo->instances)
             if (!intersection(Polygons{mo->convex_hull_2d(p.shown_instance_matrix(*mi))}, frame).empty()) { items.push_back({{"obj", o}, {"inst", -1}, {"vol", -1}}); break; }
     }
-    return Core::get().call("selection.set", {{"items", items}, {"add", true}});
+    return Core::get().call("selection.set", {{"items", items}, {"add", !remove}, {"remove", remove}});
 }
 static Commands reg({{"selection.rectangle", select_rectangle}});
 

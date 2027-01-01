@@ -58,7 +58,7 @@ class ArActivity : ComponentActivity() {
     private external fun nativeView(surface: Surface?, width: Int, height: Int)
     private external fun nativeRedraw()
     private external fun nativeEdit(inWindow: Boolean)
-    private external fun nativeMulti(on: Boolean)
+    private external fun nativeMulti(mode: Int)
     private external fun nativeKeyboard(layout: Int)
     private external fun nativeTools(at: FloatArray, names: String)
 
@@ -76,7 +76,7 @@ class ArActivity : ComponentActivity() {
         setContentView(TextView(this).apply { text = "OrcaSlicer AR"; gravity = android.view.Gravity.CENTER })
         GLView.ar = true                       // before the first screen: the 3D view leaves the engine's renderer to us
         app = (application as OrcaApp).state; files = PanelFiles(this)
-        app.printerPanel = { PrinterPanel(app, app.device.optString("model")) }; app.sendToPrinter = { Sending.ask(app) }; app.printOnPrinter = { Printing.ask(app) }; app.spools = { loaded(Bambu.status) }
+        app.printerPanel = { PrinterPanel(app, app.device.optString("model")) }; app.sendToPrinter = { Sending.ask(app) }; app.printOnPrinter = { Printing.ask(app) }; app.spools = { if (Bambu.profile == app.device.optString("model")) loaded(Bambu.status) else org.json.JSONArray() }
         if (!app.ready && app.startupError == null && !app.starting) { app.starting = true; app.start(this) }
         if (savedInstanceState == null) open(intent)
         lifecycleScope.launch {
@@ -103,6 +103,7 @@ class ArActivity : ComponentActivity() {
 
     /** A real keyboard, as MainActivity has it: a field that is typed in gets the keys, except the Ctrl and Alt shortcuts; without one they are shortcuts. */
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        held = event.metaState
         if (event.keyCode == android.view.KeyEvent.KEYCODE_SHIFT_LEFT || event.keyCode == android.view.KeyEvent.KEYCODE_SHIFT_RIGHT) org.orcaport.mobile.engine.Native.vpShift(event.action == android.view.KeyEvent.ACTION_DOWN)
         if (event.keyCode == android.view.KeyEvent.KEYCODE_CTRL_LEFT || event.keyCode == android.view.KeyEvent.KEYCODE_CTRL_RIGHT) app.ctrlHeld = event.action == android.view.KeyEvent.ACTION_DOWN
         return app.onKeyBeforeFocus(event) || (keyChord(event) != null && keyboard.real(event)) || app.onShortcutKey(event) || super.dispatchKeyEvent(event)
@@ -143,7 +144,7 @@ class ArActivity : ComponentActivity() {
                             LaunchedEffect(app.settled, given, app.menuDialog) {          // after the question about an unsaved project: what is restored comes first
                                 if (app.settled && given > 0 && app.menuDialog == null) { val uris = app.pendingOpen.toList(); app.pendingOpen.clear(); given = 0; app.importUris(owner, uris) }
                             }
-                            LaunchedEffect(app.multiSelect) { nativeMulti(app.multiSelect) }
+                            LaunchedEffect(app.multiSelect, app.multiRemove) { nativeMulti(if (!app.multiSelect) 0 else if (app.multiRemove) 2 else 1) }
                             LaunchedEffect(app.slicing, app.sliceEvent, app.tab) {
                                 val failed = app.tab == MainTab.Preview && app.sliceResults[app.project.optInt("current_plate")]?.optString("state") == "error"
                                 nativeStatus(if (app.slicing) "${tr("Slicing")} ${app.sliceEvent?.optInt("percent") ?: 0} %" else if (failed) "Not sliced: the window says why" else "")
@@ -197,6 +198,7 @@ class ArActivity : ComponentActivity() {
     @Suppress("unused") private fun onKey(code: Int, text: String) = runOnUiThread { keyboard.key(code, text) }
 
     private var downTime = 0L
+    private var held = 0                                                // a real keyboard's Shift and Ctrl, for the window's 3D view
     private var lastX = 0f; private var lastY = 0f                      // the first finger
     private var second: MotionEvent.PointerCoords? = null
 
@@ -214,7 +216,7 @@ class ArActivity : ComponentActivity() {
         val root = presentation?.window?.decorView ?: return
         val ids = Array(2) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } }
         val first = MotionEvent.PointerCoords().apply { x = lastX; y = lastY; pressure = 1f }
-        val e = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, 2, ids, arrayOf(first, second ?: return), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        val e = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, 2, ids, arrayOf(first, second ?: return), held, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
         root.dispatchTouchEvent(e); e.recycle()
     }
 
@@ -242,7 +244,7 @@ class ArActivity : ComponentActivity() {
         val press = action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP
         val p = MotionEvent.PointerProperties().apply { id = 0; toolType = if (finger) MotionEvent.TOOL_TYPE_FINGER else MotionEvent.TOOL_TYPE_MOUSE }
         val c = MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = if (press) 1f else 0f; setAxisValue(MotionEvent.AXIS_VSCROLL, scroll) }
-        val e = MotionEvent.obtain(if (press) downTime else now, now, action, 1, arrayOf(p), arrayOf(c), 0, buttons, 1f, 1f, 0, 0,
+        val e = MotionEvent.obtain(if (press) downTime else now, now, action, 1, arrayOf(p), arrayOf(c), held, buttons, 1f, 1f, 0, 0,
             if (finger) InputDevice.SOURCE_TOUCHSCREEN else InputDevice.SOURCE_MOUSE, 0)
         if (press) root.dispatchTouchEvent(e) else root.dispatchGenericMotionEvent(e)
         e.recycle()

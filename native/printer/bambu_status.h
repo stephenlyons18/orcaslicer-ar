@@ -62,6 +62,10 @@ public:
                 y["there"] = kind < 4 && id < 128 ? bits(full, id * 4 + i) == 1 : id >= 128 && bits(full, 16 + id - 128) == 1; r["trays"].push_back(y);
             }
         }
+        // the camera, as Orca's DeviceManager reads it: "local" pictures, "rtsps" or "rtsp" a video, "disabled" or "none"; left out if nothing is said
+        const json ipcam = obj(state, "ipcam"); if (ipcam.contains("ipcam_dev")) r["has_camera"] = str(ipcam, "ipcam_dev") == "1";
+        if (const json l = obj(ipcam, "liveview"); l.contains("local")) r["liveview"] = str(l, "local");
+        if (ipcam.contains("rtsp_url")) { const std::string u = str(ipcam, "rtsp_url"); r["liveview"] = u.empty() ? "none" : u == "disable" ? "disabled" : u.compare(0, 5, "rtsps") == 0 ? "rtsps" : "rtsp"; }      // never the address itself
         // the spools beside the printer: one, or one for each nozzle (255 the right, 254 the left one)
         if (auto v = state.find("vir_slot"); v != state.end() && v->is_array()) { for (const json& x : *v) if (x.is_object()) { if (num(x, "id", 0) == 255) r["spool"] = tray(x, 254); else if (num(x, "id", 0) == 254) r["spool_left"] = tray(x, 253); } }
         else if (auto o = state.find("vt_tray"); o != state.end() && o->is_object()) r["spool"] = tray(*o, 254);

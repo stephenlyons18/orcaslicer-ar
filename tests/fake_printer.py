@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """A Bambu printer on this computer: MQTT and FTPS inside TLS, as the real ones speak them, and their bad days.
-usage: fake_printer.py <empty folder> [port for files, else any] [serial]. Prints "<mqtt port> <ftps port> <control port> <camera port>". Nothing of a real printer is in here.
-Control, one line each: code|cert|report <json>|drop|deaf|full|cut|mute|plain, live (it reacts to what the Device tab sends) on/off, got (commands), files, inside (what the sent .3mf files hold), logins, resumed, reset."""
-import copy, hashlib, io, json, os, re, socket, ssl, subprocess, sys, threading, time, zipfile
+usage: fake_printer.py <empty folder> [port for files, else any] [serial]. Prints "<mqtt port> <ftps port> <control port> <camera port> <video port>". Nothing of a real printer is in here.
+Control, one line each: code|cert|report <json>|drop|deaf|full|cut|mute|plain, live (it reacts to what the Device tab sends) on/off, dark (Liveview off), basic, h265, holes (lost packets) on/off, drop_video, asked (of the video), got (commands), files, inside (what the sent .3mf files hold), logins, resumed, reset."""
+import base64, copy, hashlib, io, json, os, re, select, socket, ssl, subprocess, sys, threading, time, zipfile
 
 CODE, DIR, DATA, SERIAL = "12345678", sys.argv[1], int((sys.argv + ["0"])[2]), sys.argv[3] if len(sys.argv) > 3 else "FAKE00A000000001"
+AT = os.environ.get("PRINTER_AT", "127.0.0.1")      # where it listens; its control port is always here
 PICTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "camera.jpg")
+# ours: ffmpeg -f lavfi -i testsrc2=size=640x360:rate=10:duration=2 -pix_fmt yuv420p -c:v libx264 -profile:v high -preset veryslow -tune zerolatency -crf 38 -g 10 -keyint_min 10 -sc_threshold 0
+# -x264-params slices=2:sliced-threads=0 -bsf:v filter_units=remove_types=6 -f h264 camera.h264: 20 pictures in two slices each, every tenth stands alone
+VIDEO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "camera.h264")
 FULL = {"print": {"command": "push_status", "msg": 0, "sequence_id": "1", "gcode_state": "IDLE", "mc_percent": 0, "nozzle_temper": 24.5, "nozzle_target_temper": 0, "bed_temper": 22,
                   "bed_target_temper": 0, "nozzle_diameter": "0.4", "nozzle_type": "stainless_steel", "wifi_signal": "-45dBm", "layer_num": 0, "total_layer_num": 0, "print_error": 0, "hms": [],
                   "cali_version": 0, "ams": {"tray_now": "255", "tray_exist_bits": "1", "ams": [{"id": "0", "humidity": "4", "tray": [{"id": "0", "tray_type": "PLA", "tray_info_idx": "GFA00", "tray_color": "00AE42FF", "remain": 80, "nozzle_temp_min": "190", "nozzle_temp_max": "230", "tag_uid": "0000000000000000"}, {"id": "1"}]}]},
@@ -29,6 +33,7 @@ class Printer:
 
     def reset(self):
         self.code, self.cert, self.drop, self.deaf, self.full, self.cut, self.mute, self.plain, self.live = CODE, "good", 0, False, False, False, False, False, False
+        self.dark = self.basic = self.h265 = self.holes = False; self.asked, self.viewers = [], []
         self.got, self.files, self.logins, self.resumed, self.clients = [], {}, [], 0, []; self.state = copy.deepcopy(FULL["print"])
 
     def context(self):
@@ -126,7 +131,7 @@ class Printer:
                 elif not ok: say("530 no")
                 elif c in ("PBSZ", "PROT", "TYPE"): say("200 ok")
                 elif c == "PASV":
-                    listener = socket.create_server(("127.0.0.1", DATA)); p = listener.getsockname()[1]; say(f"227 Entering Passive Mode (10,9,8,7,{p >> 8},{p & 255}).")      # a wrong address, as behind a router
+                    listener = socket.create_server((AT, DATA)); p = listener.getsockname()[1]; say(f"227 Entering Passive Mode (10,9,8,7,{p >> 8},{p & 255}).")      # a wrong address, as behind a router
                 elif c == "STOR":
                     if self.full: say("552 full"); listener.close(); continue
                     say("150 go"); d, _ = listener.accept(); listener.close(); d = context.wrap_socket(d, server_side=True)
@@ -171,6 +176,58 @@ class Printer:
         except OSError: pass
         finally: s.close()
 
+    # ---- the camera of an X1, P2S or H2: RTSP inside TLS, the video (H.264 over RTP) in the same connection
+    def rtsp(self, raw):
+        if self.dark: raw.close(); return
+        try: s = self.context().wrap_socket(raw, server_side=True)
+        except (ssl.SSLError, OSError): return
+        md5 = lambda t: hashlib.md5(t.encode()).hexdigest(); nonce, realm, base, b, play, heard = os.urandom(8).hex(), 'Fake \\"Camera\\"', "rtsps://127.0.0.1/streaming/live/1/", b"", None, time.time(); self.viewers.append(s)
+        want = f'Basic realm="{realm}"' if self.basic else f'Digest realm="{realm}", nonce="{nonce}"'
+        def right(method, url, a):
+            if self.basic: return a == "Basic " + base64.b64encode(f"bblp:{self.code}".encode()).decode()
+            v = dict(re.findall(r'(\w+)="((?:[^"\\]|\\.)*)"', a)); return a.startswith("Digest ") and v.get("nonce") == nonce and v.get("uri") == url and v.get("response") == md5(md5(f'bblp:{realm}:{self.code}'.replace("\\", "")) + f":{nonce}:" + md5(f"{method}:{url}"))
+        try:
+            while True:
+                while b"\r\n\r\n" not in b:
+                    if play: s.sendall(next(play))
+                    if not play or select.select([s], [], [], 0.05)[0]:
+                        k = s.recv(65536)
+                        if not k: return
+                        b += k
+                    if time.time() - heard > 2.5 and play: return                       # it said "timeout=2"
+                q, _, b = b.partition(b"\r\n\r\n"); q = q.decode().split("\r\n"); method, url, _ = q[0].split(" "); h = {k.lower(): v for k, v in (l.split(": ", 1) for l in q[1:])}; heard = time.time()
+                self.asked.append(q); code, more, body = 200, [], ""
+                if method == "OPTIONS": more = ["Public: OPTIONS, DESCRIBE, SETUP, TEARDOWN, PLAY, GET_PARAMETER"]
+                elif not right(method, url, h.get("authorization", "")): code, more = 401, ["WWW-Authenticate: " + want]
+                elif method == "DESCRIBE":
+                    sps, pps = [base64.b64encode(n).decode() for n in units()[:2]]; more = ["Content-Base: " + base, "Content-Type: application/sdp"]
+                    body = "v=0\r\ns=fake\r\na=control:*\r\nm=audio 0 RTP/AVP 97\r\na=control:track0\r\nm=video 0 RTP/AVP 96\r\n" + ("a=rtpmap:96 H265/90000\r\n" if self.h265 else f"a=rtpmap:96 H264/90000\r\na=fmtp:96 packetization-mode=1;profile-level-id=64001E;sprop-parameter-sets={sps},{pps}\r\n") + "a=control:track1\r\n"
+                elif method == "SETUP": code, more = (200, ["Transport: RTP/AVP/TCP;unicast;interleaved=2-3", "Session: 5E55;timeout=2"]) if url == base + "track1" and "interleaved=0-1" in h["transport"] else (461, [])
+                elif h.get("session") != "5E55": code = 454
+                s.sendall("\r\n".join([f"RTSP/1.0 {code} so", "CSeq: " + h["cseq"], *more, *([f"Content-Length: {len(body)}"] if body else []), "", body]).encode())
+                if method == "PLAY" and code == 200: play = self.packets()
+                if method == "TEARDOWN": return
+        except (OSError, ValueError, KeyError): pass
+        finally: self.viewers = [k for k in self.viewers if k is not s]; s.close()
+
+    def packets(self):
+        """The clip over and over, a picture at a time, as packets of channel 2; the numbers and the clock run over soon."""
+        seq, clock, pictures = 65500, 2 ** 32 - 30000, [[]]
+        for n in units():
+            if n[0] & 31 in (7, 1, 5) and pictures[-1] and pictures[-1][-1][0] & 31 in (1, 5) and (n[0] & 31 == 7 or n[1] & 128): pictures.append([])
+            pictures[-1].append(n)
+        while True:
+            for p in pictures:
+                parts = [b"\x78" + b"".join(len(n).to_bytes(2, "big") + n for n in p[:2])] if p[0][0] & 31 == 7 else []
+                for n in p[2 if parts else 0:]:
+                    if len(n) <= 1000: parts.append(n); continue
+                    c = [n[i:i + 1000] for i in range(1, len(n), 1000)]; parts += [bytes([n[0] & 0xE0 | 28, n[0] & 31 | (128 if i == 0 else 0) | (64 if i == len(c) - 1 else 0)]) + k for i, k in enumerate(c)]
+                r = b"$\x03\x00\x08" + b"\x80\xc9\0\1\0\0\0\7"                    # a report of the sender
+                for i, k in enumerate(parts):
+                    seq = (seq + 1) % 65536; k = bytes([0x80, 96 | (128 if i == len(parts) - 1 else 0)]) + seq.to_bytes(2, "big") + clock.to_bytes(4, "big") + b"\0\0\0\7" + k
+                    if not (self.holes and seq % 9 == 0): r += b"$\x02" + len(k).to_bytes(2, "big") + k
+                clock = (clock + 9000) % 2 ** 32; yield r
+
     # ---- what the test wants
     def control(self, s):
         f = s.makefile("rw")
@@ -178,11 +235,15 @@ class Printer:
             c, _, a = line.strip().partition(" ")
             if c == "reset": [k.close() for k in list(self.clients)]; self.reset(); r = "ok"
             elif c in ("code", "cert"): setattr(self, c, a); r = "ok"
-            elif c in ("deaf", "full", "cut", "mute", "plain", "live"): setattr(self, c, a == "on"); r = "ok"
+            elif c in ("deaf", "full", "cut", "mute", "plain", "live", "dark", "basic", "h265", "holes"): setattr(self, c, a == "on"); r = "ok"
             elif c == "report": [self.report(k, a.encode()) for k in list(self.clients)]; r = "ok"
             elif c == "drop":
                 for k in list(self.clients): k.shutdown(socket.SHUT_RDWR)
                 r = "ok"
+            elif c == "drop_video":
+                for k in list(self.viewers): k.shutdown(socket.SHUT_RDWR)
+                r = "ok"
+            elif c == "asked": r = json.dumps(self.asked)
             elif c == "got": r = json.dumps(self.got)
             elif c == "files": r = json.dumps({k: [len(v), hashlib.md5(v).hexdigest()] for k, v in self.files.items()})
             elif c == "inside": r = json.dumps({k: zipfile.ZipFile(io.BytesIO(v)).namelist() for k, v in self.files.items() if k.endswith(".3mf")})
@@ -193,8 +254,11 @@ class Printer:
             f.write(r + "\n"); f.flush()
 
 
+def units(): return [n for n in re.split(b"\0\0\0?\1", open(VIDEO, "rb").read()) if n]
+
+
 def serve(handler, p=None):
-    l = socket.create_server(("127.0.0.1", 0))
+    l = socket.create_server((AT if p else "127.0.0.1", 0))
     def loop():
         while True:
             s, _ = l.accept()
@@ -204,4 +268,4 @@ def serve(handler, p=None):
 
 
 if __name__ == "__main__":
-    certificates(); p = Printer(); print(serve(p.mqtt, p), serve(p.ftps, p), serve(p.control), serve(p.camera, p), flush=True); threading.Event().wait()
+    certificates(); p = Printer(); print(serve(p.mqtt, p), serve(p.ftps, p), serve(p.control), serve(p.camera, p), serve(p.rtsp, p), flush=True); threading.Event().wait()
