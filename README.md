@@ -13,7 +13,7 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | ------- | ----- |
 | Meta Quest 3S | test device; first tried on 2026-12-31, changes since then only on the simulated headset |
 | Other Quests, Steam Frame, Pico, Android XR (the same APK) | expected to work; untested |
-| PC VR through SteamVR, including a Steam Machine with a headset | planned; needs a desktop build |
+| PC VR through SteamVR, including a Steam Machine with a headset | begun: the room works on Linux in a simulated headset, no window yet ([docs/PC.md](docs/PC.md)); SteamVR expected, untested |
 
 ## Status
 
