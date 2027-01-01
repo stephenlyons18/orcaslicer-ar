@@ -30,7 +30,8 @@ get_engine() {   # the pinned engine with our patches; ours are replaced when th
   mark_patched
 }
 mark_patched() {   # what the tree holds now is ours: its diff, and the files that only exist because of the patches
-  cat "$AR_REPO"/patches/*.patch | sed -n '/^--- \/dev\/null/{n;s/^+++ b\///p}' > "$AR_ENGINE/.git/orca-ar-patched.new"; engine_diff > "$AR_ENGINE/.git/orca-ar-patched"
+  cat "$AR_REPO"/patches/*.patch | sed -n '/^--- \/dev\/null/{n;s/^+++ b\///p}' > "$AR_ENGINE/.git/orca-ar-patched.new"
+  patched_new | (cd "$AR_ENGINE"; xargs -r git reset -q --); engine_diff > "$AR_ENGINE/.git/orca-ar-patched"      # (no longer "added", or the next diff differs)
 }
 new_patch() {   # <name>: the engine tree minus its commit and our patches; a file that is new there counts after "git add -N"
   local t n p; t=$(mktemp -d); n=$(printf %04d $((10#$(ls "$AR_REPO/patches" | tail -1 | cut -c1-4) + 1)))
