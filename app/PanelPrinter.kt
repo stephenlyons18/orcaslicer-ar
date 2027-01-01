@@ -58,6 +58,14 @@ object Bambu {
     @JvmStatic external fun probe(host: String, roots: ByteArray): ByteArray
     @JvmStatic external fun connect(host: String, serial: String, code: String, pins: Array<String>)
     @JvmStatic external fun disconnect()
+    private var linked: List<Any>? = null
+    /** Connects, unless this connection already stands or is being made: opening the Device tab again must not end a working one. anew: the user asked for it. */
+    @Synchronized fun link(p: SavedPrinter, code: String, anew: Boolean) {
+        val to = listOf(p.host, p.serial, code.hashCode(), p.pins.toList())
+        if (!anew && to == linked && (state == State.Connecting || state == State.Connected || state == State.Waiting)) return
+        linked = to; connect(p.host, p.serial, code, p.pins.toTypedArray())
+    }
+    @Synchronized fun unlink() { linked = null; disconnect() }
     @JvmStatic external fun upload(host: String, serial: String, code: String, pins: Array<String>, file: String, name: ByteArray, progress: Progress): ByteArray
 
     /** A start, pause, resume or stop, or only the check of a start: what the printer last said decides (bambu_commands.h). Empty: done, else why not. */
@@ -183,7 +191,7 @@ fun PrinterPanel(app: AppState, profile: String) {
     // connected while its profile is chosen, also with another tab open (AppState outlives this screen)
     LaunchedEffect(profile, saved, again) {
         val code = p?.let { store.code(profile) }
-        withContext(Dispatchers.IO) { if (p != null && code != null) Bambu.connect(p.host, p.serial, code, p.pins.toTypedArray()) else Bambu.disconnect() }
+        withContext(Dispatchers.IO) { if (p != null && code != null) Bambu.link(p, code, again > 0) else Bambu.unlink() }
     }
     val sending: @Composable ColumnScope.() -> Unit = {
         Sending.running?.let { j ->
