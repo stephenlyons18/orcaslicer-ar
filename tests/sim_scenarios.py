@@ -1084,7 +1084,9 @@ def own_files(s, then=""): return [n for n in s.adb("shell", f"find /data/data/{
 
 def own_filaments(s):
     """The wizard's "Custom Filaments", a web page: in words only its picture tells what stands there."""
-    s.choose("Bambu PLA*"); time.sleep(0.8); s.choose("Add/Remove filament"); time.sleep(4); s.tap(0.60, 0.163); time.sleep(1)
+    s.choose("Bambu PLA*"); time.sleep(0.8)
+    if not s.has("Add/Remove filament"): drag_panel(s, (0.5, 0.78), (0.5, 0.25))      # (at the end of the list, which one more filament makes longer than its window)
+    s.choose("Add/Remove filament"); time.sleep(4); s.tap(0.60, 0.163); time.sleep(1)
 
 
 def own_filament(s):
