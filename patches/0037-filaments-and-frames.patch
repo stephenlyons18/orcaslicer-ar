@@ -973,7 +973,7 @@ index 0000000..47ef7dd
 +
 +} // namespace orca
 diff --git a/mobile/core/src/Filaments.cpp b/mobile/core/src/Filaments.cpp
-index 6a7460d..1b803ab 100644
+index 6a7460d..a7057e5 100644
 --- a/mobile/core/src/Filaments.cpp
 +++ b/mobile/core/src/Filaments.cpp
 @@ -30,7 +30,12 @@
@@ -1273,7 +1273,7 @@ index 6a7460d..1b803ab 100644
  // ---- MixedFilamentDialog::ShowModal: the app's dialog edits the result
  int MixedFilamentDialog::ShowModal()
  {
-@@ -1407,44 +1611,42 @@ static std::string to_orca_filament_id(const std::string &id)
+@@ -1407,44 +1611,44 @@ static std::string to_orca_filament_id(const std::string &id)
  
  static Commands reg({
      // the sidebar's "+" (Sidebar::add_filament: a physical slot before the mixed ones) and "-" (delete_filament: the last)
@@ -1338,6 +1338,8 @@ index 6a7460d..1b803ab 100644
 -             if (Core::get().app_config->get("auto_calculate_flush") != "disabled") s.auto_calc_flushing_volumes(-1);
 -         });
 -         if (!detail.empty()) st["notice"] = _u8L("There are some unknown or incompatible filaments mapped to generic preset.") + detail;
++         // (with an empty list the desktop's code would say that the printer is not connected)
++         if (!a.at("trays").empty() && !printer.is_filament_installed()) throw CommandError("The printer does not say of which type its filaments are.");
 +         struct Selected   // the printer is there for this command only
 +         {
 +             explicit Selected(MachineObject *m) { wxGetApp().getDeviceManager()->machine = m; }
