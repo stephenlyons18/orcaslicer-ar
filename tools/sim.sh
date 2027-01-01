@@ -61,7 +61,8 @@ I
     [ -s "$ORCA_KEYSTORE" ] || keytool -genkeypair -keystore "$ORCA_KEYSTORE" -storepass android -keypass android -alias orcadebug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=OrcaSlicer AR debug"
     "$BT/apksigner" sign --ks "$ORCA_KEYSTORE" --ks-pass pass:android --out "$SIM/headset.apk" "$B/aligned.apk"; ls -l "$SIM/headset.apk" ;;
   start)
-    if [ "$(adb get-state 2>/dev/null | tr -d '\r')" != device ]; then
+    # adb still tells of one that has just ended: it also has to be running
+    if [ "$(adb get-state 2>/dev/null | tr -d '\r')" != device ] || ! tasklist.exe 2>/dev/null | grep -qi "qemu-system"; then
       # the window is off; the PC's graphics card draws. Started through cmd so that it outlives this shell.
       cat > "$WIN/start.cmd" <<'C'
 @echo off
