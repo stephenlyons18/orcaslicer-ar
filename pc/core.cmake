@@ -2,7 +2,7 @@
 # sources unchanged. What Android has and Linux has not is named here.
 set(ORCA_PC "${CMAKE_CURRENT_LIST_DIR}")
 set(SLIC3R_OPENGL_ES ON)                      # the app draws with OpenGL ES 3 everywhere, through EGL, which Linux has too
-add_compile_definitions(SLIC3R_OPENGL_ES=1 EGL_NO_X11)
+add_compile_definitions(SLIC3R_OPENGL_ES=1 EGL_NO_X11 GLAD_GLES2_USE_SYSTEM_EGL=1)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 include_directories(SYSTEM "${CMAKE_CURRENT_LIST_DIR}/include" "${ORCA_PC_GL_HEADERS}")
 find_package(JNI REQUIRED COMPONENTS JVM)
@@ -26,5 +26,7 @@ macro(option _name _text)
     if ("${_name}" STREQUAL "ORCA_MOBILE_CORE")
         add_subdirectory("${CMAKE_SOURCE_DIR}/../mobile/core" "${CMAKE_BINARY_DIR}/mobile-core")
         target_sources(orcacore PRIVATE "${ORCA_PC}/log.cpp")
+        # Android's jni.h takes a JNIEnv** where everybody else's takes a void**
+        set_source_files_properties("${CMAKE_SOURCE_DIR}/../mobile/core/src/Host.cpp" TARGET_DIRECTORY orcacore PROPERTIES COMPILE_OPTIONS -fpermissive)
     endif ()
 endmacro()

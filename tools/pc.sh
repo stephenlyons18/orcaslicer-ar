@@ -25,7 +25,7 @@ case ${1:?usage: tools/pc.sh deps|core|console} in
     [ -f "$PC/core/build.ninja" ] || cmake -S "$AR_ENGINE/orcaslicer-src" -B "$PC/core" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$P" -DORCA_DEPS_PREFIX="$P" \
       -DCMAKE_PROJECT_OrcaSlicer_INCLUDE="$HERE/pc/core.cmake" -DORCA_PC_GL_HEADERS="$PC/gl" -DORCA_MOBILE_CORE=OFF \
       -DSLIC3R_GUI=OFF -DSLIC3R_STATIC=ON -DSLIC3R_PCH=OFF -DSLIC3R_CAD=ON -DSLIC3R_ENC_CHECK=OFF -DBUILD_TESTS=OFF -DORCA_TOOLS=OFF -DORCA_BUILD_PYTHON_STUBGEN_MODULE=OFF
-    nice -n 10 ninja -C "$PC/core" -j"$JOBS" orcacore ;;
+    nice -n 10 ninja -C "$PC/core" -j"$JOBS" ${KEEP_GOING:+-k0} orcacore ;;
   console)
     mkdir -p "$PC/classes"; javac -d "$PC/classes" "$HERE"/pc/java/org/orcaport/mobile/engine/*.java
     data=${2:-$PC/data}; mkdir -p "$data"
