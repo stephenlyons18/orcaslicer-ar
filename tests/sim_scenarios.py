@@ -958,6 +958,15 @@ def typed(s, at, keys, names):
     n = s.log().count("keyboard for"); s.tap(*at); s.wait(lambda: s.log().count("keyboard for") > n, 5, "the keyboard"); s.at("R", (0.2, 1.5, -0.4)); s.head(0, 1.6, -0.2); s.frames(4); type_keys(s, keys, [*names, "OK"]); time.sleep(0.6); s.controllers(); s.face()
 
 
+def search(s):
+    """Presses "Look for it". The computer's own way between the simulator and the simulated printer stands still for some seconds now and then: then once more, as a user would, and the log of the test says so."""
+    for n in range(3):
+        s.tap(0.27, 0.334); time.sleep(1.5); s.wait(lambda: s.has("Access code*") or s.has("*not like a Bambu printer*"), 15, "an answer about the printer")
+        if not s.has("*not like a Bambu printer*"): return
+        print(f"note: the simulated printer was not reached, press {n + 1}", flush=True)
+    check(False, "the simulated printer is not reached")
+
+
 def yes(s):
     at = s.green((0.35, 0.35, 0.7, 0.75)); check(at, "no question"); s.tap(*at); time.sleep(0.8)
 
@@ -970,7 +979,7 @@ def printer(s):
     once, with the file that was sent; a cancel after the upload still counts; pausing, going on, stopping, and what the printer refuses."""
     with FakePrinter(s) as p:
         s.start(); cube(s); device = lambda: (s.controllers(), s.face(), s.tap(0.31, 0.081), time.sleep(0.8)); commands = lambda: [j["print"]["command"] for j in json.loads(p("got")) if "print" in j]; files = lambda: json.loads(p("files")); PRINT, NOW, PLATE, CANCEL, PAUSE, STOP = (0.965, 0.081), (0.665, 0.688), (0.313, 0.475), (0.047, 0.782), (0.045, 0.834), (0.124, 0.834)
-        def connect(code): s.tap(0.27, 0.334); time.sleep(1.5); s.tap(0.247, 0.4165); typed(s, (0.46, 0.4795), LETTERS, code); s.tap(0.30, 0.5395)
+        def connect(code): search(s); s.tap(0.247, 0.4165); typed(s, (0.46, 0.4795), LETTERS, code); s.tap(0.30, 0.5395)
         device(); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); connect("1111"); s.wait(lambda: "printer Failed" in s.log(), 10, "the refused code"); s.panel_shot(f"{s.out}/{s.headset}-printer-code.png", step=2)
         s.tap(0.378, 0.15); time.sleep(0.8); connect("12345678"); s.wait(lambda: "printer reports" in s.log(), 10, "the printer's status"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-printer.png", step=2)
         k = s.log().count("a print of"); s.tap(0.805, 0.081); s.wait(lambda: s.log().count("a print of") > k, 60, "the print"); s.controllers(); s.face(); s.tap(0.857, 0.081); time.sleep(0.8); s.tap(0.865, 0.14); time.sleep(1); check(s.has("Print") and not s.has("Print now"), "choosing it in the menu opened the window already"); s.tap(*PRINT); time.sleep(1); check(s.has("Print now"), "the window that asks"); s.panel_shot(f"{s.out}/{s.headset}-print-question.png", step=2)
@@ -1050,7 +1059,7 @@ def warnings(s):
     """The printer's codes in words: those every series of printers agrees on, else the code alone; and nothing is sent for it."""
     word = lambda c: {"attr": int(c[:8], 16), "code": int(c[8:], 16)}
     with FakePrinter(s, "03900A000000001") as p:
-        s.start(); s.controllers(); s.face(); s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); s.tap(0.27, 0.334); time.sleep(1.5); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer")
+        s.start(); s.controllers(); s.face(); s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); search(s); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer")
         says(p, "PAUSE", hms=[word("03000F0000010001"), word("0300910000010008")]); s.wait(lambda: s.has("Abnormal accelerometer data detected. Please try restarting the printer."), 15, "the warning in words"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-warnings.png", step=2)
         check(s.has("0300-0F00-0001-0001*") and s.has("*no text for*") and s.has("0300-9100-0001-0008") and s.has("Bambu's page"), f"the codes: {[t[4] for t in s.texts()]}"); says(p, "RUNNING", hms=[]); check(not s.has("*accelerometer*") and not s.has("Bambu's page"), "it stays"); check(not json.loads(p("got")), "something was sent to the printer")
     s.start(); cube(s)
@@ -1060,7 +1069,7 @@ def ams(s):
     """What the printer has loaded becomes the filaments of an empty project, after a look at the list. Without a connected printer it says so."""
     with FakePrinter(s, "03900A000000001") as p:
         s.start(); s.choose("#ams_fila_sync"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-ams-none.png", step=2); check(not s.has("Synchronize now"), "a list without a printer")
-        s.controllers(); s.face(); s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); s.tap(0.27, 0.334); time.sleep(1.5); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer")
+        s.controllers(); s.face(); s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); search(s); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer")
         s.choose("Prepare", "#ams_fila_sync"); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-ams.png", step=2); check(s.has("*AMS A1: PLA") and s.has("*Ext spool: PETG") and not s.has("Mapping"), "both spools, and nothing to map in an empty project")
         s.choose("Synchronize now"); s.wait(lambda: s.has("*unknown or incompatible filaments*"), 10, "the word about the spool without a number"); s.choose("OK"); time.sleep(1.5); s.panel_shot(f"{s.out}/{s.headset}-ams-after.png", step=2)
         check(s.has("Bambu PLA*") and s.has("*PETG*") and s.has("2") and not s.has("*(PLA)*"), f"the project's two filaments: {[t[4] for t in s.texts()]}"); check(not json.loads(p("got")), "something was sent to the printer")
@@ -1071,7 +1080,7 @@ def ams_map(s):
     """A project with an object can keep its list: its filament gets the spool of its type, first only the colour, which the print then has; then the other spool joins it. A cancel changes nothing."""
     names = lambda: [t[4] for t in s.texts() if t[0] < 0.3 and 0.45 < t[1] < 0.55 and re.match("Bambu|Generic", t[4])]
     with FakePrinter(s, "03900A000000001") as p:
-        s.controllers(); s.face(); s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); s.tap(0.27, 0.334); time.sleep(1.5); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer")
+        s.controllers(); s.face(); s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); search(s); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer")
         s.choose("Prepare"); one = names(); s.choose("#ams_fila_sync"); time.sleep(0.8); s.panel_shot(f"{s.out}/{s.headset}-ams-map.png", step=2); check(s.has("Mapping") and s.has("Overwriting") and s.has("AMS A1: PLA") and not s.has("Ext spool*"), "the spool of its type is proposed"); s.choose("Cancel"); time.sleep(0.5); check(names() == one, "changed by a cancel")
         s.choose("#ams_fila_sync", "Color only", "Synchronize now"); time.sleep(1.5)
         if s.has("*unknown or incompatible filaments*"): s.choose("OK")

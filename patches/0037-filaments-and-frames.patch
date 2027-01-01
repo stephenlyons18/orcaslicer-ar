@@ -254,6 +254,37 @@ index 120d681..564978b 100644
          Separator()
          ToolIcon("instance_add", "Add instance", hasSel) { app.projectCall("objects.instances", jobj("delta" to 1)) }
          ToolIcon("instance_remove", "Remove instance", hasSel) { app.projectCall("objects.instances", jobj("delta" to -1)) }
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/Sidebar.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/Sidebar.kt
+index ca3be05..fe830dd 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/Sidebar.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/prepare/Sidebar.kt
+@@ -146,7 +146,7 @@ private fun PrinterCard(app: AppState, p: JSONObject) {
+         }
+     }
+     if (open) PresetPicker(list, p.optString("name"), { open = false }, listOf(
+-        tr("Select/Remove printers (system presets)") to { app.wizard = "models" },
++        tr("Select/Remove printers (system presets)") to { app.wizard = "models_only" },
+         tr("Create printer") to { app.createPrinter = true })) { open = false; app.selectPreset("printer", it) }
+ }
+ 
+@@ -200,7 +200,7 @@ private fun FilamentSection(app: AppState, st: JSONObject) {
+         }
+         if (semm) BoxedIcon("add_filament", tr("Add one filament"), enabled = !area.optBoolean("at_limit")) { app.call("filaments.add") { result(it) } }
+         if (app.spools != null && app.presets.optBoolean("bbl")) BoxedIcon("ams_fila_sync", tr("Synchronize filament list from AMS")) { app.syncAms() }
+-        BoxedIcon("settings", tr("Set filaments to use")) { app.wizard = "filaments" }
++        BoxedIcon("settings", tr("Set filaments to use")) { app.wizard = "filament_only" }
+     }
+     if (folded) return
+     Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+@@ -248,7 +248,7 @@ private fun FilamentSlot(app: AppState, slot: Int, f: JSONObject, multi: Boolean
+             }
+         }
+     }
+-    if (open) PresetPicker(list, f.optString("name"), { open = false }, listOf(tr("Add/Remove filament") to { app.wizard = "filaments" })) {
++    if (open) PresetPicker(list, f.optString("name"), { open = false }, listOf(tr("Add/Remove filament") to { app.wizard = "filament_only" })) {
+         open = false; app.selectPreset("filament", it, slot)
+     }
+     if (color) ColorPickerDialog(parseColor(f.optString("color")), onDismiss = { color = false }) { hex ->
 diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/CreateFilamentDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/CreateFilamentDialog.kt
 new file mode 100644
 index 0000000..88de2bb
