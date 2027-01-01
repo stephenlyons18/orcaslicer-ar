@@ -942,14 +942,27 @@ class FakePrinter:
     """tests/fake_printer.py on this computer; the simulated headset reaches it as 127.0.0.1. Never a real printer."""
     FILES = 18990
     def __init__(self, s, *serial):
-        self.s, self.dir = s, tempfile.mkdtemp(); self.p = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_printer.py"), self.dir, str(self.FILES), *serial], stdout=subprocess.PIPE, text=True)
+        self.s, self.dir, self.at = s, tempfile.mkdtemp(), self.way(); self.p = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_printer.py"), self.dir, str(self.FILES), *serial], stdout=subprocess.PIPE, text=True, env={**os.environ, "PRINTER_AT": self.at})
         mqtt, ftps, self.control, camera = map(int, self.p.stdout.readline().split()); self.ports = {8883: mqtt, 990: ftps, 6000: camera, self.FILES: self.FILES}
-        for there, here in self.ports.items(): s.adb("reverse", f"tcp:{there}", f"tcp:{here}")
+        self.redirect()
+    @staticmethod
+    def way():
+        """In WSL the address that Windows, and so the emulator, reaches directly: its relay for 127.0.0.1 refuses a new port now and then."""
+        if "microsoft" not in open("/proc/version").read().lower(): return "127.0.0.1"
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u: u.connect(("192.0.2.1", 9)); return u.getsockname()[0]      # (nothing is sent)
+    def redirect(self, on=True):
+        """The app always speaks to 127.0.0.1 and a real printer's ports; the emulator turns that into this computer's."""
+        if self.at == "127.0.0.1":
+            for there, here in self.ports.items(): self.s.adb("reverse", *([f"tcp:{there}", f"tcp:{here}"] if on else ["--remove", f"tcp:{there}"]))
+            return
+        rules = ["echo 1 > /proc/sys/net/ipv4/conf/all/route_localnet", *(f"(iptables -w -t nat -N {c} 2>/dev/null; iptables -w -t nat -F {c}; iptables -w -t nat -C {to} -j {c} 2>/dev/null || iptables -w -t nat -A {to} -j {c})" for c, to in (("orcasim_to", "OUTPUT"), ("orcasim_from", "POSTROUTING")))]
+        if on: rules += [f"iptables -w -t nat -A orcasim_to -d 127.0.0.1 -p tcp --dport {there} -j DNAT --to-destination {self.at}:{here}" for there, here in self.ports.items()] + [f"iptables -w -t nat -A orcasim_from -s 127.0.0.1 -d {self.at} -j MASQUERADE"]
+        self.s.adb("shell", "; ".join(rules[:3]) + "".join(" && " + r for r in rules[3:]))
     def __call__(self, line):
         with socket.create_connection(("127.0.0.1", self.control), 5) as c: f = c.makefile("rw"); f.write(line + "\n"); f.flush(); return f.readline().strip()
     def __enter__(self): return self
     def __exit__(self, *_):
-        for there in self.ports: self.s.adb("reverse", "--remove", f"tcp:{there}")
+        self.redirect(False)
         self.p.kill(); self.p.wait(); shutil.rmtree(self.dir)
 
 

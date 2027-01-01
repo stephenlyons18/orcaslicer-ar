@@ -5,6 +5,7 @@ Control, one line each: code|cert|report <json>|drop|deaf|full|cut|mute|plain, l
 import hashlib, io, json, os, re, socket, ssl, subprocess, sys, threading, time, zipfile
 
 CODE, DIR, DATA, SERIAL = "12345678", sys.argv[1], int((sys.argv + ["0"])[2]), sys.argv[3] if len(sys.argv) > 3 else "FAKE00A000000001"
+AT = os.environ.get("PRINTER_AT", "127.0.0.1")      # where it listens; its control port is always here
 PICTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "camera.jpg")
 FULL = {"print": {"command": "push_status", "msg": 0, "sequence_id": "1", "gcode_state": "IDLE", "mc_percent": 0, "nozzle_temper": 24.5, "nozzle_target_temper": 0, "bed_temper": 22,
                   "bed_target_temper": 0, "nozzle_diameter": "0.4", "wifi_signal": "-45dBm", "layer_num": 0, "total_layer_num": 0, "print_error": 0, "hms": [],
@@ -116,7 +117,7 @@ class Printer:
                 elif not ok: say("530 no")
                 elif c in ("PBSZ", "PROT", "TYPE"): say("200 ok")
                 elif c == "PASV":
-                    listener = socket.create_server(("127.0.0.1", DATA)); p = listener.getsockname()[1]; say(f"227 Entering Passive Mode (10,9,8,7,{p >> 8},{p & 255}).")      # a wrong address, as behind a router
+                    listener = socket.create_server((AT, DATA)); p = listener.getsockname()[1]; say(f"227 Entering Passive Mode (10,9,8,7,{p >> 8},{p & 255}).")      # a wrong address, as behind a router
                 elif c == "STOR":
                     if self.full: say("552 full"); listener.close(); continue
                     say("150 go"); d, _ = listener.accept(); listener.close(); d = context.wrap_socket(d, server_side=True)
@@ -178,7 +179,7 @@ class Printer:
 
 
 def serve(handler, p=None):
-    l = socket.create_server(("127.0.0.1", 0))
+    l = socket.create_server((AT if p else "127.0.0.1", 0))
     def loop():
         while True:
             s, _ = l.accept()
