@@ -181,7 +181,7 @@ extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeT
     std::lock_guard<std::mutex> l(gToolsLock); gTools = std::move(t); ++gToolsSeen;
 }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeKeyboard(JNIEnv*, jobject, jint layout) { gKeyboard = layout; }
-extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeMulti(JNIEnv*, jobject, jboolean on) { gMulti = on; }
+extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeMulti(JNIEnv*, jobject, jint mode) { gMulti = mode; }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeEdit(JNIEnv*, jobject, jboolean window) { gEdit = window ? 1 : 0; }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeStop(JNIEnv* e, jobject) {
     if (!gRun.exchange(false)) return;

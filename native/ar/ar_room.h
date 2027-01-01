@@ -36,7 +36,7 @@ constexpr double kPixelAngle = 0.0012;     // size of a gizmo "pixel" as seen fr
 std::mutex gStatusLock; std::string gStatus;       // what the app is busy with, shown over the plate
 struct Tool { std::string name; float x, y, w, h; };       // a button of the window's toolbar, px on the panel
 std::mutex gToolsLock; std::vector<Tool> gTools; std::atomic<int> gToolsSeen{0};
-std::atomic<bool> gMulti{false}; std::atomic<int> gKeyboard{-1};
+std::atomic<int> gMulti{0}, gKeyboard{-1};    // gMulti: "Select multiple objects" is 0 off, 1 on, 2 on and takes out
 
 struct ArRoom {
     Interaction ia; Renderer renderer; Headset headset;
@@ -96,7 +96,7 @@ struct ArRoom {
             const float turned = len(cross(pressD, norm(d))), moved = len(o - pressO) * ia.model.scale;
             if (!dragging && turned < kDragStart && moved < kDragStart) return;
             if (!dragging) {
-                // "Select multiple objects" is on: a pull over the empty bed draws a frame around what to select
+                // "Select multiple objects" is on: a pull over the empty bed draws a frame around what to select, or to take out
                 if (gMulti && !hit(pressHit) && orca_ar_tool() <= ORCA_AR_PLACING && onBed(pressO, pressD, &frameFrom)) { frameTo = frameFrom; framing = true; return; }
                 ray(pressO, pressD);                      // from where it was pressed, so what is held does not slip
                 dragging = orca_ar_drag_start() == 1;
@@ -123,16 +123,17 @@ struct ArRoom {
         *at = v3(p.x, p.y, 0); return true;
     }
     void framed() {
-        char b[160]; std::snprintf(b, sizeof b, "{\"min\":[%.2f,%.2f],\"max\":[%.2f,%.2f]}", std::min(frameFrom.x, frameTo.x), std::min(frameFrom.y, frameTo.y), std::max(frameFrom.x, frameTo.x), std::max(frameFrom.y, frameTo.y));
+        char b[180]; std::snprintf(b, sizeof b, "{\"min\":[%.2f,%.2f],\"max\":[%.2f,%.2f],\"remove\":%s}", std::min(frameFrom.x, frameTo.x), std::min(frameFrom.y, frameTo.y), std::max(frameFrom.x, frameTo.x), std::max(frameFrom.y, frameTo.y), gMulti == 2 ? "true" : "false");
         LOG("a frame %s", b); room(Framed, b);
     }
     void showFrame() {
         if (!framing) return;
+        const V3 color = gMulti == 2 ? V3{0.88f, 0.28f, 0.28f} : V3{0.f, 0.59f, 0.53f};
         const float step = 0.0006f / ia.model.scale;       // a band of thin lines: one alone is hard to see
         const V3 lo = v3(std::min(frameFrom.x, frameTo.x), std::min(frameFrom.y, frameTo.y), 0.6f), hi = v3(std::max(frameFrom.x, frameTo.x), std::max(frameFrom.y, frameTo.y), 0.6f);
         for (int n = 0; n < 5; ++n) {
             const float g = n * step; const V3 c[4] = {v3(lo.x - g, lo.y - g, 0.6f), v3(hi.x + g, lo.y - g, 0.6f), v3(hi.x + g, hi.y + g, 0.6f), v3(lo.x - g, hi.y + g, 0.6f)};
-            for (int k = 0; k < 4; ++k) { const V3 a = c[k], e = c[(k + 1) % 4]; auto& l = ia.overlay.lines; l.insert(l.end(), {a.x, a.y, a.z, e.x, e.y, e.z, 0.f, 0.59f, 0.53f}); }
+            for (int k = 0; k < 4; ++k) { const V3 a = c[k], e = c[(k + 1) % 4]; auto& l = ia.overlay.lines; l.insert(l.end(), {a.x, a.y, a.z, e.x, e.y, e.z, color.x, color.y, color.z}); }
         }
     }
     std::string touched(V3 at) {

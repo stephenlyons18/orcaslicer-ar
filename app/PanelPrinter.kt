@@ -58,23 +58,35 @@ object Bambu {
     @JvmStatic external fun probe(host: String, roots: ByteArray): ByteArray
     @JvmStatic external fun connect(host: String, serial: String, code: String, pins: Array<String>)
     @JvmStatic external fun disconnect()
+    private var linked: List<Any>? = null
+    /** Connects, unless this connection already stands or is being made: opening the Device tab again must not end a working one. anew: the user asked for it. */
+    @Synchronized fun link(p: SavedPrinter, code: String, anew: Boolean) {
+        val to = listOf(p.host, p.serial, code.hashCode(), p.pins.toList())
+        if (!anew && to == linked && (state == State.Connecting || state == State.Connected || state == State.Waiting)) return
+        linked = to; connect(p.host, p.serial, code, p.pins.toTypedArray())
+    }
+    @Synchronized fun unlink() { linked = null; disconnect() }
     @JvmStatic external fun upload(host: String, serial: String, code: String, pins: Array<String>, file: String, name: ByteArray, progress: Progress): ByteArray
 
     /** A start, pause, resume or stop, or only the check of a start: what the printer last said decides (bambu_commands.h). Empty: done, else why not. */
     @JvmStatic private external fun order(serial: String, what: ByteArray): ByteArray
     fun order(p: SavedPrinter, act: String, job: JSONObject = JSONObject()): String = JSONObject(String(order(p.serial, JSONObject(job.toString()).put("act", act).toString().toByteArray()))).optString("text")
 
-    @JvmStatic external fun camera(host: String, serial: String, code: String, pins: Array<String>, roots: ByteArray)
+    @JvmStatic external fun printed(host: String, serial: String, code: String, pins: Array<String>, to: String): ByteArray
+    @JvmStatic external fun camera(host: String, serial: String, code: String, pins: Array<String>, roots: ByteArray, video: Boolean)
     @JvmStatic external fun cameraOff()
     @JvmStatic private external fun abilities(serial: String): ByteArray
     fun can(p: SavedPrinter) = JSONObject(String(abilities(p.serial)))
     @Keep @JvmStatic fun onPicture(jpeg: ByteArray) = PrinterCamera.picture(jpeg)
+    @Keep @JvmStatic fun onVideo(h264: ByteArray, w: Int, h: Int): Boolean = PrinterCamera.video(h264, w, h)
     @Keep @JvmStatic fun onCamera(error: ByteArray) = PrinterCamera.state(JSONObject(String(error)).optString("text"))
 
     enum class State { Off, Connecting, Connected, Waiting, Failed }
     var state by mutableStateOf(State.Off); private set
     var problem by mutableStateOf(""); private set
     var status by mutableStateOf<JSONObject?>(null); private set
+    /** the printer profile the connected printer was saved for */
+    @Volatile var profile = ""
 
     @Keep @JvmStatic fun onState(s: Int, error: ByteArray) {
         Log.i("orca-ar", "printer ${State.entries[s]}")            // never its address, number or code
@@ -182,7 +194,7 @@ fun PrinterPanel(app: AppState, profile: String) {
     // connected while its profile is chosen, also with another tab open (AppState outlives this screen)
     LaunchedEffect(profile, saved, again) {
         val code = p?.let { store.code(profile) }
-        withContext(Dispatchers.IO) { if (p != null && code != null) Bambu.connect(p.host, p.serial, code, p.pins.toTypedArray()) else Bambu.disconnect() }
+        Bambu.profile = profile; withContext(Dispatchers.IO) { if (p != null && code != null) Bambu.link(p, code, again > 0) else Bambu.unlink() }
     }
     val sending: @Composable ColumnScope.() -> Unit = {
         Sending.running?.let { j ->

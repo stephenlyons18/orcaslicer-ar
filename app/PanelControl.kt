@@ -1,7 +1,13 @@
 package org.orcaport.mobile.ar
 
 import android.graphics.BitmapFactory
+import android.graphics.SurfaceTexture
+import android.media.MediaCodec
+import android.media.MediaFormat
+import android.os.SystemClock
 import android.util.Log
+import android.view.Surface
+import android.view.TextureView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,9 +25,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -29,13 +41,58 @@ import org.json.JSONObject
 import org.orcaport.mobile.prepare.DeskDialog
 import org.orcaport.mobile.prepare.PanelButton
 import org.orcaport.mobile.ui.*
+import java.util.concurrent.Executors
 
-/** The picture of the printer's camera, while the Device tab is open. */
-object PrinterCamera {
+/** The picture of the printer's camera, while the Device tab is open: single JPEG pictures, or a video (H.264) decoded into the tab's own surface.
+ *  Network and decoding are on the camera's thread (native/printer/bambu.cpp); nothing here waits for it but the tab when it closes. */
+object PrinterCamera : TextureView.SurfaceTextureListener {
     var picture by mutableStateOf<ImageBitmap?>(null); private set
     var problem by mutableStateOf(""); private set
+    var shape by mutableFloatStateOf(0f); private set               // of the video, width to height; 0: none is shown
+    private val work = Executors.newSingleThreadExecutor()          // one after the other: an old "off" must not end a new camera
+    private var texture: SurfaceTexture? = null; private var surface: Surface? = null; private var codec: MediaCodec? = null; private var size = 0 to 0; private var shown = 0L; private var failed = 0; private var unseen = 0
+
+    fun show(p: SavedPrinter, code: String, roots: ByteArray, video: Boolean) { clear(); work.execute { Bambu.camera(p.host, p.serial, code, p.pins.toTypedArray(), roots, video) } }
+    fun stop() { clear(); work.execute { Bambu.cameraOff(); end(); clear() } }
+    private fun clear() { problem = ""; picture = null; shape = 0f; failed = 0 }
+
     fun picture(jpeg: ByteArray) { BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)?.let { if (picture == null) Log.i("orca-ar", "camera picture ${it.width} x ${it.height}"); picture = it.asImageBitmap() } }
-    fun state(text: String) { problem = text; if (text.isNotEmpty()) picture = null }       // never an old picture as if it were now
+    fun state(text: String) { problem = text; if (text.isNotEmpty()) { end(); picture = null; shape = 0f } }       // never an old picture as if it were now
+
+    /** One picture of the video. Its size comes with one that needs no other. False: this headset cannot decode it. */
+    @Synchronized fun video(h264: ByteArray, w: Int, h: Int): Boolean {
+        val to = surface ?: return true                                 // the tab is not laid out yet
+        try {
+            if (w > 0 && (codec == null || size != w to h)) { end(); size = w to h; unseen = 0; codec = decoder(w, h, to) }
+            val c = codec ?: return true
+            var i = c.dequeueInputBuffer(WAIT); var tries = 0
+            while (i < 0 && ++tries < 20) { draw(c); i = c.dequeueInputBuffer(WAIT) }
+            check(i >= 0) { "the decoder is stuck" }
+            c.getInputBuffer(i)!!.apply { clear(); put(h264) }; c.queueInputBuffer(i, 0, h264.size, System.nanoTime() / 1000, 0); unseen++; draw(c); check(unseen < 150) { "the decoder gives no pictures" }
+        } catch (e: Exception) { Log.w("orca-ar", "camera video: $e"); end(); return ++failed < 3 }      // again with the next picture that needs no other
+        return true
+    }
+    private fun decoder(w: Int, h: Int, to: Surface) = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+        try { configure(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply { setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxOf(w * h, 1 shl 18)) }, to, null, 0); start() } catch (e: Exception) { release(); throw e }
+    }
+    /** Shows the newest picture that is ready and drops the ones before; some 15 in a second, for each of them makes the window draw again. */
+    private fun draw(c: MediaCodec) {
+        val info = MediaCodec.BufferInfo(); var newest = -1; var wait = WAIT
+        while (true) {
+            val i = c.dequeueOutputBuffer(info, wait); if (i == MediaCodec.INFO_TRY_AGAIN_LATER) break
+            wait = 0; if (i >= 0) { if (newest >= 0) c.releaseOutputBuffer(newest, false); newest = i }
+        }
+        if (newest < 0) return
+        val now = SystemClock.uptimeMillis(); val due = now - shown >= 60; c.releaseOutputBuffer(newest, due); failed = 0; unseen = 0
+        if (due) { shown = now; if (shape == 0f) { Log.i("orca-ar", "camera picture ${size.first} x ${size.second}"); shape = size.first.toFloat() / size.second } }
+    }
+    @Synchronized private fun end() { runCatching { codec?.release() }; codec = null }
+
+    @Synchronized override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) { end(); surface?.release(); texture = t; surface = Surface(t) }
+    @Synchronized override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean { if (t === texture) { end(); surface?.release(); surface = null; texture = null }; return true }
+    override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) {}
+    override fun onSurfaceTextureUpdated(t: SurfaceTexture) {}
+    private const val WAIT = 10_000L                                    // microseconds
 }
 
 private fun JSONObject.busy() = optString("state") in setOf("RUNNING", "PREPARE", "SLICING")
@@ -55,26 +112,30 @@ private fun Card(title: String, icon: String, modifier: Modifier = Modifier, mor
 /** As the desktop's Device tab: the camera and the print on the left, the controls and the AMS on the right. */
 @Composable
 internal fun DeviceView(p: SavedPrinter, code: () -> String?, sending: @Composable ColumnScope.() -> Unit, buttons: @Composable RowScope.() -> Unit) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current; val on = Bambu.state == Bambu.State.Connected; val camera = remember(p) { Bambu.can(p).optBoolean("camera") }
-    DisposableEffect(p, on) {
-        val k = if (on && camera) code() else null
+    val ctx = androidx.compose.ui.platform.LocalContext.current; val on = Bambu.state == Bambu.State.Connected; val s = Bambu.status; val seen = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)
+    val camera = if (on && seen) s?.optString("camera").orEmpty() else ""      // "pictures", "video", or not
+    DisposableEffect(p, camera) {
+        val k = if (camera.isNotEmpty()) code() else null
         val roots = java.io.File(ctx.filesDir, "resources/cert/printer.cer").takeIf { it.isFile }?.readBytes() ?: ByteArray(0)
-        PrinterCamera.state(""); if (k != null) Thread { Bambu.camera(p.host, p.serial, k, p.pins.toTypedArray(), roots) }.start()
-        onDispose { Thread { Bambu.cameraOff() }.start(); PrinterCamera.state("") }
+        if (k != null) PrinterCamera.show(p, k, roots, camera == "video")
+        onDispose { PrinterCamera.stop() }
     }
-    val s = Bambu.status
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1.1f), Arrangement.spacedBy(12.dp)) {
             Card(p.name, "monitor_camera", more = buttons) {
                 val picture = PrinterCamera.picture
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).background(Color.Black, RoundedCornerShape(4.dp)), Alignment.Center) {
+                    if (camera == "video") AndroidView({ TextureView(it).apply { surfaceTextureListener = PrinterCamera } }, Modifier.aspectRatio(PrinterCamera.shape.takeIf { it > 0 } ?: (16f / 9)).semantics { contentDescription = "Camera" })
                     if (picture != null) Image(picture, "Camera", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                    else Text(if (on && !camera) "This app cannot show this printer's camera yet: only those of the P1 and A1 series." else if (on) PrinterCamera.problem.ifEmpty { "Waiting for the camera…" } else connection(p), Modifier.padding(24.dp), style = deskText(14, color = Color.White).copy(textAlign = TextAlign.Center))
+                    else if (PrinterCamera.shape == 0f) Box(Modifier.fillMaxSize().background(Color.Black, RoundedCornerShape(4.dp)), Alignment.Center) {
+                        val why = s?.optString("camera_why").orEmpty()
+                        Text(if (!on) connection(p) else if (why.isNotEmpty()) tr(why) else PrinterCamera.problem.ifEmpty { "Waiting for the camera…" }, Modifier.padding(24.dp), style = deskText(14, color = Color.White).copy(textAlign = TextAlign.Center))
+                    }
                 }
             }
             Card("Printing progress", "monitor_item_print") {
                 if (s == null) Text(connection(p), style = deskText(14, color = desk().textDim)) else Progress(p, s)
-                PrintControls(p); sending()
+                PrintControls(p, code); sending()
             }
         }
         Column(Modifier.weight(1f), Arrangement.spacedBy(12.dp)) { if (s != null) Controls(p, s) }
