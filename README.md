@@ -3,7 +3,7 @@
 OrcaSlicer for XR headsets: the build plate stands in your room, and you move, scale, cut, paint, slice and print with
 your hands or the controllers. On a standalone headset, no PC is needed.
 
-> **Early development. The app runs on a simulated headset; it has not run on a real one yet.** Unofficial; not affiliated with the OrcaSlicer team.
+> **Early development. It is tested on simulated headsets. A first try on a real one (Quest 3S) led to a rework, which has not been tried on a headset yet.** Unofficial; not affiliated with the OrcaSlicer team.
 
 ## Headsets
 
