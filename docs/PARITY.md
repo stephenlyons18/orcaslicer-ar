@@ -74,7 +74,7 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Calibration prints | panel | sim: the temperature tower, up to the temperatures in the G-code; the others no |
 | Bambu printer in the local network: find it, connect, watch it (state, stage, layer, time left, temperatures, fans, humidity, spools) | panel, the Device tab, laid out as on the desktop | sim, with a simulated printer |
 | Its camera: pictures (P1 and A1 series) | panel | sim, with a simulated printer |
-| Its camera: video (X1, P2S and H2 series), with "LAN Only Liveview" on at the printer | panel: H.264 over the encrypted RTSP stream; the printer's report says which kind it has, and the tab says why there is no picture | not run yet; the client alone against a simulated printer |
+| Its camera: video (X1, P2S and H2 series), with "LAN Only Liveview" on at the printer | panel: H.264 over the encrypted RTSP stream; the printer's report says which kind it has, and the tab says why there is no picture | sim, with a simulated printer |
 | Its controls: light, fans, nozzle and bed temperature, print speed, axes and homing, extruder, AMS load and unload | panel; what heats or moves asks first, and is refused while it prints or is paused; **missing:** nozzle, axes and filament of printers with two nozzles | sim, with a simulated printer |
 | Printer parts, print and safety options, storage and time-lapse files, AMS slot settings, firmware | **missing** | |
 | The printer's warnings (HMS) and its error, in words | panel: OrcaSlicer's own texts; for the P1, A1 and X1 series, which it has no file for, only what all other series agree on; a button opens Bambu's page for the code. The app asks no server by itself | sim, with a simulated printer |
