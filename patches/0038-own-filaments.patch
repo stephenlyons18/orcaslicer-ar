@@ -660,14 +660,15 @@ index 0000000..98cf98f
 +} // namespace orca
 diff --git a/mobile/core/src/EditFilament.cpp b/mobile/core/src/EditFilament.cpp
 new file mode 100644
-index 0000000..4514207
+index 0000000..f212530
 --- /dev/null
 +++ b/mobile/core/src/EditFilament.cpp
-@@ -0,0 +1,303 @@
+@@ -0,0 +1,305 @@
 +// A filament of the user's own (EditFilamentPresetDialog, opened by Plater::priv::on_modify_filament from the setup wizard's
 +// "Custom Filaments"): its presets by printer, one more for another printer (CreatePresetForPrinterDialog), editing and
 +// deleting one, deleting the filament. The dialogs are compiled from upstream CreatePresetsDialog.cpp, with their questions, on
 +// the widgets of DialogWidgets.hpp: a press in the app's dialog runs what is bound to the button there.
++#include <algorithm>
 +#include <functional>
 +#include <memory>
 +#include <set>
@@ -701,10 +702,10 @@ index 0000000..4514207
 +
 +struct DPIDialog : wxWindow
 +{
-+    size_t before{widgets.size()};
++    size_t before{widgets.size()}, after{size_t(-1)};   // its widgets among all; what is made while it closes is another dialog's
 +    int    result{0};
 +    template<class... A> explicit DPIDialog(A...) : wxWindow(false) {}
-+    ~DPIDialog() { widgets.resize(before); }
++    ~DPIDialog() { widgets.erase(widgets.begin() + before, widgets.begin() + std::min(after, widgets.size())); }
 +    void EndModal(int id) { result = id; }
 +};
 +void adjust_dialog_in_screen(DPIDialog *) {}
@@ -844,6 +845,7 @@ index 0000000..4514207
 +        const DialogButtons &buttons = *part<DialogButtons>(this);
 +        (a.value("ok", false) ? buttons.ok : buttons.cancel)->run();
 +    }
++    after = widgets.size();   // the list of presets is built anew before this dialog ends
 +    return result;
 +}
 +
