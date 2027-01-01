@@ -1,0 +1,1014 @@
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+index 5bf2f72..32bf5ca 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/AppState.kt
+@@ -119,6 +119,10 @@ class AppState(ctx: Context) {
+     var createPrinter by mutableStateOf(false)
+     /** the setup wizard's "Create New" filament (CreateFilamentPresetDialog) */
+     var createFilament by mutableStateOf(false)
++    /** the id of the user's own filament whose dialog is open (EditFilamentPresetDialog) */
++    var editFilament by mutableStateOf<String?>(null)
++    /** ... and while one of its presets is open in the filament settings, after which that dialog comes back (ParamsDialog's m_editing_filament_id) */
++    var editingFilament by mutableStateOf<String?>(null)
+     /** the calibration dialog that is open ("pa", "temp", ...) */
+     var calibration by mutableStateOf<String?>(null)
+     /** the Assembly view (Plater assemble_view) and its selection mode (Object / Part) */
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/settings/SettingsEditor.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/SettingsEditor.kt
+index 239f126..71ece46 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/settings/SettingsEditor.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/settings/SettingsEditor.kt
+@@ -75,6 +75,8 @@ class ParamsModel(val app: AppState, val type: String) {
+     var customEdit by mutableStateOf<String?>(null)
+     var saveDialog by mutableStateOf(false)
+     var confirmDelete by mutableStateOf(false)
++    /** Tab::set_just_edit: opened for one preset of the user's own filament, which is saved under its name and stays the one shown */
++    val justEdit get() = type == "filament" && app.editingFilament != null
+     /** Sidebar::jump_to_option: the option shown highlighted for a moment */
+     var highlight by mutableStateOf<String?>(null)
+     /** the list item the next page change scrolls to (else the top) */
+@@ -251,12 +253,14 @@ fun PresetRow(m: ParamsModel, showSearch: Boolean = true) {
+     val dirty = st.dirty.isNotEmpty()
+     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+         val name = st.j.optString("preset")
+-        DeskCombo(st.j.optString("label", name), Modifier.weight(1f), textColor = if (dirty) desk().modified else null) {
++        DeskCombo(st.j.optString("label", name), Modifier.weight(1f), enabled = !m.justEdit, textColor = if (dirty) desk().modified else null) {
+             app.presetList(m.type) { a -> list = (0 until a.length()).map { a.getJSONObject(it) }; open = true }
+         }
+         Spacer(Modifier.width(6.dp))
+-        BoxedIcon("save", "Save current preset") { m.saveDialog = true }
+-        if (st.j.optBoolean("is_user")) BoxedIcon("cross", "Delete this preset") { m.confirmDelete = true }
++        BoxedIcon("save", "Save current preset") {
++            if (m.justEdit) app.call("presets.save", jobj("type" to m.type, "name" to name)) { if (it is JSONObject) app.presets = it } else m.saveDialog = true
++        }
++        if (st.j.optBoolean("is_user") && !m.justEdit) BoxedIcon("cross", "Delete this preset") { m.confirmDelete = true }
+         if (dirty) BoxedIcon("undo", "Discard all changes") { app.call("presets.discard", jobj("type" to m.type)) { if (it is JSONObject) app.presets = it } }
+         if (showSearch) BoxedIcon("search", "Search in preset") { m.searching = !m.searching; if (!m.searching) m.search = "" }
+         if (open) PresetPicker(list, name, { open = false }) { open = false; app.selectPreset(m.type, it) }
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Dialogs.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Dialogs.kt
+index b1e541b..9d12849 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Dialogs.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/Dialogs.kt
+@@ -48,6 +48,7 @@ fun AskHost(asks: List<Ask>) {
+         "3dprinteros_upload" -> UploadOptionsAsk(ask)
+         "plugin_picker" -> PluginPickerAsk(ask)
+         "step_mesh" -> StepMeshAsk(ask)
++        "add_filament_preset" -> AddFilamentPresetAsk(ask)
+         else -> ask.reply(JSONObject())
+     }
+ }
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/EditFilamentDialog.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/EditFilamentDialog.kt
+new file mode 100644
+index 0000000..82c29b1
+--- /dev/null
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/EditFilamentDialog.kt
+@@ -0,0 +1,120 @@
++package org.orcaport.mobile.ui
++
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.*
++import androidx.compose.runtime.*
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.window.DialogProperties
++import kotlinx.coroutines.launch
++import org.json.JSONObject
++import org.orcaport.mobile.AppState
++import org.orcaport.mobile.ar.Dialog
++import org.orcaport.mobile.engine.Ask
++import org.orcaport.mobile.engine.jobj
++import org.orcaport.mobile.prepare.DeskDialog
++import org.orcaport.mobile.prepare.PanelButton
++import org.orcaport.mobile.settings.strings
++
++/**
++ * EditFilamentPresetDialog (the setup wizard's "Custom Filaments", the pen of one): the presets of a filament of the user's own by
++ * printer; one more for another printer, editing and deleting one, deleting the filament. What a button does, and asks before,
++ * is the engine's (EditFilament.cpp). [onEdit]: a preset is selected, its settings are to be opened.
++ */
++@Composable
++fun EditFilamentDialog(app: AppState, id: String, onEdit: () -> Unit, onClose: () -> Unit) {
++    var st by remember { mutableStateOf<JSONObject?>(null) }
++    var busy by remember { mutableStateOf(false) }
++    val c = desk()
++    // one press at a time: a question of the engine belongs to the press before it
++    fun run(command: String, args: JSONObject = JSONObject()) {
++        if (busy) return
++        busy = true
++        app.scope.launch {
++            try {
++                val r = app.engine.obj("edit_filament.$command", args)
++                when {
++                    r.has("tree") -> st = r
++                    r.optBoolean("closed") -> onClose()
++                    r.optBoolean("edit") -> onEdit()
++                }
++            } catch (e: Exception) { app.toast = e.message; if (st == null) onClose() }
++            busy = false
++        }
++    }
++    LaunchedEffect(id) { run("open", jobj("id" to id)) }
++    val s = st
++    Dialog({ run("close") }, DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
++        Surface(Modifier.widthIn(max = 720.dp).fillMaxWidth(0.95f).heightIn(max = 760.dp), shape = RoundedCornerShape(6.dp), color = c.panel) {
++            Column(Modifier.padding(16.dp)) {
++                Text(tr("Edit Filament"), style = deskText(16))
++                Spacer(Modifier.height(8.dp))
++                if (s == null) { Box(Modifier.fillMaxWidth().height(160.dp), Alignment.Center) { CircularProgressIndicator(color = OrcaColors.accent) }; return@Column }
++                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
++                    Text(tr("Basic Information"), style = deskText(15))
++                    for ((label, key) in listOf("Vendor" to "vendor", "Type" to "type", "Serial" to "serial")) Row {
++                        Text(tr(label), Modifier.width(160.dp), style = deskText(14))
++                        Text(s.optString(key), Modifier.weight(1f), style = deskText(14))
++                    }
++                    Text(tr("Filament presets under this filament"), style = deskText(15))
++                    Row { PanelButton(tr("+ Add Preset"), enabled = !busy) { run("add") } }
++                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = OrcaColors.accent)
++                    val tree = s.optJSONArray("tree")
++                    for (i in 0 until (tree?.length() ?: 0)) {
++                        val printer = tree!!.getJSONObject(i); val presets = printer.optJSONArray("presets")
++                        Text(printer.optString("printer"), style = deskText(13, FontWeight.Bold))
++                        for (k in 0 until (presets?.length() ?: 0)) {
++                            val p = presets!!.getJSONObject(k)
++                            val which = jobj("printer" to i, "preset" to k, "name" to p.optString("name"))
++                            Row(Modifier.fillMaxWidth().padding(start = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
++                                Column(Modifier.weight(1f)) {
++                                    Text(p.optString("name"), style = deskText(13))
++                                    if (p.has("warning")) Text(p.optString("warning"), Modifier.clickable { openPage(app, p.optString("url")) }, style = deskText(13, color = c.accent))
++                                }
++                                PanelButton(tr("Edit Preset"), enabled = !busy) { run("edit", which) }
++                                PanelButton(tr("Delete Preset"), enabled = !busy) { run("delete_preset", which) }
++                            }
++                        }
++                    }
++                    if (s.has("note")) Text(s.optString("note"), style = deskText(13, color = c.textDim))
++                }
++                Spacer(Modifier.height(12.dp))
++                Row(Modifier.fillMaxWidth()) {
++                    PanelButton(tr("Delete"), enabled = !busy) { run("delete") }
++                    Spacer(Modifier.weight(1f))
++                    PanelButton(tr("OK"), primary = true, enabled = !busy) { run("close") }
++                }
++            }
++        }
++    }
++}
++
++private fun openPage(app: AppState, url: String) {
++    runCatching {
++        app.appContext?.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
++    }
++}
++
++/** CreatePresetForPrinterDialog: the printer a preset is added for, and the filament preset of that printer it is copied from */
++@Composable
++internal fun AddFilamentPresetAsk(ask: Ask) {
++    val printers = remember(ask) { ask.request.optJSONArray("printers").let { a -> List(a?.length() ?: 0) { a!!.getJSONObject(it) } } }
++    var printer by remember(ask) { mutableIntStateOf(ask.request.optInt("printer", -1)) }
++    var preset by remember(ask) { mutableIntStateOf(ask.request.optInt("preset", -1)) }
++    val presets = printers.getOrNull(printer)?.optJSONArray("presets").strings()
++    val close = { ask.reply(jobj("ok" to false)) }
++    DeskDialog(tr("Add Preset"), onDismiss = close, okLabel = tr("OK"), cancelLabel = tr("Cancel"),
++        ok = { ask.reply(jobj("ok" to true, "printer" to printer, "preset" to preset)) }) {
++        Text(tr("Add preset for new printer"), style = deskText(15))
++        Text(tr("Printer"), style = deskText(14))
++        DeskChoice(printers.map { it.optString("name") }, printer, Modifier.fillMaxWidth()) { if (it != printer) { printer = it; preset = 0 } }
++        Text(tr("Copy preset from filament"), style = deskText(14))
++        DeskChoice(presets, preset, Modifier.fillMaxWidth(), presets.isNotEmpty()) { preset = it }
++    }
++}
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
+index 65aa2d8..9c40e36 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/MainScreen.kt
+@@ -123,7 +123,7 @@ fun MainScreen(app: AppState, activity: Activity) {
+                 }
+             }
+         }
+-        app.editing?.let { type -> SettingsEditor(app, type) { app.editing = null } }
++        app.editing?.let { type -> SettingsEditor(app, type) { app.editing = null; app.editFilament = app.editingFilament; app.editingFilament = null } }
+         app.wizard?.let { page -> SetupWizard(app, page) { app.wizard = null } }
+         org.orcaport.mobile.prepare.MenuDialogs(app)
+         if (app.objectTable) org.orcaport.mobile.prepare.ObjectTableDialog(app) { app.objectTable = false }
+@@ -131,6 +131,7 @@ fun MainScreen(app: AppState, activity: Activity) {
+         if (app.exportBundle) ExportBundleDialog(app) { app.exportBundle = false }
+         if (app.createPrinter) CreatePrinterDialog(app) { app.createPrinter = false }
+         if (app.createFilament) CreateFilamentDialog(app) { app.createFilament = false }
++        app.editFilament?.let { id -> EditFilamentDialog(app, id, onEdit = { app.editFilament = null; app.editingFilament = id; app.editing = "filament" }) { app.editFilament = null } }
+         app.shortcutsDialog?.let { ctx -> ShortcutsDialog(app, ctx) { app.shortcutsDialog = null } }
+         PublishDialog(app)
+         if (app.preferences) PreferencesDialog(app) { app.preferences = false; app.loadPluginPages(); app.loadMousePrefs(); app.call("project.state") { p -> if (p is org.json.JSONObject) app.project = p } }
+diff --git a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/SetupWizard.kt b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/SetupWizard.kt
+index 7233fd0..392d727 100644
+--- a/mobile/app/app/src/main/java/org/orcaport/mobile/ui/SetupWizard.kt
++++ b/mobile/app/app/src/main/java/org/orcaport/mobile/ui/SetupWizard.kt
+@@ -24,12 +24,13 @@ fun SetupWizard(app: AppState, page: String, onClose: () -> Unit) {
+     LaunchedEffect(page) {
+         try { open = app.engine.obj("guide.open", jobj("page" to page)) } catch (e: Exception) { error = e.message }
+     }
+-    fun finish(result: String) = scope.launch {
++    fun finish(result: String, id: String = "") = scope.launch {
+         if (result != "ok") runCatching { app.presets = app.engine.obj("guide.cancelled") }
+         else app.presets = app.engine.obj("presets.state")
+         onClose()
+         if (result == "create_printer") app.editing = "printer"
+         if (result == "create_filament") app.createFilament = true
++        if (result == "edit_filament") app.editFilament = id
+     }
+     BackHandler { finish("cancel") }
+     // GuideFrame: an 820 x 660 dialog titled "Setup Wizard" (full screen when the display is smaller)
+@@ -57,7 +58,7 @@ fun SetupWizard(app: AppState, page: String, onClose: () -> Unit) {
+                         val r = app.engine.obj("guide.message", jobj("message" to msg))
+                         val scripts = r.optJSONArray("scripts")
+                         if (scripts != null) for (i in 0 until scripts.length()) handle.run(scripts.getString(i))
+-                        if (!r.isNull("close")) finish(r.getString("close"))
++                        if (!r.isNull("close")) finish(r.getString("close"), r.optString("id"))
+                     } catch (e: Exception) { app.toast = e.message }
+                 }
+             }
+diff --git a/mobile/core/CMakeLists.txt b/mobile/core/CMakeLists.txt
+index 2371cbf..2e33a1a 100644
+--- a/mobile/core/CMakeLists.txt
++++ b/mobile/core/CMakeLists.txt
+@@ -196,6 +196,29 @@ add_custom_command(OUTPUT "${_cfil_types_inc}" "${_cfil_inc}"
+             sort_printer_by_nozzle clear_filament_preset_map
+     DEPENDS "${_cpd_src}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/extract_functions.py"
+     VERBATIM)
++# Edit Filament (EditFilamentPresetDialog, CreatePresetForPrinterDialog) in the same way, and the wizard's list of such filaments
++set(_efil_inc "${_gen}/EditFilament.inc")
++set(_cuslist_inc "${_gen}/CustomFilaments.inc")
++set(_guide_src "${ORCA_SRC}/src/slic3r/GUI/WebGuideDialog.cpp")
++set(_tab_src "${ORCA_SRC}/src/slic3r/GUI/Tab.cpp")
++set(_efil_tab_inc "${_gen}/EditFilamentTab.inc")
++add_custom_command(OUTPUT "${_efil_inc}" "${_efil_tab_inc}" "${_cuslist_inc}"
++    COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/../tools/extract_functions.py" "${_cpd_src}" - - "${_efil_inc}"
++            delete_filament_preset_by_name get_filament_compatible_printer get_filament_name
++            EditFilamentPresetDialog::EditFilamentPresetDialog EditFilamentPresetDialog::get_same_filament_id_presets
++            EditFilamentPresetDialog::update_preset_tree EditFilamentPresetDialog::delete_preset EditFilamentPresetDialog::edit_preset
++            EditFilamentPresetDialog::create_filament_basic_info EditFilamentPresetDialog::create_add_filament_btn
++            EditFilamentPresetDialog::create_preset_tree_sizer EditFilamentPresetDialog::create_dialog_buttons
++            CreatePresetForPrinterDialog::CreatePresetForPrinterDialog
++            CreatePresetForPrinterDialog::get_visible_printer_and_compatible_filament_presets
++            CreatePresetForPrinterDialog::create_selected_printer_preset_sizer
++            CreatePresetForPrinterDialog::create_selected_filament_preset_sizer CreatePresetForPrinterDialog::create_dialog_buttons
++            PresetTree::PresetTree PresetTree::get_preset_tree PresetTree::get_root_item PresetTree::get_child_item
++            PresetTree::delete_preset PresetTree::edit_preset
++    COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/../tools/extract_functions.py" "${_tab_src}" Tab Tab "${_efil_tab_inc}" delete_preset
++    COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/../tools/extract_functions.py" "${_guide_src}" - - "${_cuslist_inc}" update_custom_filaments
++    DEPENDS "${_cpd_src}" "${_guide_src}" "${_tab_src}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/extract_functions.py"
++    VERBATIM)
+ # Calibration: the dialogs' on_start and Plater::calib_* (+ their helpers), compiled as they are
+ set(_calibdlg_src "${ORCA_SRC}/src/slic3r/GUI/calib_dlg.cpp")
+ set(_calibdlg_inc "${_gen}/CalibDialogs.inc")
+@@ -751,7 +774,7 @@ add_custom_command(OUTPUT ${_asm_incs}
+             has_assemble_view
+     DEPENDS "${_glc_src}" "${ORCA_SRC}/src/slic3r/GUI/Plater.cpp" "${ORCA_SRC}/src/slic3r/GUI/Gizmos/GLGizmoUtils.cpp" "${_x}"
+     VERBATIM)
+-add_custom_target(orcacore_extracted DEPENDS "${_cut_inc}" "${_plate_inc}" "${_patch_inc}" "${_ears_inc}" "${_emboss_inc}" "${_textlines_inc}" "${_drag_inc}" "${_svg_inc}" "${_publish_inc}" "${_vgexp_inc}" "${_prefs_inc}" "${_homestr_inc}" "${_projstr_inc}" "${_expcfg_inc}" "${_cpdhelp_inc}" "${_cprn_types_inc}" "${_cprn_inc}" "${_cfil_types_inc}" "${_cfil_inc}" "${_calibdlg_inc}" "${_calibpl_inc}" "${_calibut_inc}" "${_shaper_inc}" "${_oauth_types_inc}" "${_oauth_fns_inc}" "${_ppd_inc}" "${_selclip_decl_inc}" "${_selclip_inc}" "${_selclipfn_inc}" "${_snz_inc}" "${_hint_types_inc}" "${_hint_fns_inc}" "${_hint_db_inc}" "${_hint_cereal_inc}" "${_about_inc}" "${_nettest_inc}" "${_nettest_types_inc}" "${_legacy_inc}" "${_ts_inc}" "${_upd_inc}" "${_bench_inc}" "${_bench_fns_inc}" ${_sd_types_inc} ${_sd_reg_inc} ${_sd_regfns_inc} ${_sd_cat_inc} ${_sd_dlg_inc} "${_egc_inc}" "${_egc_types_inc}" "${_imex_types_inc}" "${_imex_inc}" "${_imexplate_inc}" ${_webdlg_incs} "${_nav_inc}" "${_imstyle_inc}" ${_com_incs} ${_asm_incs} "${_cloud_inc}" "${_c3dp_inc}" "${_ffsend_inc}" "${_kb_inc}" "${_pubdlg_inc}" "${_plugapp_inc}" "${_fil_inc}" "${_belt_inc}" "${_align_inc}" "${_td_inc}")
++add_custom_target(orcacore_extracted DEPENDS "${_cut_inc}" "${_plate_inc}" "${_patch_inc}" "${_ears_inc}" "${_emboss_inc}" "${_textlines_inc}" "${_drag_inc}" "${_svg_inc}" "${_publish_inc}" "${_vgexp_inc}" "${_prefs_inc}" "${_homestr_inc}" "${_projstr_inc}" "${_expcfg_inc}" "${_cpdhelp_inc}" "${_cprn_types_inc}" "${_cprn_inc}" "${_cfil_types_inc}" "${_cfil_inc}" "${_efil_inc}" "${_efil_tab_inc}" "${_cuslist_inc}" "${_calibdlg_inc}" "${_calibpl_inc}" "${_calibut_inc}" "${_shaper_inc}" "${_oauth_types_inc}" "${_oauth_fns_inc}" "${_ppd_inc}" "${_selclip_decl_inc}" "${_selclip_inc}" "${_selclipfn_inc}" "${_snz_inc}" "${_hint_types_inc}" "${_hint_fns_inc}" "${_hint_db_inc}" "${_hint_cereal_inc}" "${_about_inc}" "${_nettest_inc}" "${_nettest_types_inc}" "${_legacy_inc}" "${_ts_inc}" "${_upd_inc}" "${_bench_inc}" "${_bench_fns_inc}" ${_sd_types_inc} ${_sd_reg_inc} ${_sd_regfns_inc} ${_sd_cat_inc} ${_sd_dlg_inc} "${_egc_inc}" "${_egc_types_inc}" "${_imex_types_inc}" "${_imex_inc}" "${_imexplate_inc}" ${_webdlg_incs} "${_nav_inc}" "${_imstyle_inc}" ${_com_incs} ${_asm_incs} "${_cloud_inc}" "${_c3dp_inc}" "${_ffsend_inc}" "${_kb_inc}" "${_pubdlg_inc}" "${_plugapp_inc}" "${_fil_inc}" "${_belt_inc}" "${_align_inc}" "${_td_inc}")
+ file(GLOB_RECURSE _shim_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shim/*")
+ foreach (_f ${_shim_headers})
+     file(RELATIVE_PATH _rel "${CMAKE_CURRENT_SOURCE_DIR}/shim" "${_f}")
+diff --git a/mobile/core/src/CreateFilament.cpp b/mobile/core/src/CreateFilament.cpp
+index 47ef7dd..dc06b98 100644
+--- a/mobile/core/src/CreateFilament.cpp
++++ b/mobile/core/src/CreateFilament.cpp
+@@ -1,7 +1,7 @@
+ // The setup wizard's "Create New" filament (CreateFilamentPresetDialog, opened by Plater::priv::on_create_filament): presets
+ // of a new vendor / type / serial, cloned from a filament's or from presets of the user's printers. The whole dialog is
+-// compiled from upstream CreatePresetsDialog.cpp, with its lists, its checks of the names and its OK; the widgets here only
+-// keep what is set, and what is bound to them runs when the app's dialog does the same there.
++// compiled from upstream CreatePresetsDialog.cpp, with its lists, its checks of the names and its OK; its widgets
++// (DialogWidgets.hpp) only keep what is set, and what is bound to them runs when the app's dialog does the same there.
+ #include <any>
+ #include <functional>
+ #include <set>
+@@ -13,12 +13,11 @@
+ #include <openssl/md5.h>
+ 
+ #include "Core.hpp"
++#include "DialogWidgets.hpp"
+ #include "libslic3r/LocalesUtils.hpp"
+ #include "libslic3r/PresetBundle.hpp"
+ #include "libslic3r/Utils.hpp"
+ #include "libslic3r_version.h"
+-#include "wx/arrstr.h"
+-#include "wx/gdicmn.h"
+ #include "slic3r/GUI/GUI.hpp"
+ #include "slic3r/GUI/GUI_App.hpp"
+ #include "slic3r/GUI/I18N.hpp"
+@@ -33,145 +32,6 @@ void presets_changed();   // Presets.cpp
+ 
+ namespace {
+ 
+-struct wxColour { template<class... A> explicit wxColour(A...) {} };
+-const wxColour black_, *wxBLACK = &black_, *wxWHITE = &black_;
+-#define NAME_OPTION_COMBOBOX_SIZE wxDefaultSize
+-#define FILAMENT_PRESET_COMBOBOX_SIZE wxDefaultSize
+-#define OPTION_SIZE wxDefaultSize
+-#define PRINTER_LIST_SIZE wxDefaultSize
+-#define PRINTER_LIST_COLOUR wxColour()
+-#define DEFAULT_PROMPT_TEXT_COLOUR wxColour()
+-enum { wxHORIZONTAL, wxVERTICAL, wxEXPAND = 0, wxALL = 0, wxLEFT = 0, wxRIGHT = 0, wxTOP = 0, wxBOTTOM = 0, wxALIGN_CENTER = 0, wxCB_READONLY = 0, wxTE_PROCESS_ENTER = 0 };
+-enum { wxEVT_COMBOBOX, wxEVT_CHAR, wxEVT_TOGGLEBUTTON, wxEVT_LEFT_DOWN, wxEVT_BUTTON };
+-struct Label { enum { Body_12, Body_13 }; };
+-
+-struct wxCommandEvent { void Skip() {} };
+-struct wxMouseEvent {};
+-struct wxKeyEvent
+-{
+-    int  key{0};
+-    bool typed{true};
+-    int  GetKeyCode() const { return key; }
+-    void Skip(bool on = true) { typed = on; }
+-};
+-
+-struct wxWindow;
+-std::vector<std::unique_ptr<wxWindow>> widgets;   // of the open dialog
+-
+-struct wxWindow
+-{
+-    std::vector<wxWindow *>              children;
+-    bool                                 shown{true};
+-    std::function<void(wxCommandEvent &)> command;
+-    std::function<void(wxMouseEvent &)>   mouse;
+-    std::function<void(wxKeyEvent &)>     key;
+-
+-    explicit wxWindow(bool part = true) { if (part) widgets.emplace_back(this); }
+-    virtual ~wxWindow() = default;
+-    template<class F> void Bind(int, F f)
+-    {
+-        if constexpr (std::is_invocable_v<F, wxKeyEvent &>) key = f;
+-        else if constexpr (std::is_invocable_v<F, wxMouseEvent &>) mouse = f;
+-        else command = f;
+-    }
+-    void run() { wxCommandEvent e; if (command) command(e); }
+-    void Show() { shown = true; }
+-    void Hide() { shown = false; }
+-    // layout and looks: the app's
+-    int  FromDIP(int v) const { return v; }
+-    void Freeze() {}
+-    void Thaw() {}
+-    void Refresh() {}
+-    void Layout() {}
+-    void Fit() {}
+-    void Wrap(int) {}
+-    void SetSize(const wxSize &) {}
+-    void SetMinSize(const wxSize &) {}
+-    void SetSizer(wxWindow *) {}
+-    void SetSizerAndFit(wxWindow *) {}
+-    void SetFont(int) {}
+-    void SetToolTip(const wxString &) {}
+-    void SetBackgroundColour(const wxColour &) {}
+-    void SetForegroundColour(const wxColour &) {}
+-    wxSize GetTextExtent(const wxString &) const { return {0, 0}; }
+-};
+-struct Sizer : wxWindow
+-{
+-    template<class... A> void Add(wxWindow *w, A...) { children.push_back(w); }
+-    template<class F> void Add(int, int, int, F, int) {}   // a space
+-    void Clear(bool) { children.clear(); }
+-};
+-struct wxBoxSizer : Sizer { explicit wxBoxSizer(int) {} };
+-struct wxGridSizer : Sizer { wxGridSizer(int, int, int) {} };
+-struct wxPanel : wxWindow { wxPanel(wxWindow *, int) {} };
+-using wxScrolledWindow = wxPanel;
+-struct wxStaticText : wxWindow
+-{
+-    wxString text;
+-    template<class... A> wxStaticText(wxWindow *, int, const wxString &t, A...) : text(t) {}
+-    void SetLabel(const wxString &t) { text = t; }
+-};
+-struct Check : wxWindow
+-{
+-    bool on{false};
+-    explicit Check(wxWindow *) {}
+-    bool GetValue() const { return on; }
+-    void SetValue(bool v) { on = v; }
+-};
+-using RadioBox = Check;
+-struct TextInput : wxWindow
+-{
+-    wxString value;
+-    size_t   longest{size_t(-1)};
+-    template<class... A> explicit TextInput(wxWindow *, A...) {}
+-    TextInput *GetTextCtrl() { return this; }
+-    wxString   GetValue() const { return value; }
+-    void       SetHint(const wxString &) {}
+-    void       SetMaxLength(size_t n) { longest = n; }
+-    // what of a text its keys let through
+-    void type(const std::string &text)
+-    {
+-        value.clear();
+-        size_t n = 0;
+-        for (size_t i = 0; i < text.size(); ++i) {
+-            wxKeyEvent e;
+-            e.key = (unsigned char) text[i] < 128 ? text[i] : 0;
+-            if (key) key(e);
+-            if (((unsigned char) text[i] & 0xC0) != 0x80 && e.typed && ++n > longest) break;   // (one character of UTF-8)
+-            if (e.typed) value.push_back(text[i]);
+-        }
+-    }
+-};
+-struct ComboBox : wxWindow
+-{
+-    wxArrayString items;
+-    wxString      label;
+-    int           sel{-1};
+-    template<class... A> explicit ComboBox(wxWindow *, A...) {}
+-    void     Set(const wxArrayString &a) { items = a; sel = -1; }
+-    wxString GetLabel() const { return label; }
+-    void     SetLabel(const wxString &t) { label = t; }
+-    wxString GetStringSelection() const { return sel >= 0 ? items[sel] : wxString(); }
+-    void     SetLabelColor(const wxColour &) {}
+-    void     SetBackgroundColor(const wxColour &) {}
+-    void     SetBorderColor(const wxColour &) {}
+-    void     choose(int i)
+-    {
+-        if (i < 0 || i >= int(items.size())) return;
+-        sel   = i;
+-        label = items[i];
+-        run();
+-    }
+-};
+-struct Button : wxWindow { void SetLabel(const wxString &) {} };
+-struct DialogButtons : wxWindow
+-{
+-    Button *ok{new Button}, *cancel{new Button};
+-    DialogButtons(wxWindow *, std::vector<wxString>) {}
+-    Button *GetOK() { return ok; }
+-    Button *GetCANCEL() { return cancel; }
+-};
+-
+ #include "slic3r/GUI/CreateFilamentTables.inc"
+ 
+ struct CreateFilament : wxWindow
+@@ -248,14 +108,6 @@ CreateFilament &current()
+     return *dlg;
+ }
+ 
+-template<class T> T *part(wxWindow *w)
+-{
+-    if (T *t = dynamic_cast<T *>(w)) return t;
+-    for (wxWindow *c : w->children)
+-        if (T *t = part<T>(c)) return t;
+-    return nullptr;
+-}
+-
+ json combo(const ComboBox &c) { return {{"items", std::vector<std::string>(c.items.begin(), c.items.end())}, {"selected", c.sel}, {"label", c.label}}; }
+ 
+ // what the app's dialog shows
+diff --git a/mobile/core/src/DialogWidgets.hpp b/mobile/core/src/DialogWidgets.hpp
+new file mode 100644
+index 0000000..98cf98f
+--- /dev/null
++++ b/mobile/core/src/DialogWidgets.hpp
+@@ -0,0 +1,189 @@
++// wxWidgets for the dialogs of upstream's CreatePresetsDialog.cpp that are compiled as they are (CreateFilament.cpp,
++// EditFilament.cpp): they only keep what is set, and what is bound to them runs when the app's dialog does the same there.
++// Each of those files has its own, with its own open dialog.
++#pragma once
++#include <functional>
++#include <memory>
++#include <string>
++#include <type_traits>
++#include <vector>
++
++#include "wx/arrstr.h"
++#include "wx/gdicmn.h"
++#include "wx/msgdlg.h"
++#include "wx/string.h"
++
++namespace orca {
++namespace {
++
++struct wxColour { template<class... A> explicit wxColour(A...) {} };
++const wxColour black_, *wxBLACK = &black_, *wxWHITE = &black_;
++#define NAME_OPTION_COMBOBOX_SIZE wxDefaultSize
++#define FILAMENT_PRESET_COMBOBOX_SIZE wxDefaultSize
++#define OPTION_SIZE wxDefaultSize
++#define PRINTER_LIST_SIZE wxDefaultSize
++#define PRINTER_PRESET_MODEL_SIZE wxDefaultSize
++#define PRINTER_LIST_COLOUR wxColour()
++#define DEFAULT_PROMPT_TEXT_COLOUR wxColour()
++enum { wxHORIZONTAL, wxVERTICAL, wxEXPAND = 0, wxALL = 0, wxLEFT = 0, wxRIGHT = 0, wxTOP = 0, wxBOTTOM = 0, wxALIGN_CENTER = 0, wxCB_READONLY = 0, wxTE_PROCESS_ENTER = 0, wxALIGN_CENTER_VERTICAL = 0, wxTAB_TRAVERSAL = 0, wxCAPTION = 0, wxCLOSE_BOX = 0 };
++enum { wxEVT_COMBOBOX, wxEVT_CHAR, wxEVT_TOGGLEBUTTON, wxEVT_LEFT_DOWN, wxEVT_BUTTON };
++struct Label { enum { Body_10, Body_11, Body_12, Body_13, Head_16 }; };
++enum class ButtonStyle { Regular, Confirm, Alert };
++enum class ButtonType { Window, Compact };
++
++struct wxCommandEvent { void Skip() {} };
++struct wxMouseEvent {};
++struct wxKeyEvent
++{
++    int  key{0};
++    bool typed{true};
++    int  GetKeyCode() const { return key; }
++    void Skip(bool on = true) { typed = on; }
++};
++
++struct wxWindow;
++std::vector<std::unique_ptr<wxWindow>> widgets;   // of the open dialog
++
++struct wxWindow
++{
++    std::vector<wxWindow *>              children;
++    bool                                 shown{true};
++    std::function<void(wxCommandEvent &)> command;
++    std::function<void(wxMouseEvent &)>   mouse;
++    std::function<void(wxKeyEvent &)>     key;
++
++    explicit wxWindow(bool part = true) { if (part) widgets.emplace_back(this); }
++    virtual ~wxWindow() = default;
++    template<class F> void Bind(int, F f)
++    {
++        if constexpr (std::is_invocable_v<F, wxKeyEvent &>) key = f;
++        else if constexpr (std::is_invocable_v<F, wxMouseEvent &>) mouse = f;
++        else command = f;
++    }
++    void run() { wxCommandEvent e; if (command) command(e); }
++    void Show() { shown = true; }
++    void Hide() { shown = false; }
++    void SetSizer(wxWindow *sizer) { children.assign(1, sizer); }
++    void SetSizerAndFit(wxWindow *sizer) { SetSizer(sizer); }
++    // layout and looks: the app's
++    int  FromDIP(int v) const { return v; }
++    void Freeze() {}
++    void Thaw() {}
++    void Refresh() {}
++    void Layout() {}
++    void Fit() {}
++    void Wrap(int) {}
++    void SetSize(const wxSize &) {}
++    void SetMinSize(const wxSize &) {}
++    void SetMaxSize(const wxSize &) {}
++    wxSize GetSize() const { return {0, 0}; }
++    void SetScrollRate(int, int) {}
++    void SetFont(int) {}
++    void SetToolTip(const wxString &) {}
++    void SetToolTip(const struct wxToolTip *) {}
++    void SetBackgroundColour(const wxColour &) {}
++    wxColour GetBackgroundColour() const { return wxColour(); }
++    void SetForegroundColour(const wxColour &) {}
++    wxSize GetTextExtent(const wxString &) const { return {0, 0}; }
++};
++struct Sizer : wxWindow
++{
++    template<class... A> void Add(wxWindow *w, A...) { children.push_back(w); }
++    template<class F> void Add(int, int, int, F, int) {}   // a space
++    void Clear(bool) { children.clear(); }
++};
++struct wxBoxSizer : Sizer { explicit wxBoxSizer(int) {} };
++struct wxGridSizer : Sizer { wxGridSizer(int, int, int) {} };
++struct wxPanel : wxWindow { template<class... A> explicit wxPanel(wxWindow *, A...) {} };
++using wxScrolledWindow = wxPanel;
++struct wxStaticText : wxWindow
++{
++    wxString text;
++    template<class... A> wxStaticText(wxWindow *, int, const wxString &t, A...) : text(t) {}
++    void SetLabel(const wxString &t) { text = t; }
++};
++struct Check : wxWindow
++{
++    bool on{false};
++    explicit Check(wxWindow *) {}
++    bool GetValue() const { return on; }
++    void SetValue(bool v) { on = v; }
++};
++using RadioBox = Check;
++struct TextInput : wxWindow
++{
++    wxString value;
++    size_t   longest{size_t(-1)};
++    template<class... A> explicit TextInput(wxWindow *, A...) {}
++    TextInput *GetTextCtrl() { return this; }
++    wxString   GetValue() const { return value; }
++    void       SetHint(const wxString &) {}
++    void       SetMaxLength(size_t n) { longest = n; }
++    // what of a text its keys let through
++    void type(const std::string &text)
++    {
++        value.clear();
++        size_t n = 0;
++        for (size_t i = 0; i < text.size(); ++i) {
++            wxKeyEvent e;
++            e.key = (unsigned char) text[i] < 128 ? text[i] : 0;
++            if (key) key(e);
++            if (((unsigned char) text[i] & 0xC0) != 0x80 && e.typed && ++n > longest) break;   // (one character of UTF-8)
++            if (e.typed) value.push_back(text[i]);
++        }
++    }
++};
++struct ComboBox : wxWindow
++{
++    wxArrayString items;
++    wxString      label;
++    int           sel{-1};
++    template<class... A> explicit ComboBox(wxWindow *, A...) {}
++    void     Set(const wxArrayString &a) { items = a; sel = -1; }
++    wxString GetLabel() const { return label; }
++    void     SetLabel(const wxString &t) { label = t; }
++    wxString GetStringSelection() const { return sel >= 0 ? items[sel] : wxString(); }
++    void     SetSelection(int i) { sel = i; label = items[i]; }
++    void     SetLabelColor(const wxColour &) {}
++    void     SetBackgroundColor(const wxColour &) {}
++    void     SetBorderColor(const wxColour &) {}
++    void     choose(int i)
++    {
++        if (i < 0 || i >= int(items.size())) return;
++        sel   = i;
++        label = items[i];
++        run();
++    }
++};
++struct Button : wxWindow
++{
++    Button() = default;
++    Button(wxWindow *, const wxString &) {}
++    void SetLabel(const wxString &) {}
++    void SetStyle(ButtonStyle, ButtonType) {}
++};
++struct HyperLink : wxWindow
++{
++    wxString text, url;
++    HyperLink(wxWindow *, const wxString &t, const wxString &u) : text(t), url(u) {}
++};
++struct DialogButtons : wxWindow
++{
++    Button *first{new Button}, *ok{new Button}, *cancel{new Button};
++    template<class... A> DialogButtons(wxWindow *, std::vector<wxString>, A...) {}
++    Button *GetFIRST() { return first; }
++    Button *GetOK() { return ok; }
++    Button *GetCANCEL() { return cancel; }
++};
++
++// the first widget of that kind in w
++template<class T> T *part(wxWindow *w)
++{
++    if (T *t = dynamic_cast<T *>(w)) return t;
++    for (wxWindow *c : w->children)
++        if (T *t = part<T>(c)) return t;
++    return nullptr;
++}
++
++} // namespace
++} // namespace orca
+diff --git a/mobile/core/src/EditFilament.cpp b/mobile/core/src/EditFilament.cpp
+new file mode 100644
+index 0000000..f212530
+--- /dev/null
++++ b/mobile/core/src/EditFilament.cpp
+@@ -0,0 +1,305 @@
++// A filament of the user's own (EditFilamentPresetDialog, opened by Plater::priv::on_modify_filament from the setup wizard's
++// "Custom Filaments"): its presets by printer, one more for another printer (CreatePresetForPrinterDialog), editing and
++// deleting one, deleting the filament. The dialogs are compiled from upstream CreatePresetsDialog.cpp, with their questions, on
++// the widgets of DialogWidgets.hpp: a press in the app's dialog runs what is bound to the button there.
++#include <algorithm>
++#include <functional>
++#include <memory>
++#include <set>
++#include <unordered_map>
++#include <boost/log/trivial.hpp>
++
++#include "Core.hpp"
++#include "DialogWidgets.hpp"
++#include "Host.hpp"
++#include "libslic3r/PresetBundle.hpp"
++#include "libslic3r/Utils.hpp"
++#include "libslic3r_version.h"
++#include "slic3r/GUI/GUI.hpp"
++#include "slic3r/GUI/I18N.hpp"
++#include "slic3r/GUI/MsgDialog.hpp"
++#include "slic3r/GUI/format.hpp"
++
++using namespace Slic3r;
++using namespace Slic3r::GUI;
++
++namespace orca {
++
++void presets_changed();   // Presets.cpp
++void cloud_delete_preset(const std::string &setting_id, const std::string &file);   // Cloud.cpp
++
++namespace {
++
++constexpr int wxID_EDIT = 5030;
++struct wxToolTip { explicit wxToolTip(const wxString &) {} };
++struct Filamentinformation { std::string filament_id; };
++
++struct DPIDialog : wxWindow
++{
++    size_t before{widgets.size()}, after{size_t(-1)};   // its widgets among all; what is made while it closes is another dialog's
++    int    result{0};
++    template<class... A> explicit DPIDialog(A...) : wxWindow(false) {}
++    ~DPIDialog() { widgets.erase(widgets.begin() + before, widgets.begin() + std::min(after, widgets.size())); }
++    void EndModal(int id) { result = id; }
++};
++void adjust_dialog_in_screen(DPIDialog *) {}
++
++// (for printers only)
++struct DeleteConfirmDialog : MessageDialog
++{
++    DeleteConfirmDialog(const void *, const wxString &title, const wxString &msg) : MessageDialog(nullptr, msg, title, wxOK | wxCANCEL) {}
++};
++
++// Tab::select_preset of the Filament tab. The app's commands put the preset into the project's first slot; upstream only when it
++// is the one filament there and fits the printer (Sidebar::update_presets). Deleting one never changes another that is there
++json on_tab(const char *command, const std::string &name)
++{
++    PresetBundle &b = *Core::get().preset_bundle;
++    b.update_compatible(PresetSelectCompatibleType::Never);   // a new preset still has the answer for the printer it was made for
++    const std::string first = b.filament_presets.at(0);
++    const json        out   = Core::get().call(command, {{"type", "filament"}, {"name", name}});
++    const bool        takes = b.filament_presets.size() == 1 && b.filaments.get_selected_preset().is_compatible && command != std::string("presets.delete");
++    if (!takes && b.filaments.find_preset(first)) b.filament_presets[0] = first;
++    return out;
++}
++
++// the Filament tab: deleting the preset that is selected
++struct Tab
++{
++    Preset::Type      m_type{Preset::TYPE_FILAMENT};
++    PresetBundle     *m_preset_bundle{nullptr};
++    PresetCollection *m_presets{nullptr};
++    struct Choice { bool is_selected_physical_printer() const { return false; } } choice, *m_presets_choice{&choice};
++    void *parent() { return nullptr; }
++    void  select_preset(const std::string &name, bool delete_current = false) { on_tab(delete_current ? "presets.delete" : "presets.select", name); }
++    void delete_preset();
++};
++
++struct App
++{
++    PresetBundle *preset_bundle{nullptr};
++    Tab           tab;
++    struct Params { void set_editing_filament_id(const std::string &) {} } params;   // the app keeps it
++    Tab    *get_tab(Preset::Type) { return &tab; }
++    Params *params_dialog() { return &params; }
++    void    UpdateDlgDarkUI(wxWindow *) {}
++    void    CallAfter(const std::function<void()> &fn) { fn(); }   // the widgets stay until the dialog is closed
++    void    delete_preset_from_cloud(const std::string &setting_id, const std::string &file) { cloud_delete_preset(setting_id, file); }
++};
++App &wxGetApp()
++{
++    static App app;
++    app.preset_bundle = app.tab.m_preset_bundle = Core::get().preset_bundle.get();
++    app.tab.m_presets = &app.preset_bundle->filaments;
++    return app;
++}
++
++using PrinterPresets = std::unordered_map<std::string, std::vector<std::shared_ptr<Preset>>>;
++
++struct CreatePresetForPrinterDialog : DPIDialog
++{
++    std::string                                                m_filament_id, m_filament_name, m_filament_vendor, m_filament_type;
++    std::shared_ptr<PresetBundle>                              m_preset_bundle;
++    ComboBox                                                  *m_selected_printer{nullptr}, *m_selected_filament{nullptr};
++    PrinterPresets                                             m_printer_compatible_filament_presets;
++    std::unordered_map<wxString, std::shared_ptr<Preset>, std::hash<std::string>> filament_choice_to_filament_preset;
++
++    CreatePresetForPrinterDialog(wxWindow *parent, std::string filament_type, std::string filament_id, std::string filament_vendor, std::string filament_name);
++    void        get_visible_printer_and_compatible_filament_presets();
++    wxBoxSizer *create_selected_printer_preset_sizer();
++    wxBoxSizer *create_selected_filament_preset_sizer();
++    wxWindow   *create_dialog_buttons();
++    int         ShowModal();
++};
++
++struct EditFilamentPresetDialog;
++struct PresetTree
++{
++    EditFilamentPresetDialog *m_parent_dialog;
++    PresetTree(EditFilamentPresetDialog *dialog);
++    wxPanel *get_preset_tree(std::pair<std::string, std::vector<std::shared_ptr<Preset>>> printer_and_presets);
++    wxPanel *get_root_item(wxPanel *parent, const std::string &printer_name);
++    wxPanel *get_child_item(wxPanel *parent, std::shared_ptr<Preset> preset, std::string printer_name, int preset_index, bool is_last = false);
++    void     delete_preset(std::string printer_name, int need_delete_preset_index);
++    void     edit_preset(std::string printer_name, int need_edit_preset_index);
++};
++
++struct EditFilamentPresetDialog : DPIDialog
++{
++    PresetTree             *m_preset_tree_creater{nullptr};
++    std::string             m_filament_id, m_filament_name, m_vendor_name, m_filament_type, m_filament_serial, m_selected_printer;
++    Button                 *m_add_filament_btn{nullptr};
++    wxBoxSizer             *m_preset_tree_sizer{nullptr}, *m_main_sizer{nullptr};
++    wxPanel                *m_preset_tree_panel{nullptr};
++    wxScrolledWindow       *m_preset_tree_window{nullptr};
++    wxStaticText           *m_note_text{nullptr};
++    int                     m_need_delete_preset_index{-1}, m_need_edit_preset_index{-1};
++    std::shared_ptr<Preset> m_need_edit_preset;
++    PrinterPresets          m_printer_compatible_presets;
++
++    EditFilamentPresetDialog(wxWindow *parent, Filamentinformation *filament_info);
++    ~EditFilamentPresetDialog() { delete m_preset_tree_creater; }
++    wxPanel    *get_preset_tree_panel() { return m_preset_tree_panel; }
++    void        set_printer_name(const std::string &printer_name) { m_selected_printer = printer_name; }
++    void        set_need_delete_preset_index(int i) { m_need_delete_preset_index = i; }
++    void        set_need_edit_preset_index(int i) { m_need_edit_preset_index = i; }
++    void        delete_preset();
++    void        edit_preset();
++    bool        get_same_filament_id_presets(std::string filament_id);
++    void        update_preset_tree();
++    wxBoxSizer *create_filament_basic_info();
++    wxBoxSizer *create_add_filament_btn();
++    wxBoxSizer *create_preset_tree_sizer();
++    wxWindow   *create_dialog_buttons();
++};
++
++#include "slic3r/GUI/EditFilamentTab.inc"
++#include "slic3r/GUI/EditFilament.inc"
++
++// the app's dialog is asked until OK has made the preset, or it is cancelled
++int CreatePresetForPrinterDialog::ShowModal()
++{
++    json printers = json::array();
++    for (int i = 0; i < int(m_selected_printer->items.size()); ++i) {
++        m_selected_printer->choose(i);
++        printers.push_back({{"name", m_selected_printer->items[i]}, {"presets", std::vector<std::string>(m_selected_filament->items.begin(), m_selected_filament->items.end())}});
++    }
++    m_selected_printer->sel = -1;
++    m_selected_filament->Set({});
++    while (!result) {
++        const json a = Host::ask({{"kind", "add_filament_preset"}, {"printers", printers}, {"printer", m_selected_printer->sel}, {"preset", m_selected_filament->sel}});
++        m_selected_printer->choose(a.value("printer", -1));
++        m_selected_filament->choose(a.value("preset", -1));
++        // upstream would offer to replace a preset of the system that has the name
++        const Preset *there = wxGetApp().preset_bundle->filaments.find_preset(m_filament_name + " @" + m_selected_printer->GetStringSelection(), false, true);
++        if (a.value("ok", false) && there && !there->can_overwrite()) {
++            MessageDialog(nullptr, _L("Overwriting a system profile is not allowed."), _L("Add Preset"), wxOK | wxCENTRE).ShowModal();
++            continue;
++        }
++        const DialogButtons &buttons = *part<DialogButtons>(this);
++        (a.value("ok", false) ? buttons.ok : buttons.cancel)->run();
++    }
++    after = widgets.size();   // the list of presets is built anew before this dialog ends
++    return result;
++}
++
++std::unique_ptr<EditFilamentPresetDialog> dlg;
++
++EditFilamentPresetDialog &current()
++{
++    if (!dlg) throw CommandError("the Edit Filament dialog is not open");
++    return *dlg;
++}
++
++void find_buttons(wxWindow *w, std::vector<Button *> &out)
++{
++    if (Button *b = dynamic_cast<Button *>(w)) out.push_back(b);
++    for (wxWindow *c : w->children) find_buttons(c, out);
++}
++
++// the lines of one printer: its name, then its presets (PresetTree::get_preset_tree)
++const std::vector<wxWindow *> &lines(wxWindow *printer) { return printer->children.at(0)->children; }
++
++// what the app's dialog shows
++json state()
++{
++    EditFilamentPresetDialog &d = current();
++    json tree = json::array();
++    for (wxWindow *printer : d.m_preset_tree_sizer->children) {
++        json presets = json::array();
++        for (size_t i = 1; i < lines(printer).size(); ++i) {
++            json row{{"name", part<wxStaticText>(lines(printer)[i])->text}};
++            if (const HyperLink *link = part<HyperLink>(lines(printer)[i])) { row["warning"] = link->text; row["url"] = link->url; }
++            presets.push_back(row);
++        }
++        tree.push_back({{"printer", part<wxStaticText>(lines(printer)[0])->text}, {"presets", presets}});
++    }
++    json out{{"vendor", d.m_vendor_name}, {"type", d.m_filament_type}, {"serial", d.m_filament_serial}, {"tree", tree}};
++    if (d.m_note_text->shown) out["note"] = d.m_note_text->text;
++    return out;
++}
++
++// "Edit Preset" (0) or "Delete Preset" (1) of {printer, preset: their places in the list, name: the preset's}
++void press(const json &a, size_t button)
++{
++    wxWindow *line = lines(current().m_preset_tree_sizer->children.at(a.at("printer").get<size_t>())).at(a.at("preset").get<size_t>() + 1);
++    if (part<wxStaticText>(line)->text != str_arg(a, "name")) throw CommandError("the list of presets has changed");
++    std::vector<Button *> buttons;
++    find_buttons(line, buttons);
++    buttons.at(button)->run();
++}
++
++json open(const json &a)
++{
++    dlg.reset();   // before the next one: they share the list of widgets
++    Filamentinformation info{str_arg(a, "id")};
++    dlg = std::make_unique<EditFilamentPresetDialog>(nullptr, &info);
++    return state();
++}
++
++json add(const json &)
++{
++    current().m_add_filament_btn->run();
++    return state();
++}
++
++json delete_preset(const json &a)
++{
++    press(a, 1);
++    // the preset may stand under other printers too: there upstream's list would still offer the deleted one
++    EditFilamentPresetDialog &d = current();
++    d.get_same_filament_id_presets(d.m_filament_id);
++    d.update_preset_tree();
++    return state();
++}
++
++// The end of on_modify_filament. A project with one filament is sliced with the preset that is selected
++// (PresetBundle::full_fff_config): after one for another printer was edited, that is the project's own again.
++json close()
++{
++    PresetBundle &b = *Core::get().preset_bundle;
++    if (b.filament_presets.size() == 1 && b.filament_presets[0] != b.filaments.get_selected_preset_name() && b.filaments.find_preset(b.filament_presets[0]) &&
++        on_tab("presets.select", b.filament_presets[0]).value("canceled", false))
++        return {{"closed", false}};   // the question about unsaved changes
++    dlg.reset();
++    presets_changed();   // update_side_preset_ui, update_ui_from_settings, update_all_preset_comboboxes
++    return {{"closed", true}};
++}
++
++json delete_filament(const json &)
++{
++    EditFilamentPresetDialog &d = current();
++    part<DialogButtons>(&d)->first->run();
++    return d.result == wxID_OK ? close() : json{{"closed", false}};
++}
++
++// "Edit Preset", then what on_modify_filament does: the preset is selected, for the filament settings the app then opens
++json edit(const json &a)
++{
++    EditFilamentPresetDialog &d = current();
++    d.result = 0;
++    press(a, 0);
++    if (d.result != wxID_EDIT) return {{"edit", false}};
++    const PresetCollection &filaments = Core::get().preset_bundle->filaments;
++    const std::string       name      = d.m_need_edit_preset->name;
++    // unsaved changes may make it jump to another one: once more then, as upstream does
++    for (int i = 0; i < 2 && filaments.get_selected_preset_name() != name; ++i)
++        if (on_tab("presets.select", name).value("canceled", false)) return {{"edit", false}};
++    if (filaments.get_selected_preset_name() != name) throw CommandError(_u8L("One of the presets does not exist"));
++    dlg.reset();
++    presets_changed();
++    return {{"edit", true}};
++}
++
++} // namespace
++
++static Commands reg({
++    {"edit_filament.open", open},
++    {"edit_filament.add", add},
++    {"edit_filament.edit", edit},
++    {"edit_filament.delete_preset", delete_preset},
++    {"edit_filament.delete", delete_filament},
++    {"edit_filament.close", [](const json &) { return close(); }},
++});
++
++} // namespace orca
+diff --git a/mobile/core/src/Guide.cpp b/mobile/core/src/Guide.cpp
+index 302ea40..dc8f8eb 100644
+--- a/mobile/core/src/Guide.cpp
++++ b/mobile/core/src/Guide.cpp
+@@ -13,6 +13,8 @@
+ #include "Settings.hpp"
+ #include "libslic3r/PresetCacheFormat.hpp"
+ #include "libslic3r/Utils.hpp"
++#include "slic3r/GUI/GUI.hpp"
++#include "slic3r/GUI/GUI_App.hpp"
+ #include "slic3r/GUI/I18N.hpp"
+ 
+ namespace fs = boost::filesystem;
+@@ -117,6 +119,9 @@ void init_guide_paths()
+     g.rsrc_vendor_dir = (fs::path(resources_dir()) / "profiles").make_preferred();
+ }
+ 
++using namespace Slic3r::GUI;
++#include "slic3r/GUI/CustomFilaments.inc"   // the list of the user's own filaments
++
+ // GuideFrame::BuildProfileJson
+ bool build_profile_json(const PresetBundle &bundle, bool require_all_resource_vendors)
+ {
+@@ -389,7 +394,7 @@ static json guide_message(const json &a)
+     else if (cmd == "request_userguide_profile")
+         run({{"command", "response_userguide_profile"}, {"sequence_id", "10001"}, {"response", g.profile}});
+     else if (cmd == "request_custom_filaments")
+-        run({{"command", "update_custom_filaments"}, {"sequence_id", "2000"}, {"data", json::array()}});
++        out["scripts"].push_back(update_custom_filaments());
+     else if (cmd == "save_userguide_models") {
+         json sel = j["data"];
+         for (auto &m : g.profile["model"]) {
+@@ -426,6 +431,10 @@ static json guide_message(const json &a)
+         g.stealth_mode = j["data"].value("action", std::string()) == "yes";
+     else if (cmd == "create_custom_filament")
+         out["close"] = "create_filament";
++    else if (cmd == "modify_custom_filament") {
++        out["close"] = "edit_filament";
++        out["id"] = j["id"];
++    }
+     return out;
+ }
+ 
