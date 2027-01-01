@@ -7,11 +7,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 class Engine:
     """tools/pc.sh console: a command and its JSON in, one answer out; events in between are kept, questions are answered with `says`."""
-    def __init__(self, data, log, **conf):
+    def __init__(self, data, log, what="console", *more, **conf):
         c = {"header": "OrcaSlicer 2.5.0-dev", "firstguide": {"finish": True}, "app": {"region": "North America", "show_hints": False},
              "models": [{"vendor": "BBL", "model": "Bambu Lab A1", "nozzle_diameter": "0.4"}], "presets": {"machine": "Bambu Lab A1 0.4 nozzle", "filaments": None}, **conf}
         json.dump(c, open(os.path.join(data, "OrcaSlicer.conf"), "w")); self.events, self.says = [], {}
-        self.p = subprocess.Popen([os.path.join(ROOT, "tools", "pc.sh"), "console", data], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True); self.about = self.answer()
+        self.p = subprocess.Popen([os.path.join(ROOT, "tools", "pc.sh"), what, *(more or (data,))], env={**os.environ, "ORCA_PC_DATA": data}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True); self.about = self.answer()
 
     def answer(self, until=None):
         for line in self.p.stdout:
