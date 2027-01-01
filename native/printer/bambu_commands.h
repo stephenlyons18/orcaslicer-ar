@@ -1,6 +1,7 @@
 // What makes a Bambu printer move or heat: every such command is built here and nowhere else, and refuse() comes before a start.
 // Fields as Orca's plug-in and DeviceManager send them; ams_mapping as SelectMachineDialog::get_ams_mapping_result builds it.
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <nlohmann/json.hpp>
 #include <string>
@@ -70,8 +71,25 @@ inline bool possible(Act a, const std::string& state) {
     return a == Act::Pause ? state == "RUNNING" : a == Act::Resume ? state == "PAUSE" : state == "RUNNING" || state == "PAUSE" || state == "PREPARE" || state == "SLICING";
 }
 
+/** Leaves objects out of the rest of the print: the ids are those of the printed file. what: {"job": its name, "objects": every id of the plate, "skip": ids}.
+ *  Limits as Orca's PartSkipDialog; but leaving out all of them is stopping the print, which has a question of its own. Cannot be undone. */
+struct Skip { std::string why, line; };
+inline Skip skip(const nlohmann::json& what, const nlohmann::json& s, int sequence) {
+    const auto all = what.at("objects").get<std::vector<long long>>(), out = what.at("skip").get<std::vector<long long>>();
+    const auto in = [](const std::vector<long long>& v, long long x) { return std::find(v.begin(), v.end(), x) != v.end(); };
+    const std::string state = s.value("state", ""); std::vector<long long> gone; for (const auto& x : s.value("skipped", nlohmann::json::array())) gone.push_back(x);
+    if (!s.value("can_skip", false)) return {"This printer does not say that it can leave out objects.", ""};
+    if (state != "RUNNING" && state != "PAUSE") return {"The printer is not printing now.", ""};
+    if (what.at("job").get<std::string>() != s.value("job", "")) return {"The printer prints something else now.", ""};
+    if (out.empty()) return {"Choose an object first.", ""};
+    if (all.size() > 64) return {"The plate has more than 64 objects: the printer cannot leave out single ones.", ""};
+    for (long long x : out) { if (!in(all, x)) return {"This object is not on the printed plate.", ""}; if (in(gone, x)) return {"One of the objects is left out already.", ""}; }
+    if (std::all_of(all.begin(), all.end(), [&](long long x) { return in(gone, x) || in(out, x); })) return {"Nothing would be left to print. Stop the print instead.", ""};
+    return {"", nlohmann::json{{"print", {{"command", "skip_objects"}, {"obj_list", out}, {"sequence_id", std::to_string(sequence)}}}}.dump()};
+}
+
 /** What the panel asks for, checked against the printer's last report: a reason it cannot be, or the line to send. The only way to a command.
- *  what: {"act": "start" | "check" | "pause" | "resume" | "stop", ...Job}; "check" gives the reason only; or a control() request. */
+ *  what: {"act": "start" | "check" | "pause" | "resume" | "stop" | "skip", ...Job}; "check" gives the reason only; or a control() request. */
 struct Order { std::string why, line; };
 inline Order order(const nlohmann::json& what, const nlohmann::json& status, int sequence, const std::string& model = "") try {
     const std::string wish = what.at("act");
@@ -87,6 +105,7 @@ inline Order order(const nlohmann::json& what, const nlohmann::json& status, int
         if (std::string why = refuse(j, status); !why.empty()) return {why, ""};
         return {"", wish == "start" ? start(j, sequence) : ""};
     }
+    if (wish == "skip") { const Skip k = skip(what, status, sequence); return {k.why, k.line}; }
     const Act a = wish == "pause" ? Act::Pause : wish == "resume" ? Act::Resume : Act::Stop;
     if (wish != "pause" && wish != "resume" && wish != "stop") return {"Unknown request.", ""};
     if (!possible(a, status.value("state", ""))) return {"The printer is not printing now, or already did that.", ""};

@@ -9,7 +9,7 @@
 namespace bambu {
 
 /** What a model can do (resources/printers/<model>.json). */
-struct Abilities { bool known = false, coreXY = false; int nozzleMax = 0, bedMax = 0; bool aux = false, chamberFan = false; int nozzles = 1; bool camera = false; };      // camera: pictures on port 6000 (Camera), not a video stream
+struct Abilities { bool known = false, coreXY = false; int nozzleMax = 0, bedMax = 0; bool aux = false, chamberFan = false; int nozzles = 1; bool camera = false; };      // camera: pictures on port 6000, also if the printer does not say so
 inline Abilities abilitiesOf(const std::string& model) {
     const std::string m = model.rfind("Bambu Lab ", 0) == 0 ? model.substr(10) : model;
     if (m == "P1S" || m == "P1P") return {true, true, 300, 100, true, true, 1, true};
@@ -23,9 +23,21 @@ inline Abilities abilitiesOf(const std::string& model) {
     return {};
 }
 
+struct Reply { std::string why, line; };
+/** How to show this printer's camera, as the desktop decides it (MediaPlayCtrl::Play): "pictures" or "video"; else why not. s: Status::summary() */
+inline Reply cameraOf(const nlohmann::json& s, const std::string& model) {
+    if (s.value("state", "").empty()) return {"", ""};                                   // it has not said anything yet
+    if (!s.value("has_camera", true)) return {"Printer camera is malfunctioning.", ""};
+    const std::string live = s.value("liveview", "");
+    if (live == "disabled") return {"LAN Only Liveview is off. Please turn on the liveview on printer screen.", ""};
+    if (live == "rtsps") return {"", "video"};
+    if (live == "rtsp") return {"This printer sends its camera's video without encryption. This app does not take it.", ""};
+    if (live == "local" || abilitiesOf(model).camera) return {"", "pictures"};
+    return {"A problem occurred. Please update the printer firmware and try again.", ""};
+}
+
 constexpr double kExtrudeFrom = 170;             // degrees: colder filament only grinds (Orca's TEMP_THRESHOLD_ALLOW_E_CTRL)
 
-struct Reply { std::string why, line; };
 inline bool isControl(const std::string& act) {
     for (const char* a : {"home", "move", "extrude", "nozzle", "bed", "fan", "light", "speed", "load", "unload", "filament"}) if (act == a) return true;
     return false;

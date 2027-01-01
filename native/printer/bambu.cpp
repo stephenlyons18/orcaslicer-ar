@@ -1,4 +1,5 @@
 #include "bambu.h"
+#include "rtsp.h"
 #include <algorithm>
 #include <arpa/inet.h>
 #include <cerrno>
@@ -11,6 +12,7 @@
 #include <netdb.h>
 #include <netinet/tcp.h>
 #include <openssl/err.h>
+#include <openssl/rand.h>
 #include <openssl/ssl.h>
 #include <openssl/x509_vfy.h>
 #include <poll.h>
@@ -241,25 +243,30 @@ Error Link::session() {
     (void)t.write("\xE0\0", 2, 200); return {};
 }
 
-// ---- the camera (P1, A1): github.com/Doridian/OpenBambuAPI, video.md
-Camera::Camera(Printer printer, std::string r, OnPicture picture, OnState state) : p(std::move(printer)), roots(std::move(r)), onPicture(std::move(picture)), onState(std::move(state)) {
+// ---- the camera: github.com/Doridian/OpenBambuAPI, video.md
+Camera::Camera(Printer printer, std::string r, OnPicture picture, OnState state, OnVideo video) : p(std::move(printer)), roots(std::move(r)), onPicture(std::move(picture)), onState(std::move(state)), onVideo(std::move(video)) {
     if (::pipe2(wake, O_CLOEXEC | O_NONBLOCK) != 0) wake[0] = wake[1] = -1;
     thread = std::thread([this] { run(); });
 }
 Camera::~Camera() { stop = true; if (wake[1] >= 0) (void)!::write(wake[1], "x", 1); thread.join(); for (int f : wake) if (f >= 0) ::close(f); }
 void Camera::run() {
     for (int wait = 2000; !stop; wait = std::min(wait * 2, 30000)) {
-        seen = false; const Error e = session(); if (stop) return;
-        onState(e); if (e.why == Why::WrongCode || e.why == Why::WrongPrinter) return;
+        seen = false; const Error e = onVideo ? stream() : pictures(); if (stop) return;
+        onState(e); if (e.why == Why::WrongCode || e.why == Why::WrongPrinter || e.why == Why::Unsupported) return;
         if (seen) wait = 2000;
         pollfd q{wake[0], POLLIN, 0}; ::poll(&q, 1, wait);          // (only stopping wakes it)
     }
 }
-Error Camera::session() {
-    Tls t; if (Error e = t.open(p.host, p.camera, nullptr)) return {e.why, e.why == Why::Unreachable ? "The camera does not answer. Is LAN Liveview on, in the printer's settings?" : e.text};
+/** A connection to one of the camera's ports, once it is certain that it leads to this printer. */
+static Error meet(Tls& t, const Printer& p, int port, const std::string& roots) {
+    if (Error e = t.open(p.host, port, nullptr)) return {e.why, "The camera does not answer. Is LAN Only Liveview on, in the printer's settings?"};     // switched off, an H2D closes the connection at once
     char cn[128] = {}; X509_NAME_get_text_by_NID(X509_get_subject_name(t.peer()), NID_commonName, cn, sizeof cn);
     if (std::find(p.pins.begin(), p.pins.end(), fingerprint(t.peer())) == p.pins.end() && !(p.serial == cn && signedByBambu(t, roots)))
         return {Why::WrongPrinter, "The camera shows another certificate than the printer. The access code was not sent to it."};
+    return {};
+}
+Error Camera::pictures() {
+    Tls t; if (Error e = meet(t, p, p.camera, roots)) return e;
     if (p.code.size() > 32) return {Why::WrongCode, "The access code is too long."};
     std::string hello("\x40\0\0\0\0\x30\0\0\0\0\0\0\0\0\0\0", 16), user = "bblp", code = p.code; user.resize(32); code.resize(32); hello += user + code;
     const Error lost{Why::Lost, "The camera's picture is interrupted."};
@@ -281,6 +288,73 @@ Error Camera::session() {
     }
     return {};
 }
+/** It only asks for the stream (OPTIONS, DESCRIBE, SETUP, PLAY) and ends it (TEARDOWN); the pictures come in the same connection. */
+Error Camera::stream() {
+    using namespace rtsp;
+    Tls t; if (Error e = meet(t, p, p.video, roots)) return e;
+    // the address never holds the user or the code: the camera asks for them
+    std::string base = "rtsps://" + (p.host.find(':') == std::string::npos ? p.host : "[" + p.host + "]") + ":" + std::to_string(p.video) + "/streaming/live/1";
+    const Error lost{Why::Lost, "The camera's picture is interrupted."}, odd{Why::NotAPrinter, "The camera sends something else than a video."};
+    std::string in, session, once; Message m, wants; int count = 0, tries = 0; bool known = false; char buf[16384]; Error bad; std::unique_ptr<Pictures> video; int channel = 0; auto shown = Clock::now();
+    { unsigned char r[8]; if (RAND_bytes(r, sizeof r) != 1) return lost; for (int c : r) { char b[3]; std::snprintf(b, 3, "%02x", c); once += b; } }
+    const auto next = [&](Clock::time_point until) {                 // 1: a message; 0: none in time, or stopped; -1: closed; -2: not RTSP
+        for (;;) {
+            if (const int k = take(in, &m)) return k < 0 ? -2 : 1;
+            const int n = stop ? 0 : t.read(buf, sizeof buf, left(until), wake[0]); if (n <= 0) return n; in.append(buf, n);
+        }
+    };
+    const auto say = [&](const std::string& method, const std::string& to, const std::string& more, int ms) {
+        std::string l = method + " " + to + " RTSP/1.0\r\nCSeq: " + std::to_string(++count) + "\r\nUser-Agent: OrcaSlicer AR\r\n";
+        if (!wants.heads.empty()) l += "Authorization: " + signIn(wants, method, to, "bblp", p.code, ++tries, once) + "\r\n";
+        if (!session.empty()) l += "Session: " + session + "\r\n";
+        l += more + "\r\n"; return t.write(l.data(), l.size(), ms);
+    };
+    const auto packet = [&] { if (video && m.channel == channel) video->packet(m.body); };
+    const auto ask = [&](const char* method, const std::string& to, const std::string& more = "") -> Error {
+        for (int signedIn = wants.heads.empty() ? 0 : 1;;) {
+            if (!say(method, to, more, kAnswerMs)) return lost;
+            const auto until = Clock::now() + std::chrono::milliseconds(kAnswerMs); int k;
+            while ((k = next(until)) == 1 && (m.status == 0 || (!m.head("cseq").empty() && std::atoi(m.head("cseq").c_str()) != count))) { packet(); if (bad) return bad; }
+            if (k == -2) return odd;
+            if (k < 0) return {Why::Refused, "The camera closes the connection. Check that LAN Only Liveview is on, and that no other program shows this camera."};
+            if (k == 0) return {Why::Lost, "The camera does not answer."};
+            if (m.status >= 200 && m.status < 300) return {};
+            if (m.status == 401 && signIn(m, "", "", "", "").empty()) return {Why::Unsupported, "The camera asks for the access code in a way that this app does not know."};
+            // once without the code, once with it; and once more if only the camera's question was too old
+            const bool old = known || std::any_of(m.heads.begin(), m.heads.end(), [](auto& h) { return h.first == "www-authenticate" && lower(value(h.second, "stale")) == "true"; });
+            if (m.status == 401 && (signedIn == 0 || (signedIn == 1 && old))) { ++signedIn; wants = m; tries = 0; continue; }
+            if (m.status == 401 || m.status == 403) return {Why::WrongCode, "The camera does not accept this access code. It is on the printer's screen, under LAN Only mode."};
+            if (m.status == 461) return {Why::Unsupported, "The camera does not send its video over this connection."};
+            return {Why::Refused, "The camera gives no video (" + std::to_string(m.status) + "). Is LAN Only Liveview on, in the printer's settings?"};
+        }
+    };
+    if (Error e = ask("OPTIONS", base)) return e;
+    const std::string alive = m.head("public").find("GET_PARAMETER") != std::string::npos ? "GET_PARAMETER" : "OPTIONS";
+    if (Error e = ask("DESCRIBE", base, "Accept: application/sdp\r\n")) return e;
+    known = !wants.heads.empty();
+    for (const char* h : {"content-location", "content-base"}) if (const std::string b = m.head(h); b.find("://") != std::string::npos && !resolve(b, "").empty()) base = b;
+    const Track track = describe(m.body); if (!track.video) return odd;
+    if (track.codec != "H264") return {Why::Unsupported, "The camera sends " + (track.codec == "?" ? "another kind of" : track.codec) + " video. This app shows only H.264."};
+    const std::string whole = resolve(base, track.whole), one = resolve(base, track.control); if (whole.empty() || one.empty()) return odd;
+    if (Error e = ask("SETUP", one, "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n")) return e;
+    const std::string way = m.head("transport"), s = m.head("session"); session = trim(s.substr(0, s.find(';'))); if (session.empty()) return odd;
+    if (lower(way).find("tcp") == std::string::npos) return {Why::Unsupported, "The camera does not send its video over this connection."};
+    if (const std::string c = value(way, "interleaved"); !c.empty()) channel = std::atoi(c.c_str());
+    const int patience = std::atoi(value(s, "timeout").c_str()), every = std::max(1, std::min(30, (patience > 0 ? patience : 60) / 2));
+    video = std::make_unique<Pictures>(track.type, track.sets, [&](const std::string& data, bool alone, Size size) {
+        if (bad || stop) return;
+        if ((alone && !size.w) || !onVideo(data, size.w, size.h)) { bad = {Why::Unsupported, "This headset cannot decode the camera's video."}; return; }
+        shown = Clock::now(); if (!seen) { seen = true; onState({}); }
+    });
+    if (Error e = ask("PLAY", whole, "Range: npt=0.000-\r\n")) return e;
+    for (auto told = Clock::now(); !stop && !bad;) {
+        const int k = next(Clock::now() + std::chrono::seconds(1)); if (k < 0) return k == -2 ? odd : lost;
+        if (k > 0) packet();
+        const auto now = Clock::now(); if (now - shown > std::chrono::seconds(15)) { bad = lost; break; }
+        if (now - told > std::chrono::seconds(every)) { told = now; if (!say(alive, whole, "", kAnswerMs)) return lost; }        // else the camera takes us for gone; what it answers does not matter
+    }
+    (void)say("TEARDOWN", whole, "", 200); return bad;              // some cameras serve only one viewer: make room for the next
+}
 
 // ---- files
 std::string modelOf(const std::string& serial) {      // wiki.bambulab.com/en/general/find-sn
@@ -299,14 +373,13 @@ std::string safeName(const std::string& name) {
     stem.resize(cut); return (stem.empty() ? "plate" : stem) + end;
 }
 
-Error upload(const Printer& p, const std::string& file, const std::string& given, const std::function<bool(double)>& progress) {
-    std::unique_ptr<FILE, int (*)(FILE*)> f(std::fopen(file.c_str(), "rb"), std::fclose); struct stat st{};
-    if (!f || ::fstat(fileno(f.get()), &st) != 0 || st.st_size <= 0) return {Why::File, "The sliced file cannot be read."};
-    const std::string name = safeName(given); const Error lost{Why::Lost, "The connection was lost during the upload."};
-    Tls c; if (Error e = c.open(p.host, p.ftps, &p.pins)) return e;
-    std::string in; char buf[16384];
+namespace {
+const Error kLostFile{Why::Lost, "The connection was lost while the file was on its way."};
+/** One FTPS session: logged in, ready for a transfer. */
+struct Ftp {
+    const Printer& p; Tls c; std::string in; char buf[16384];
     // an answer: "226 text", or "226-text" and more lines up to "226 text"
-    auto answer = [&](std::string* text = nullptr, int ms = kAnswerMs) {
+    int answer(std::string* text = nullptr, int ms = kAnswerMs) {
         const auto until = Clock::now() + std::chrono::milliseconds(ms); std::string first;
         for (;;) {
             size_t e; while ((e = in.find('\n')) != std::string::npos) {
@@ -320,25 +393,43 @@ Error upload(const Printer& p, const std::string& file, const std::string& given
             if (in.size() > 65536) return -1;
             const int n = c.read(buf, sizeof buf, left(until)); if (n <= 0) return -1; in.append(buf, n);
         }
-    };
-    auto ask = [&](const std::string& line, std::string* text = nullptr, int ms = kAnswerMs) { const std::string l = line + "\r\n"; return c.write(l.data(), l.size(), ms) ? answer(text, ms) : -1; };
-    auto refused = [&](const std::string& what, int code, const std::string& text) {
-        if (code < 0) return lost;
+    }
+    int ask(const std::string& line, std::string* text = nullptr, int ms = kAnswerMs) { const std::string l = line + "\r\n"; return c.write(l.data(), l.size(), ms) ? answer(text, ms) : -1; }
+    static Error refused(const std::string& what, int code, const std::string& text) {
+        if (code < 0) return kLostFile;
         if (code == 452 || code == 552) return Error{Why::Full, "The printer's storage is full."};
         return Error{Why::Refused, what + " (" + (text.empty() ? std::to_string(code) : text) + ")."};
-    };
-    std::string text; int r = answer(&text); if (r != 220) return refused("The printer takes no files", r, text);
-    r = ask("USER bblp", &text); if (r == 331) r = ask("PASS " + p.code, &text);
-    if (r == 530) return {Why::WrongCode, "The printer does not accept this access code."};
-    if (r != 230) return refused("The printer takes no files", r, "");
-    for (const char* s : {"PBSZ 0", "PROT P", "TYPE I"}) if ((r = ask(s, &text)) != 200) return refused("The printer takes no files", r, text);
-    if ((r = ask("PASV", &text)) != 227) return refused("The printer takes no files", r, text);
-    int v[6]; const size_t open = text.find('('); if (open == std::string::npos || std::sscanf(text.c_str() + open, "(%d,%d,%d,%d,%d,%d", v, v + 1, v + 2, v + 3, v + 4, v + 5) != 6 || v[4] < 0 || v[4] > 255 || v[5] < 0 || v[5] > 255) return refused("The printer takes no files", r, text);
-    // the TCP connection first, then the command, then TLS: a server like vsftpd starts TLS only once it has the command.
-    // It goes to the printer's address, whatever address it names; and with the first connection's session, which many demand.
-    const std::string store = "STOR " + name + "\r\n"; Tls d; Session resume = c.session();
-    if (!c.write(store.data(), store.size())) return lost;
-    if (Error e = d.open(p.host, v[4] * 256 + v[5], &p.pins, resume.get())) { r = answer(&text, 2000); return r >= 400 ? refused("The printer does not take the file", r, text) : e; }
+    }
+    Error open() {
+        if (Error e = c.open(p.host, p.ftps, &p.pins)) return e;
+        const char* no = "The printer's storage cannot be used"; std::string text; int r = answer(&text); if (r != 220) return refused(no, r, text);
+        r = ask("USER bblp", &text); if (r == 331) r = ask("PASS " + p.code, &text);
+        if (r == 530) return {Why::WrongCode, "The printer does not accept this access code."};
+        if (r != 230) return refused(no, r, "");
+        for (const char* s : {"PBSZ 0", "PROT P", "TYPE I"}) if ((r = ask(s, &text)) != 200) return refused(no, r, text);
+        return {};
+    }
+    /** Starts "STOR name" or "RETR name" with its data connection. */
+    Error transfer(const std::string& command, Tls& d) {
+        const char* no = "The printer's storage cannot be used"; std::string text; int r = ask("PASV", &text); if (r != 227) return refused(no, r, text);
+        int v[6]; const size_t at = text.find('('); if (at == std::string::npos || std::sscanf(text.c_str() + at, "(%d,%d,%d,%d,%d,%d", v, v + 1, v + 2, v + 3, v + 4, v + 5) != 6 || v[4] < 0 || v[4] > 255 || v[5] < 0 || v[5] > 255) return refused(no, r, text);
+        // the TCP connection first, then the command, then TLS: a server like vsftpd starts TLS only once it has the command.
+        // It goes to the printer's address, whatever address it names; and with the first connection's session, which many demand.
+        const std::string line = command + "\r\n"; Session resume = c.session();
+        if (!c.write(line.data(), line.size())) return kLostFile;
+        if (Error e = d.open(p.host, v[4] * 256 + v[5], &p.pins, resume.get())) { r = answer(&text, 2000); return r >= 400 ? refused("The printer refuses the file", r, text) : e; }
+        return {};
+    }
+};
+} // namespace
+
+Error upload(const Printer& p, const std::string& file, const std::string& given, const std::function<bool(double)>& progress) {
+    std::unique_ptr<FILE, int (*)(FILE*)> f(std::fopen(file.c_str(), "rb"), std::fclose); struct stat st{};
+    if (!f || ::fstat(fileno(f.get()), &st) != 0 || st.st_size <= 0) return {Why::File, "The sliced file cannot be read."};
+    const std::string name = safeName(given); const Error lost = kLostFile;
+    Ftp x{p, {}, {}, {}}; if (Error e = x.open()) return e;
+    Tls d; if (Error e = x.transfer("STOR " + name, d)) return e;
+    std::string text; int r = 0;
     double done = 0; Error bad; std::vector<char> part(1 << 16);
     while (!bad) {
         const size_t n = std::fread(part.data(), 1, part.size(), f.get()); if (n == 0) { if (std::ferror(f.get())) bad = {Why::File, "The sliced file cannot be read."}; break; }
@@ -348,17 +439,39 @@ Error upload(const Printer& p, const std::string& file, const std::string& given
     if (!bad) d.finish();
     d.close();
     // 150 "send it", then 226 "got it"; a refusal (full, no card) may come instead of either
-    r = answer(&text, bad ? 3000 : kAnswerMs); if (r == 150 || r == 125) r = answer(&text, bad ? 3000 : 60000);
-    if (r >= 400 && bad.why != Why::Cancelled) bad = refused("The printer does not take the file", r, text);
+    r = x.answer(&text, bad ? 3000 : kAnswerMs); if (r == 150 || r == 125) r = x.answer(&text, bad ? 3000 : 60000);
+    if (r >= 400 && bad.why != Why::Cancelled) bad = Ftp::refused("The printer does not take the file", r, text);
     else if (!bad && r != 226 && r != 250) bad = lost;
     if (!bad) {
-        std::string size; r = ask("SIZE " + name, &size);
+        std::string size; r = x.ask("SIZE " + name, &size);
         if (r == 213 && std::atoll(size.c_str() + 4) != (long long)st.st_size) bad = {Why::Lost, "Only a part of the file arrived."};
     }
-    if (bad) (void)ask("DELE " + name, nullptr, 3000);              // no half file that could be printed from the printer's screen
-    (void)c.write("QUIT\r\n", 6, 500);
+    if (bad) (void)x.ask("DELE " + name, nullptr, 3000);              // no half file that could be printed from the printer's screen
+    (void)x.c.write("QUIT\r\n", 6, 500);
     if (!bad && progress && !progress(1)) return {Why::Cancelled, "Cancelled. " + name + " is on the printer, nothing was started."};
     return bad;
+}
+
+Error download(const Printer& p, const std::vector<std::string>& names, const std::string& to, long long most, std::string* found) {
+    Ftp x{p, {}, {}, {}}; if (Error e = x.open()) return e;
+    std::string name, text; long long size = -1;                    // the only one of the names that is there; two files of different size leave open which one is meant
+    for (const std::string& n : names) {
+        if (n.empty() || n.find_first_of("\r\n") != std::string::npos) continue;
+        const int r = x.ask("SIZE " + n, &text); if (r < 0) return kLostFile;
+        if (r != 213) continue;
+        const long long is = std::atoll(text.c_str() + 4);
+        if (size >= 0 && is != size) return {Why::File, "The printer holds several files of this name."};
+        if (size < 0) { name = n; size = is; }
+    }
+    if (size < 0) return {Why::File, "The file is not on the printer's storage."};
+    if (size == 0 || size > most) return {Why::File, "The file on the printer cannot be read from here."};
+    std::unique_ptr<FILE, int (*)(FILE*)> f(std::fopen(to.c_str(), "wb"), std::fclose); if (!f) return {Why::File, "There is no room for the file."};
+    Tls d; if (Error e = x.transfer("RETR " + name, d)) return e;
+    std::vector<char> part(1 << 16); long long got = 0;
+    while (got < size) { const int n = d.read(part.data(), (int)part.size(), kAnswerMs); if (n <= 0) return kLostFile; if (std::fwrite(part.data(), 1, n, f.get()) != (size_t)n) return {Why::File, "There is no room for the file."}; got += n; }
+    if (got != size || std::fflush(f.get()) != 0) return {Why::File, "Only a part of the file arrived."};
+    d.close(); (void)x.c.write("QUIT\r\n", 6, 500); if (found) *found = name;
+    return {};
 }
 
 } // namespace bambu
