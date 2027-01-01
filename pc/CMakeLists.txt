@@ -1,0 +1,15 @@
+# liborcaar.so for a PC (tools/pc.sh app): the same native/ar and native/xr as in the headset's app, and the loop around them.
+# ORCACORE: the built liborcacore.so. ORCA_PC_GL_HEADERS, ORCA_PC_GLES, ORCA_PC_LOADER: what a PC has in packages (tools/pc.sh).
+cmake_minimum_required(VERSION 3.22)
+project(orcaar CXX)
+set(CMAKE_CXX_STANDARD 17)
+find_package(JNI REQUIRED COMPONENTS JVM)
+file(GLOB XR CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../native/xr/*.cpp")
+add_library(orcaar SHARED ar_pc.cpp ../native/ar/grab.cpp ${XR})
+target_include_directories(orcaar PRIVATE ../native/xr ../third_party/openxr/include)
+target_include_directories(orcaar SYSTEM PRIVATE include "${ORCA_PC_GL_HEADERS}" ${JNI_INCLUDE_DIRS})
+target_compile_definitions(orcaar PRIVATE EGL_NO_X11)
+target_compile_options(orcaar PRIVATE -O2 -Wall)
+find_library(ORCA_PC_EGL NAMES EGL libEGL.so.1 REQUIRED)
+target_link_libraries(orcaar PRIVATE "${ORCACORE}" "${ORCA_PC_LOADER}" "${ORCA_PC_GLES}" "${ORCA_PC_EGL}" ${CMAKE_DL_LIBS})
+target_link_options(orcaar PRIVATE -Wl,--no-undefined -Wl,--allow-shlib-undefined)

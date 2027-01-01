@@ -13,7 +13,7 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | ------- | ----- |
 | Meta Quest 3S | test device; first tried on 2026-12-31, changes since then only on the simulated headset |
 | Other Quests, Steam Frame, Pico, Android XR (the same APK) | expected to work; untested |
-| PC VR through SteamVR, including a Steam Machine with a headset | planned; needs a desktop build |
+| PC VR through SteamVR, including a Steam Machine with a headset | begun: the room works on Linux in a simulated headset, no window yet ([docs/PC.md](docs/PC.md)); SteamVR expected, untested |
 
 ## Status
 
@@ -36,7 +36,7 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | Typing: a keyboard and a number pad in front of the window, by ray or fingertip | works on the simulated headset |
 | Bambu printers in the local network (LAN Only + Developer Mode): connect, watch, send the sliced plate, start, pause and stop it, each start after a confirmation naming printer, plate and filament | works on the simulated headset with a simulated printer; **never tried with a real printer** |
 | The Device tab like the desktop's: the camera (pictures of the P1 and A1 series; the video of X1, P2S and H2), light, fans, temperatures, speed, axes, extruder, AMS load and unload, skipping an object of a running print; what heats, moves or is left out asks first | works on the simulated headset with a simulated printer; **never tried with a real printer** |
-| Setting what lies in an AMS slot, print options, printer parts and firmware versions; starting a print on an H2D with its two nozzles | written and tested against a simulated printer, not run in the headset yet; **never tried with a real printer** |
+| Setting what lies in an AMS slot, print options, printer parts and firmware versions; starting a print on an H2D with its two nozzles | works on the simulated headset with a simulated printer; **never tried with a real printer** |
 
 ## Holding things
 
