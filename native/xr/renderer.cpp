@@ -59,9 +59,11 @@ vec4 finish(vec4 c){ if (mask(vQ) > 0.0) discard;
 static const char* kTexFs = R"(in vec2 vUv; uniform sampler2D uTex;
 %MASK%
 void main(){ o = finish(texture(uTex, vUv)); })";
+#ifdef __ANDROID__
 static const char* kOesFs = R"(in vec2 vUv; uniform samplerExternalOES uTex;
 %MASK%
 void main(){ vec4 c = texture(uTex, vUv); o = finish(uAlpha > 0.5 ? c : vec4(c.rgb, 1.0)); })";
+#endif
 
 static std::string withMask(const char* fs) { std::string s = fs; s.replace(s.find("%MASK%"), 6, kPanelMask); return s; }
 

@@ -10,8 +10,9 @@ set -euo pipefail
 source "$(dirname "$0")/env.sh"
 PC=${ORCA_PC_HOME:-$ORCA_AR_HOME/pc}; HERE=$(cd "$(dirname "$0")/.." && pwd); mkdir -p "$PC/logs"
 RES=${ORCA_PC_RESOURCES:-$AR_ENGINE/build/mobile-resources}; LIBS=usr/lib/$(uname -m)-linux-gnu
-# a Linux without this library gets it from its package, for the build tree only: lib <folder> <package> <library>
-lib() { [ -e "$PC/$1/usr" ] || ldconfig -p | grep -c "$3" > /dev/null || { mkdir -p "$PC/$1"; (cd "$PC/$1" && apt-get download "$2" && dpkg-deb -x "$2"_*.deb .); }; }
+# a Linux without this library gets it from its package, with what that needs, for the build tree only: lib <folder> <package> <library>
+unpack() { mkdir -p "$1/debs"; (cd "$1/debs" && apt-get download $(apt-get install -s --no-install-recommends "${@:2}" | awk '/^Inst/ {print $2}') && for d in *.deb; do dpkg-deb -x "$d" ..; done); }
+lib() { [ -e "$PC/$1/usr" ] || ldconfig -p | grep -c "$3" > /dev/null || unpack "$PC/$1" "$2"; }
 found() { local own=$PC/$1/$LIBS/$2; if [ -e "$own" ]; then echo "$own"; else ldconfig -p | sed -n "s/.*$2 .*=> //p" | head -1; fi; }
 case ${1:?usage: tools/pc.sh deps|core|app|test|console} in
   deps)
@@ -49,7 +50,7 @@ case ${1:?usage: tools/pc.sh deps|core|app|test|console} in
     # Monado and every library of it this computer lacks, unpacked beside the build; its devices listen on a port: in a network of their own
     if ! command -v monado-service > /dev/null; then
       export MONADO=${MONADO:-$PC/monado}
-      [ -e "$MONADO/usr/bin/monado-service" ] || { mkdir -p "$PC/debs" "$MONADO"; (cd "$PC/debs" && apt-get download $(apt-get install -s --no-install-recommends monado-service libopenxr1-monado | awk '/^Inst/ {print $2}') && for d in *.deb; do dpkg-deb -x "$d" "$MONADO"; done); }
+      [ -e "$MONADO/usr/bin/monado-service" ] || unpack "$MONADO" monado-service libopenxr1-monado
     fi
     exec unshare -rUn sh -c 'ip link set lo up; exec python3 "$@"' sh "$HERE/tests/pc_room.py" "${@:2}" ;;
   console)
