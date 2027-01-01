@@ -86,9 +86,7 @@ bool Renderer::init() {
     glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 20, (void*)0);
     glEnableVertexAttribArray(1); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 20, (void*)12);
     glBindVertexArray(0);
-#ifndef __ANDROID__
-    glEnable(GL_PROGRAM_POINT_SIZE);
-#endif
+    if (desktopGl()) glEnable(GL_PROGRAM_POINT_SIZE);
     return meshProg && lineProg && texProg;
 }
 

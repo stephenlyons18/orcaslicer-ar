@@ -1,5 +1,6 @@
 // OpenXR plumbing: instance, system, session, stereo swapchains, controller actions and the frame loop. Built for
-// Android headsets (OpenGL ES, XR_KHR_opengl_es_enable) and for Linux against Monado (OpenGL/Xlib, XR_KHR_opengl_enable).
+// Android headsets (XR_KHR_opengl_es_enable) and for a PC, whose runtime takes an EGL context (XR_MNDX_egl_enable) or a GLX one
+// (XR_KHR_opengl_enable): docs/PC.md.
 #pragma once
 #include <functional>
 #include <string>
@@ -16,10 +17,13 @@
 #define XR_USE_PLATFORM_ANDROID
 #define XR_USE_GRAPHICS_API_OPENGL_ES
 #else
-#include <X11/Xlib.h>
-#include <GL/glx.h>
+#include <EGL/egl.h>
+// as in X11/Xlib.h and GL/glx.h, which are not needed for more than these names
+typedef struct _XDisplay Display; typedef struct __GLXcontextRec* GLXContext; typedef struct __GLXFBConfigRec* GLXFBConfig; typedef unsigned long GLXDrawable;
+#define XR_USE_PLATFORM_EGL
 #define XR_USE_PLATFORM_XLIB
 #define XR_USE_GRAPHICS_API_OPENGL
+#define XR_USE_GRAPHICS_API_OPENGL_ES
 #endif
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
@@ -31,7 +35,8 @@ struct PlatformInit {
     JavaVM* vm = nullptr; jobject activity = nullptr;
     EGLDisplay display = EGL_NO_DISPLAY; EGLConfig config = nullptr; EGLContext context = EGL_NO_CONTEXT;
 #else
-    Display* display = nullptr; GLXFBConfig fbConfig = nullptr; GLXDrawable drawable = 0; GLXContext context = nullptr;
+    EGLDisplay display = EGL_NO_DISPLAY; EGLConfig config = nullptr; EGLContext context = EGL_NO_CONTEXT;       // this one,
+    Display* xDisplay = nullptr; uint32_t visual = 0; GLXFBConfig fbConfig = nullptr; GLXDrawable drawable = 0; GLXContext glx = nullptr;      // or this
 #endif
 };
 
@@ -56,8 +61,8 @@ public:
     bool needsPlacement = true;      // place the model in front of the viewer on the first tracked frame
     bool placing = false; Pose placeFrom;                    // the panels are placed, the model is not there yet
     void placeAgain() { needsPlacement = true; placing = false; }   // everything in front of the viewer
-    // the left eye of the last frame, for a desktop mirror window
-    GLuint mirrorTex = 0; int eyeW = 0, eyeH = 0;
+    // the eyes' images of the last frame, for a picture or a mirror on a desktop
+    GLuint mirrorTex[2] = {0, 0}; int eyeW = 0, eyeH = 0;
     // frames rendered, and of those shown later than the display's next refresh (a refresh was missed), since reset
     int framesDone = 0, framesLate = 0;
     Pose head; bool headValid = false;
@@ -93,6 +98,10 @@ private:
     bool makeUiChains(int w, int h);
     void updateUi(Interaction& ia, Renderer& r);
     Eye eyes[2]; int64_t colorFormat = 0; bool srgb = false;
+#ifndef __ANDROID__
+    XrStructureType imageType = XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR; bool handSource = false;
+    void encode(bool on) { if (srgb && desktopGl()) (on ? glEnable : glDisable)(0x8DB9 /* GL_FRAMEBUFFER_SRGB */); }      // (OpenGL ES always does)
+#endif
     /** The hands, controllers and rays in a projection layer of their own over the UI's layers (a finger touching a
      *  window is in front of it), at the recommended resolution. */
     Eye over[2]; bool overOk = false;
