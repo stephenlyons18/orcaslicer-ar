@@ -1051,15 +1051,49 @@ def filaments(s):
     s.choose("#delete_filament"); s.wait(lambda: names() == one, 5, "one filament again"); check(not s.has("#delete_filament"), "the last one could be removed")
 
 
-def create_filament(s):
-    """The wizard's "Create New" filament asks what the desktop asks: without a type it refuses; the one it makes can be chosen for the print."""
-    clean = lambda: s.adb("shell", f"find /data/data/{s.PACKAGE}/files/OrcaSlicer/user -name 'mine ABS*' -delete"); clean(); s.controllers(); s.face()
-    s.choose("Bambu PLA*"); time.sleep(0.8); s.choose("Add/Remove filament"); time.sleep(4); s.tap(0.60, 0.163); time.sleep(1); s.panel_shot(f"{s.out}/{s.headset}-custom-filaments.png", step=2)       # the wizard is a web page: its "Custom Filaments", then the green "Create New"
+def own_files(s, then=""): return [n for n in s.adb("shell", f"find /data/data/{s.PACKAGE}/files/OrcaSlicer/user -name 'mine ABS*' {then}").splitlines() if n.strip().endswith(".json")]
+
+
+def own_filaments(s):
+    """The wizard's "Custom Filaments", a web page: in words only its picture tells what stands there."""
+    s.choose("Bambu PLA*"); time.sleep(0.8); s.choose("Add/Remove filament"); time.sleep(4); s.tap(0.60, 0.163); time.sleep(1)
+
+
+def own_filament(s):
+    """In there, "Create New", up to the filament "mine ABS test" for the A1."""
     at = s.green((0.18, 0.18, 0.5, 0.35)); check(at, 'no "Create New" in the wizard'); s.tap(*at); s.wait(lambda: s.has("Create Filament"), 10, "the dialog")
     s.choose("Can't find vendor I want"); time.sleep(0.5); typed(s, (0.55, s.find("Vendor")[1]), LETTERS, "mine"); typed(s, (0.55, s.find("Serial")[1]), LETTERS, "test")
     s.choose("Create"); s.wait(lambda: s.has("Filament type is not selected*"), 5, "the refusal without a type"); s.choose("OK", "Select Type", "ABS"); time.sleep(0.8); s.choose("Select Filament Preset", "Bambu ABS"); time.sleep(0.8); s.choose("Bambu Lab A1 0.4 nozzle"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-create-filament.png", step=2)
-    s.choose("Create"); s.wait(lambda: s.has("Filament Created Successfully"), 15, "the new filament"); s.choose("OK", "Bambu PLA*"); time.sleep(0.8); s.choose("mine ABS test*"); time.sleep(1); check(s.has("mine ABS test*") and not s.has("Bambu PLA*"), f"it is not the project's filament: {[t[4] for t in s.texts()]}")
-    clean(); s.start(); cube(s)
+    s.choose("Create"); s.wait(lambda: s.has("Filament Created Successfully"), 15, "the new filament"); s.choose("OK")
+
+
+def create_filament(s):
+    """The wizard's "Create New" filament asks what the desktop asks: without a type it refuses; the one it makes can be chosen for the print."""
+    own_files(s, "-delete"); s.controllers(); s.face(); own_filaments(s); s.panel_shot(f"{s.out}/{s.headset}-custom-filaments.png", step=2); own_filament(s)
+    s.choose("Bambu PLA*"); time.sleep(0.8); s.choose("mine ABS test*"); time.sleep(1); check(s.has("mine ABS test*") and not s.has("Bambu PLA*"), f"it is not the project's filament: {[t[4] for t in s.texts()]}")
+    own_files(s, "-delete"); s.start(); cube(s)
+
+
+def edit_filament(s):
+    """A filament of one's own stands in the wizard's list; its pen opens it: one more preset for another printer, its settings, deleting that one, deleting the filament. A cancel changes nothing, and the project keeps its filament."""
+    A1, MINI = (f"mine ABS test @Bambu Lab A1{m} 0.4 nozzle" for m in ("", " mini")); files = lambda: sorted(n.strip().split("/")[-1][:-5] for n in own_files(s)); kept = lambda want, what: check(files() == want, f"{what}: {files()}")
+    def pen():
+        """The pen of the first filament in the page's list: grey lines on white."""
+        l, t, r, b = box = (0.43, 0.245, 0.49, 0.31); on = [(k % 60, k // 60) for k, v in enumerate(s.picture_of(box)) if v < 225]
+        return on and (l + (r - l) * (sum(x for x, _ in on) / len(on) + 0.5) / 60, t + (b - t) * (sum(y for _, y in on) / len(on) + 0.5) / 40)
+    def open_it(): own_filaments(s); at = pen(); check(at, "it is not in the wizard's list"); s.panel_shot(f"{s.out}/{s.headset}-own-filaments.png", step=2); s.tap(*at); s.wait(lambda: s.has("Edit Filament") and s.has("+ Add Preset"), 15, "its dialog")
+    def press(what, preset): y = s.find(preset)[1]; l, t, r, b, _ = min((q for q in s.texts() if q[4] == what), key=lambda q: abs((q[1] + q[3]) / 2 - y)); s.tap((l + r) / 2, (t + b) / 2); time.sleep(1)
+    own_files(s, "-delete"); s.start(); s.controllers(); s.face(); own_filaments(s); check(not pen(), "a filament in the list before one was made"); own_filament(s); kept([A1], "the filament that was made"); open_it()
+    check(all(s.has(n) for n in ("mine", "ABS", "test", A1, "Note: If the only preset*")), f"what the dialog tells: {[t[4] for t in s.texts()]}")
+    s.choose("+ Add Preset"); s.wait(lambda: s.has("Add preset for new printer"), 30, "the question for the printer"); s.choose("Cancel"); time.sleep(0.5); kept([A1], "added by a cancel")
+    s.choose("+ Add Preset"); s.wait(lambda: s.has("Add preset for new printer"), 30, "the question for the printer"); s.choose("OK"); s.wait(lambda: s.has("The filament choice not find filament preset*"), 5, "the refusal without a printer"); s.choose("OK"); s.wait(lambda: s.has("Add preset for new printer"), 5, "the question again")
+    s.tap(*s.find("#drop_down", -2)); time.sleep(0.5); s.choose("Bambu Lab A1 mini 0.4 nozzle"); s.panel_shot(f"{s.out}/{s.headset}-add-preset.png", step=2); s.choose("OK"); s.wait(lambda: s.has(MINI), 15, "the second preset"); s.panel_shot(f"{s.out}/{s.headset}-edit-filament.png", step=2); kept([A1, MINI], "the two presets"); check(not s.has("Note: If the only preset*"), "the note about the only preset")
+    press("Edit Preset", MINI); s.wait(lambda: s.has("Filament settings"), 10, "its settings"); time.sleep(1); s.panel_shot(f"{s.out}/{s.headset}-edit-filament-settings.png", step=2); check(s.has("mine ABS test*") and s.has("Bambu PLA*"), f"the settings of another preset, or the project has taken it over: {[t[4] for t in s.texts()]}"); s.choose("#topbar_close"); s.wait(lambda: s.has("+ Add Preset"), 10, "the dialog again")
+    press("Delete Preset", MINI); check(s.has("Are you sure to delete the selected preset?*"), "deleted without a question"); s.choose("No"); time.sleep(0.8); kept([A1, MINI], "deleted after a no"); check(s.has(MINI), "gone from the dialog after a no")
+    press("Delete Preset", MINI); s.choose("Yes"); s.wait(lambda: not s.has(MINI), 10, "the end of that preset"); kept([A1], "after one preset was deleted"); check(s.has(A1), "the other one went with it")
+    s.choose("OK"); s.wait(lambda: not s.has("Edit Filament"), 10, "the dialog's end"); check(s.has("Bambu PLA*") and not s.has("mine ABS*"), f"the project has another filament: {[t[4] for t in s.texts()]}")
+    open_it(); s.choose("Delete"); time.sleep(0.5); check(s.has("All the filament presets belong to this filament would be deleted.*"), "the filament deleted without a question"); s.panel_shot(f"{s.out}/{s.headset}-delete-filament.png", step=2); s.choose("Cancel"); time.sleep(0.8); kept([A1], "deleted after a cancel"); check(s.has(A1), "gone from the dialog after a cancel")
+    s.choose("Delete"); time.sleep(0.5); s.choose("Yes"); s.wait(lambda: not s.has("Edit Filament"), 10, "the dialog's end"); kept([], "the filament is still there"); check(s.has("Bambu PLA*"), "the project lost its filament"); own_filaments(s); check(not pen(), "it is still in the wizard's list"); s.start(); cube(s)
 
 
 def configs(s):
@@ -1197,7 +1231,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, unframe, presets, filaments, create_filament, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, warnings, ams, ams_map, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, unframe, presets, filaments, create_filament, edit_filament, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, warnings, ams, ams_map, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
 
 
 def main():
