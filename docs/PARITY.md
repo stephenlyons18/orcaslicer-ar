@@ -109,7 +109,7 @@ engine's command, nobody has pressed it. A real keyboard's shortcuts work as on 
 | Rename an object or a part | panel, from its menu | sim (an object) |
 | Options of arrange (distance, rotation, several materials, Y axis) | panel: the arrange button opens them, at the bed too. Orient has none on the desktop either | sim |
 | Select the objects of a plate, or of all plates | panel, from the plate's menu | no |
-| Rectangle selection | native: "Select multiple objects" on, then a pull over the empty bed or, in the window's 3D view, a drag beside the objects draws a frame, by hand or controller; "Deselect" there: it takes out. With a real keyboard Shift + drag in the window, as on the desktop | bed: sim; taking out and the window: scenario written, not run |
+| Rectangle selection | native: "Select multiple objects" on, then a pull over the empty bed or, in the window's 3D view, a drag beside the objects draws a frame, by hand or controller; "Deselect" there: it takes out. With a real keyboard Shift + drag in the window, as on the desktop | sim |
 | Search in the object list: plates, objects, parts | panel | sim |
 | The plate's menu: delete, fix, reload, arrange or orient everything on it, delete the plate | panel; at the bed: a press that rests on the empty plate | sim: select, arrange and delete all; the other entries no |
 
@@ -139,10 +139,10 @@ engine's command, nobody has pressed it. A real keyboard's shortcuts work as on 
 | Flushing volumes, purge mode | panel | no |
 | Colours of a textured model when it is imported | panel | no |
 | Preferences, language | panel; what belongs to a mouse, a window or the desktop's system is left out | no |
-| Create a filament of your own | panel: the wizard's "Create New" opens the desktop's dialog: vendor, type, serial, from another filament or from a preset for each printer; **missing:** the list of them in the wizard, with its edit button | scenario written, not run |
+| Create a filament of your own | panel: the wizard's "Create New" opens the desktop's dialog: vendor, type, serial, from another filament or from a preset for each printer; **missing:** the list of them in the wizard, with its edit button | sim |
 | Compare presets | panel: ticked differences go from the left preset into the right one; a value for several nozzles goes as a whole | sim (a process preset) |
 | Which nozzle prints which filament (filament grouping) | panel, on Bambu printers with two nozzles: the slicer chooses, or by hand | sim |
-| Take over the filaments of the printer's AMS | panel: matched one by one to the spools of their type, or the list replaced; with their type or only the colours; unused spools join, same ones are merged. No undo, as on the desktop | list replaced: sim before this change, with a simulated printer; now: scenarios written, not run |
+| Take over the filaments of the printer's AMS | panel: matched one by one to the spools of their type, or the list replaced; with their type or only the colours; unused spools join, same ones are merged. No undo, as on the desktop | sim, with a simulated printer |
 
 ### Files, accounts and help
 
