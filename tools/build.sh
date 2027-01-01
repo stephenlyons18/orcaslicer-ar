@@ -32,11 +32,11 @@ get_engine() {   # the pinned engine with our patches; ours are replaced when th
 mark_patched() {   # what the tree holds now is ours: its diff, and the files that only exist because of the patches
   cat "$AR_REPO"/patches/*.patch | sed -n '/^--- \/dev\/null/{n;s/^+++ b\///p}' > "$AR_ENGINE/.git/orca-ar-patched.new"; engine_diff > "$AR_ENGINE/.git/orca-ar-patched"
 }
-new_patch() {   # <name>: the engine tree minus its commit and our patches
+new_patch() {   # <name>: the engine tree minus its commit and our patches; a file that is new there counts after "git add -N"
   local t n p; t=$(mktemp -d); n=$(printf %04d $((10#$(ls "$AR_REPO/patches" | tail -1 | cut -c1-4) + 1)))
   git -C "$AR_ENGINE" archive HEAD mobile | tar -x -C "$t"
   (cd "$t"; git init -q; for p in "$AR_REPO"/patches/*.patch; do git apply "$p"; done; git add -A; git -c user.name=x -c user.email=x commit -qm base
-   { git -C "$AR_ENGINE" diff --name-only HEAD; patched_new; } | while read -r p; do cp "$AR_ENGINE/$p" "$p"; done; git diff --no-color) > "$t.patch"
+   { git -C "$AR_ENGINE" diff --name-only HEAD; patched_new; } | while read -r p; do mkdir -p "$(dirname "$p")"; cp "$AR_ENGINE/$p" "$p"; done; git add -AN; git diff --no-color) > "$t.patch"
   [ -s "$t.patch" ] || { echo "no edits beyond our patches" >&2; exit 1; }
   mv "$t.patch" "$AR_REPO/patches/$n-$1.patch"; rm -rf "$t"; mark_patched; echo "patches/$n-$1.patch"; exit 0
 }
