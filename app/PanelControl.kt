@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.orcaport.mobile.AppState
 import org.orcaport.mobile.prepare.DeskDialog
 import org.orcaport.mobile.prepare.PanelButton
 import org.orcaport.mobile.ui.*
@@ -111,7 +112,7 @@ private fun Card(title: String, icon: String, modifier: Modifier = Modifier, mor
 
 /** As the desktop's Device tab: the camera and the print on the left, the controls and the AMS on the right. */
 @Composable
-internal fun DeviceView(p: SavedPrinter, code: () -> String?, sending: @Composable ColumnScope.() -> Unit, buttons: @Composable RowScope.() -> Unit) {
+internal fun DeviceView(app: AppState, profile: String, p: SavedPrinter, code: () -> String?, sending: @Composable ColumnScope.() -> Unit, buttons: @Composable RowScope.() -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current; val on = Bambu.state == Bambu.State.Connected; val s = Bambu.status; val seen = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)
     val camera = if (on && seen) s?.optString("camera").orEmpty() else ""      // "pictures", "video", or not
     DisposableEffect(p, camera) {
@@ -138,7 +139,7 @@ internal fun DeviceView(p: SavedPrinter, code: () -> String?, sending: @Composab
                 PrintControls(p, code); sending()
             }
         }
-        Column(Modifier.weight(1f), Arrangement.spacedBy(12.dp)) { if (s != null) Controls(p, s) }
+        Column(Modifier.weight(1f), Arrangement.spacedBy(12.dp)) { if (s != null) Controls(app, profile, p, s) }
     }
 }
 
@@ -173,7 +174,7 @@ private class Question(val title: String, val text: String, val yes: String, val
 
 /** Everything here goes through Bambu.order: bambu_control.h decides whether it may be done now, and with which limits. What heats or moves asks first. */
 @Composable
-private fun Controls(p: SavedPrinter, s: JSONObject) {
+private fun Controls(app: AppState, profile: String, p: SavedPrinter, s: JSONObject) {
     val c = desk(); val can = remember(p) { Bambu.can(p) }; var said by remember(s.optString("state")) { mutableStateOf("") }; var question by remember { mutableStateOf<Question?>(null) }
     var clear by remember(p, s.optString("state")) { mutableStateOf(false) }                 // "the bed is clear" holds until the printer does something else
     fun order(act: String, vararg v: Pair<String, Any>) { said = Bambu.order(p, act, JSONObject().also { o -> v.forEach { (k, x) -> o.put(k, x) } }) }
@@ -230,9 +231,10 @@ private fun Controls(p: SavedPrinter, s: JSONObject) {
             Key("Back 10", moves && !s.busy()) { move("extrude", "mm" to -10) }; Key("Feed 10", moves && !s.busy()) { move("extrude", "mm" to 10) }
             if (s.optDouble("nozzle", 0.0) < 170) Text("needs a nozzle of 170 °C", style = deskText(12, color = c.textDim))
         }
+        PrinterWindows(profile, p, s)
         if (said.isNotEmpty()) Text(said, style = deskText(14, FontWeight.Bold, OrcaColors.warning))
     }
-    Filament(p, s, moves) { title, text, yes, act, v -> question = Question(title, text, yes) { order(act, *v) } }
+    Filament(app, profile, p, s, moves) { title, text, yes, act, v -> question = Question(title, text, yes) { order(act, *v) } }
     question?.let { q -> DeskDialog(q.title, { question = null }, { question = null; q.go() }, q.yes, "Cancel") { Text(q.text, style = deskText(14)) } }
 }
 
@@ -258,32 +260,34 @@ private fun Fan(label: String, key: String, s: JSONObject, enabled: Boolean, set
     Key("-", enabled && s.has(key) && now > 0) { set((now - 10).coerceAtLeast(0)) }; Text("$now %", Modifier.width(46.dp), style = deskText(14).copy(textAlign = TextAlign.Center)); Key("+", enabled && s.has(key) && now < 100) { set((now + 10).coerceAtMost(100)) }
 }
 
-/** The AMS: each slot with its colour and type; the chosen one is loaded or unloaded. */
+/** The AMS: each slot with its colour and type; the chosen one is loaded, unloaded, or told what lies in it. */
 @Composable
-private fun Filament(p: SavedPrinter, s: JSONObject, moves: Boolean, ask: (String, String, String, String, Array<Pair<String, Any>>) -> Unit) {
-    val c = desk(); val trays = (s.optJSONArray("trays") ?: JSONArray()).let { t -> List(t.length()) { t.getJSONObject(it) } }; val now = s.optInt("tray_now", 255); var chosen by remember(p) { mutableIntStateOf(-1) }
-    val spool = s.optJSONObject("spool"); if (trays.isEmpty() && spool == null) return
+private fun Filament(app: AppState, profile: String, p: SavedPrinter, s: JSONObject, moves: Boolean, ask: (String, String, String, String, Array<Pair<String, Any>>) -> Unit) {
+    val c = desk(); val trays = (s.optJSONArray("trays") ?: JSONArray()).let { t -> List(t.length()) { t.getJSONObject(it) } }; val now = s.optInt("tray_now", 255); var chosen by remember(p) { mutableIntStateOf(-1) }; var editing by remember(p) { mutableIntStateOf(-1) }
+    val spool = s.optJSONObject("spool"); val left = s.optJSONObject("spool_left"); if (trays.isEmpty() && spool == null) return
     Card(if (trays.isEmpty()) "Filament" else "AMS", "ams_icon", more = {
         val air = s.optJSONArray("ams"); if (air != null && air.length() > 0) air.getJSONObject(0).let { a -> if (a.optDouble("humidity", -1.0) >= 0) Text("Humidity ${a.optInt("humidity")}/5" + if (a.optDouble("temp", -1.0) > 0) ", ${a.optInt("temp")} °C" else "", style = deskText(13, color = c.textDim)) }
     }) {
-        @Composable fun Slot(name: String, t: JSONObject, id: Int, pick: Boolean) = Column(Modifier.width(74.dp).fillMaxHeight().clip(RoundedCornerShape(6.dp)).border(if (chosen == id) 2.dp else 1.dp, if (chosen == id) OrcaColors.accent else c.border, RoundedCornerShape(6.dp))
-            .clickable(enabled = pick) { chosen = id }.padding(8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
+        @Composable fun Slot(name: String, t: JSONObject, id: Int) = Column(Modifier.width(74.dp).fillMaxHeight().clip(RoundedCornerShape(6.dp)).border(if (chosen == id) 2.dp else 1.dp, if (chosen == id) OrcaColors.accent else c.border, RoundedCornerShape(6.dp))
+            .clickable { chosen = id }.padding(8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
             Text(name, style = deskText(12, color = c.textDim)); Box(Modifier.size(34.dp).background(rgba(t.optString("color")), CircleShape).border(1.dp, c.border, CircleShape))
-            Text(t.optString("type").ifEmpty { if (pick) "empty" else "?" }, style = deskText(13), maxLines = 1); if (t.optInt("remain", -1) >= 0) Text("${t.optInt("remain")} %", style = deskText(12, color = c.textDim))
+            Text(t.optString("type").ifEmpty { if (id < 253 && !t.optBoolean("there")) "empty" else "?" }, style = deskText(13), maxLines = 1); if (t.optInt("remain", -1) >= 0) Text("${t.optInt("remain")} %", style = deskText(12, color = c.textDim))
             Text(if (id == now) "loaded" else " ", style = deskText(12, FontWeight.Bold, OrcaColors.accent))
         }
-        for (row in (trays.map { t -> t.optInt("id").let { id -> Triple(if (id >= 128) "HT ${id - 127}" else "${'A' + id / 4}${id % 4 + 1}", t, id) } } + listOfNotNull(spool?.let { Triple("Ext", it, 254) })).chunked(6))
-            Row(Modifier.height(IntrinsicSize.Max), Arrangement.spacedBy(8.dp)) { for ((name, t, id) in row) Slot(name, t, id, id != 254) }
+        val slots = trays.map { t -> t.optInt("id").let { id -> Triple(if (id >= 128) "HT ${id - 127}" else "${'A' + id / 4}${id % 4 + 1}", t, id) } } + listOfNotNull(left?.let { Triple(tr("Ext-L"), it, 253) }, spool?.let { Triple(if (left != null) tr("Ext-R") else tr("Ext"), it, 254) })
+        for (row in slots.chunked(6)) Row(Modifier.height(IntrinsicSize.Max), Arrangement.spacedBy(8.dp)) { for ((name, t, id) in row) Slot(name, t, id) }
         val hot = trays.firstOrNull { it.optInt("id") == chosen }; val still = moves && !s.printing() && !s.optBoolean("changing")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             PanelButton("Load", primary = true, enabled = still && hot != null && chosen != now) { ask("Load ${hot?.optString("type")} on ${p.name}?", "The nozzle heats up, and the filament that is loaded now is drawn back first.", "Load it", "load", arrayOf("tray" to chosen)) }
             PanelButton("Unload", enabled = still) { ask("Unload the filament of ${p.name}?", "The nozzle heats up and the filament is cut and drawn back.", "Unload it", "unload", emptyArray()) }
+            PanelButton(tr("Edit"), enabled = slots.any { it.third == chosen }) { editing = chosen }
             if (s.optBoolean("changing")) Text("The filament is being changed…", style = deskText(14))
         }
         if (moves && s.optBoolean("changing")) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PanelButton("Try again") { ask("Go on with the filament change on ${p.name}?", "The nozzle is hot and the filament moves.", "Go on", "filament", arrayOf("step" to "resume")) }
             PanelButton("Stop it") { ask("Stop the filament change on ${p.name}?", "The filament may be left half way.", "Stop it", "filament", arrayOf("step" to "abort")) }
         }
+        slots.firstOrNull { it.third == editing }?.let { SlotDialog(app, p, profile, editing, it.first) { editing = -1 } }
     }
 }
 

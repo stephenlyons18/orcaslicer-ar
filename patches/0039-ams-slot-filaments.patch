@@ -1,0 +1,238 @@
+diff --git a/mobile/core/CMakeLists.txt b/mobile/core/CMakeLists.txt
+index 2371cbf..bd2cd21 100644
+--- a/mobile/core/CMakeLists.txt
++++ b/mobile/core/CMakeLists.txt
+@@ -478,6 +478,20 @@ add_custom_command(OUTPUT "${_plugapp_inc}"
+     COMMAND ${Python3_EXECUTABLE} "${_x}" "${ORCA_SRC}/src/slic3r/GUI/OptionsGroup.cpp" OptionsGroup PickGroup "${_plugapp_inc}.pick" pick_plugin
+     DEPENDS "${ORCA_SRC}/src/slic3r/GUI/GUI_App.cpp" "${ORCA_SRC}/src/slic3r/GUI/OptionsGroup.cpp" "${_x}"
+     VERBATIM)
++# what may be entered for a slot of the AMS (AmsSlot.cpp): AMSMaterialsSetting's check of a filament, on stand-ins
++set(_slot_inc "${_gen}/AmsSlot.inc")
++set(_slot_src "${ORCA_SRC}/src/slic3r/GUI/DeviceCore/DevFilaBlackList")
++add_custom_command(OUTPUT "${_slot_inc}"
++    COMMAND ${Python3_EXECUTABLE} "${_x}" "${_slot_src}.h" - - "${_slot_inc}" "class DevFilaBlacklist"
++    COMMAND ${Python3_EXECUTABLE} "${_x}" "${_slot_src}.cpp" - - "${_slot_inc}.fn"
++            --sub "Slic3r::GUI::wxGetApp()" "wxGetApp()" --sub "GUI::wxGetApp()" "wxGetApp()" --sub "GUI::get_printer_preset(" "get_printer_preset("
++            --sub "_get_filament_name_from_ams(check_info.ams_id, check_info.slot_id)" "std::string()" check_filaments check_filaments_printable
++    COMMAND ${Python3_EXECUTABLE} "${_x}" "${_slot_src}.cpp" DevFilaBlacklist DevFilaBlacklist "${_slot_inc}.cls"
++            --sub "GUI::wxGetApp()" "wxGetApp()" load_filaments_blacklist_config check_filaments_in_blacklist
++    COMMAND ${Python3_EXECUTABLE} "${_x}" "${ORCA_SRC}/src/slic3r/GUI/AMSMaterialsSetting.cpp" - - "${_slot_inc}.check"
++            --sub "sCheckFilamentInfo(PresetBundle*" "static DevFilaBlacklist::CheckResult sCheckFilamentInfo(PresetBundle*" sCheckFilamentInfo
++    DEPENDS "${_slot_src}.h" "${_slot_src}.cpp" "${ORCA_SRC}/src/slic3r/GUI/AMSMaterialsSetting.cpp" "${_x}"
++    VERBATIM)
+ # the sidebar's filaments (Filaments.cpp): Sidebar's add / delete / merge, the mixed filaments, the auto flushing volumes,
+ # Plater's filament count / delete updates, ObjectList's extruder remaps, PartPlate's per-filament data, on stand-ins
+ set(_fil_inc "${_gen}/Filaments.inc")
+@@ -751,7 +765,7 @@ add_custom_command(OUTPUT ${_asm_incs}
+             has_assemble_view
+     DEPENDS "${_glc_src}" "${ORCA_SRC}/src/slic3r/GUI/Plater.cpp" "${ORCA_SRC}/src/slic3r/GUI/Gizmos/GLGizmoUtils.cpp" "${_x}"
+     VERBATIM)
+-add_custom_target(orcacore_extracted DEPENDS "${_cut_inc}" "${_plate_inc}" "${_patch_inc}" "${_ears_inc}" "${_emboss_inc}" "${_textlines_inc}" "${_drag_inc}" "${_svg_inc}" "${_publish_inc}" "${_vgexp_inc}" "${_prefs_inc}" "${_homestr_inc}" "${_projstr_inc}" "${_expcfg_inc}" "${_cpdhelp_inc}" "${_cprn_types_inc}" "${_cprn_inc}" "${_cfil_types_inc}" "${_cfil_inc}" "${_efil_inc}" "${_efil_tab_inc}" "${_cuslist_inc}" "${_calibdlg_inc}" "${_calibpl_inc}" "${_calibut_inc}" "${_shaper_inc}" "${_oauth_types_inc}" "${_oauth_fns_inc}" "${_ppd_inc}" "${_selclip_decl_inc}" "${_selclip_inc}" "${_selclipfn_inc}" "${_snz_inc}" "${_hint_types_inc}" "${_hint_fns_inc}" "${_hint_db_inc}" "${_hint_cereal_inc}" "${_about_inc}" "${_nettest_inc}" "${_nettest_types_inc}" "${_legacy_inc}" "${_ts_inc}" "${_upd_inc}" "${_bench_inc}" "${_bench_fns_inc}" ${_sd_types_inc} ${_sd_reg_inc} ${_sd_regfns_inc} ${_sd_cat_inc} ${_sd_dlg_inc} "${_egc_inc}" "${_egc_types_inc}" "${_imex_types_inc}" "${_imex_inc}" "${_imexplate_inc}" ${_webdlg_incs} "${_nav_inc}" "${_imstyle_inc}" ${_com_incs} ${_asm_incs} "${_cloud_inc}" "${_c3dp_inc}" "${_ffsend_inc}" "${_kb_inc}" "${_pubdlg_inc}" "${_plugapp_inc}" "${_fil_inc}" "${_belt_inc}" "${_align_inc}" "${_td_inc}")
++add_custom_target(orcacore_extracted DEPENDS "${_cut_inc}" "${_plate_inc}" "${_patch_inc}" "${_ears_inc}" "${_emboss_inc}" "${_textlines_inc}" "${_drag_inc}" "${_svg_inc}" "${_publish_inc}" "${_vgexp_inc}" "${_prefs_inc}" "${_homestr_inc}" "${_projstr_inc}" "${_expcfg_inc}" "${_cpdhelp_inc}" "${_cprn_types_inc}" "${_cprn_inc}" "${_cfil_types_inc}" "${_cfil_inc}" "${_efil_inc}" "${_efil_tab_inc}" "${_cuslist_inc}" "${_calibdlg_inc}" "${_calibpl_inc}" "${_calibut_inc}" "${_shaper_inc}" "${_oauth_types_inc}" "${_oauth_fns_inc}" "${_ppd_inc}" "${_selclip_decl_inc}" "${_selclip_inc}" "${_selclipfn_inc}" "${_snz_inc}" "${_hint_types_inc}" "${_hint_fns_inc}" "${_hint_db_inc}" "${_hint_cereal_inc}" "${_about_inc}" "${_nettest_inc}" "${_nettest_types_inc}" "${_legacy_inc}" "${_ts_inc}" "${_upd_inc}" "${_bench_inc}" "${_bench_fns_inc}" ${_sd_types_inc} ${_sd_reg_inc} ${_sd_regfns_inc} ${_sd_cat_inc} ${_sd_dlg_inc} "${_egc_inc}" "${_egc_types_inc}" "${_imex_types_inc}" "${_imex_inc}" "${_imexplate_inc}" ${_webdlg_incs} "${_nav_inc}" "${_imstyle_inc}" ${_com_incs} ${_asm_incs} "${_cloud_inc}" "${_c3dp_inc}" "${_ffsend_inc}" "${_kb_inc}" "${_pubdlg_inc}" "${_plugapp_inc}" "${_fil_inc}" "${_slot_inc}" "${_belt_inc}" "${_align_inc}" "${_td_inc}")
+ file(GLOB_RECURSE _shim_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shim/*")
+ foreach (_f ${_shim_headers})
+     file(RELATIVE_PATH _rel "${CMAKE_CURRENT_SOURCE_DIR}/shim" "${_f}")
+diff --git a/mobile/core/src/AmsSlot.cpp b/mobile/core/src/AmsSlot.cpp
+new file mode 100644
+index 0000000..415cb8b
+--- /dev/null
++++ b/mobile/core/src/AmsSlot.cpp
+@@ -0,0 +1,198 @@
++// AMSMaterialsSetting: the filaments that may be entered for a slot of the printer's AMS or for the spool beside it, in the
++// desktop's order, with what it warns of or refuses (DevFilaBlacklist, compiled from upstream on stand-ins). What is sent
++// to the printer is not made here.
++#include <algorithm>
++#include <climits>
++#include <fstream>
++#include <iomanip>
++#include <map>
++#include <optional>
++#include <set>
++#include <sstream>
++#include <boost/log/trivial.hpp>
++#include <boost/nowide/fstream.hpp>
++
++#include "Core.hpp"
++#include "libslic3r/PresetBundle.hpp"
++#include "libslic3r/PrintConfig.hpp"
++#include "slic3r/GUI/DeviceCore/DevConfigUtil.h"
++#include "slic3r/GUI/I18N.hpp"
++
++namespace Slic3r { namespace GUI { namespace slot {
++using json = nlohmann::json;
++
++// ---- what the bodies ask the printer for: the app hands it over with the command
++struct devPrinterUtil { static bool IsVirtualSlot(int ams) { return ams == 255 || ams == 254; } };
++struct DevNozzle
++{
++    float diameter{0.f};
++    bool  IsEmpty() const { return diameter <= 0.f; }
++    float GetNozzleDiameter() const { return diameter; }
++};
++struct DevRack { bool on{false}; bool IsSupported() const { return on; } };
++struct DevNozzleSystem
++{
++    DevRack    rack;
++    DevNozzle  nozzle;
++    DevRack   *GetNozzleRack() { return &rack; }
++    DevNozzle  GetNozzleByPosId(int) const { return nozzle; }
++};
++struct DevSwitch { bool on{false}; bool IsInstalled() const { return on; } };
++struct DevFilaSystem
++{
++    int         extruder{0};
++    std::string flow;
++    int         GetExtruderIdByAmsId(const std::string &) const { return extruder; }
++    std::string GetNozzleFlowStringByAmsId(const std::string &) const { return flow; }
++};
++struct MachineObject
++{
++    std::string     printer_type;
++    int             extruders{1};
++    Preset         *preset{nullptr};
++    DevSwitch       fila_switch;
++    DevFilaSystem   fila;
++    DevNozzleSystem nozzles;
++    std::string      get_dev_id() const { return std::string(); }
++    bool             is_multi_extruders() const { return extruders > 1; }
++    int              get_extruder_id_by_ams_id(const std::string &) const { return fila.extruder; }
++    DevSwitch       *GetFilaSwitch() { return &fila_switch; }
++    DevFilaSystem   *GetFilaSystem() { return &fila; }
++    DevNozzleSystem *GetNozzleSystem() { return &nozzles; }
++};
++static MachineObject *s_machine = nullptr;
++static Preset *get_printer_preset(MachineObject *obj) { return obj->preset; }
++
++// BBLPrinterAgent::from_orca_filament_id: Orca's number of a filament -> the printer's ("GFA00"); one without a row stays as it is
++struct Agent
++{
++    std::string from_orca_filament_id(const std::string &id) const
++    {
++        static const std::map<std::string, std::string> map = [] {
++            std::map<std::string, std::string> m;
++            try {
++                std::ifstream file(resources_dir() + "/printers/bambu_filament_ids.json");
++                const json    doc = json::parse(file);
++                for (const auto &[orca, row] : doc.at("filaments").items()) m.emplace(orca, row.at("bambu_id").get<std::string>());
++            } catch (const std::exception &e) { BOOST_LOG_TRIVIAL(error) << "Bambu filament id map: " << e.what(); }
++            return m;
++        }();
++        const auto it = map.find(id);
++        return it != map.end() ? it->second : id;
++    }
++};
++struct DeviceManager { MachineObject *get_selected_machine() { return s_machine; } };
++struct SlotApp
++{
++    PresetBundle  *preset_bundle{nullptr};
++    AppConfig     *app_config{nullptr};
++    DeviceManager  manager;
++    Agent          agent;
++    DeviceManager *getDeviceManager() { return &manager; }
++    Agent         *getAgent() { return &agent; }
++};
++static SlotApp &wxGetApp()
++{
++    static SlotApp app;
++    app.preset_bundle = orca::Core::get().preset_bundle.get();
++    app.app_config    = orca::Core::get().app_config.get();
++    return app;
++}
++
++#include "slic3r/GUI/AmsSlot.inc"         // class DevFilaBlacklist
++json DevFilaBlacklist::filaments_blacklist = json::object();
++#include "slic3r/GUI/AmsSlot.inc.fn"      // check_filaments, check_filaments_printable
++#include "slic3r/GUI/AmsSlot.inc.cls"     // its functions
++#include "slic3r/GUI/AmsSlot.inc.check"   // sCheckFilamentInfo
++
++struct Item { std::string alias, vendor, type; json out; };
++
++// the order of AMSMaterialsSetting::Popup: the project's own filaments, then vendor, type and name
++static void sort_items(std::vector<Item> &items)
++{
++    PresetBundle &b = *wxGetApp().preset_bundle;
++    std::map<std::string, int> ranks;
++    const auto &names = b.filament_presets;
++    for (size_t i = names.size(); i-- > 0;) {
++        const Preset *match = nullptr;
++        for (std::string wanted = names[i];;) {
++            const auto found = std::find_if(b.filaments.begin(), b.filaments.end(), [&](const Preset &p) { return p.name == wanted; });
++            if (found == b.filaments.end()) break;
++            match = &*found;
++            if (match->inherits().empty() || match->inherits() == wanted) break;
++            wanted = match->inherits();
++        }
++        if (match) ranks.insert_or_assign(match->alias, -int(names.size() - i));
++    }
++    const auto rank = [&](const std::string &alias) { const auto it = ranks.find(alias); return it == ranks.end() ? INT_MAX : it->second; };
++    const auto lower = [](std::string s) { for (char &c : s) c = char(std::tolower((unsigned char) c)); return s; };
++    const auto place = [&](const std::vector<std::string> &first, const std::string &v) { return std::find(first.begin(), first.end(), lower(v)) - first.begin(); };
++    const auto key = [&](const Item &i) {
++        return std::make_tuple(rank(i.alias), place({"generic"}, i.vendor), lower(i.vendor), place({"pla", "petg", "abs", "tpu"}, i.type), lower(i.type), lower(i.alias), i.alias);
++    };
++    std::sort(items.begin(), items.end(), [&](const Item &l, const Item &r) { return key(l) < key(r); });
++}
++}}} // namespace Slic3r::GUI::slot
++
++namespace orca {
++using namespace Slic3r;
++using namespace Slic3r::GUI::slot;
++
++static Commands reg({
++    // {"model": "Bambu Lab P1S", "nozzle": 0.4, "user": may the user's own filaments go there, "ams": the unit (255, 254: beside the
++    // printer), "slot", "extruder": 0 the right or only one, 1 the left, "extruders": how many, "flow": "Standard", "rack", "switch"}
++    // -> [{"filament", "setting": the printer's ids, "name", "vendor", "type", "min", "max", "no": why not, "warn": [...]}]
++    {"filaments.for_slot", [](const json &a) -> json {
++         PresetBundle &b = *Core::get().preset_bundle;
++         const std::string model = a.at("model").get<std::string>();
++         std::ostringstream across;
++         across << std::fixed << std::setprecision(1) << a.at("nozzle").get<double>();
++         const std::set<std::string> printers = b.get_printer_names_by_printer_type_and_nozzle(model, across.str());
++         Preset *printer = printers.empty() ? nullptr : b.printers.find_preset(*printers.begin());
++         json out = json::array();
++         if (!printer) return out;
++
++         MachineObject machine;
++         machine.printer_type        = printer->get_current_printer_type(&b);
++         machine.extruders           = a.value("extruders", 1);
++         machine.preset              = printer;
++         machine.fila_switch.on      = a.value("switch", false);
++         machine.fila.extruder       = a.value("extruder", 0);
++         machine.fila.flow           = a.value("flow", std::string());
++         machine.nozzles.rack.on     = a.value("rack", false);
++         machine.nozzles.nozzle.diameter = a.at("nozzle").get<float>();
++         s_machine = &machine;
++         const int ams = a.at("ams").get<int>(), slot = a.at("slot").get<int>();
++         const NozzleVolumeType volume = machine.fila.flow == "High Flow" ? nvtHighFlow : machine.fila.flow == "TPU High Flow" ? nvtTPUHighFlow :
++                                         machine.fila.flow == "E3D High Flow" ? nvtE3DHighFlow : nvtStandard;
++         const int index = machine.is_multi_extruders() ? 1 - machine.fila.extruder : 0;   // MachineObject::get_preset_extruder_index
++
++         std::vector<Item> items;
++         std::set<std::string> seen;
++         for (Preset *p : b.get_filament_presets_for_machine(model, across.str(), a.value("user", false))) {
++             if (!seen.insert(p->filament_id).second) continue;
++             Item i;
++             i.alias = b.filaments.get_preset_alias(*p, true);
++             if (i.alias.empty()) continue;
++             i.vendor = p->config.get_filament_vendor();
++             i.type   = p->config.get_filament_type();
++             std::string shown, id, setting;
++             const auto res = sCheckFilamentInfo(&b, &machine, ams, slot, p->filament_id, id, setting);
++             const int  at  = PresetBundle::get_filament_variant_index(p->config, printer->config, index, volume);
++             const auto temp = [&](const char *key) { const auto *o = p->config.option<ConfigOptionInts>(key); return o ? o->get_at(at) : 0; };
++             std::string no;
++             json warn = json::array();
++             for (const auto &x : res.get_items_by_action("prohibition")) no += (no.empty() ? "" : "\n") + x.info_msg;
++             for (const auto &x : res.get_items_by_action("warning")) warn.push_back(std::string(x.info_msg));
++             i.out = {{"filament", id.empty() ? id : wxGetApp().agent.from_orca_filament_id(id)}, {"setting", setting}, {"name", i.alias}, {"vendor", i.vendor},
++                      {"type", p->config.has("filament_type") ? p->config.get_filament_type(shown) : std::string()},
++                      {"min", temp("nozzle_temperature_range_low")}, {"max", temp("nozzle_temperature_range_high")}, {"no", no}, {"warn", warn}};
++             items.push_back(std::move(i));
++         }
++         s_machine = nullptr;
++         sort_items(items);
++         for (Item &i : items) out.push_back(std::move(i.out));
++         return out;
++     }},
++});
++} // namespace orca

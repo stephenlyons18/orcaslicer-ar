@@ -53,7 +53,9 @@ FN(void, connect)(JNIEnv* e, jclass c, jstring host, jstring serial, jstring cod
     gLink.reset(); const std::string who = text(e, serial);
     gLink = std::make_unique<bambu::Link>(printer(e, host, serial, code, pins),
         [call, status, who](bambu::State s, const bambu::Error& x) { if (s != bambu::State::Connected) { status->clear(); seen(who, json::object()); } call(gState, [&](JNIEnv*) { return (jint)s; }, [&](JNIEnv* t) { return bytes(t, told(x)); }); },
-        [call, status, who](const std::string& r) { if (!status->report(r)) return; json s = status->summary(); const bambu::Reply c = bambu::cameraOf(s, bambu::modelOf(who)); s["camera"] = c.line; s["camera_why"] = c.why; seen(who, s); call(gReport, [&](JNIEnv* t) { return bytes(t, s); }); });
+        [call, status, who](const std::string& r) { if (!status->report(r)) return;
+            json s = status->summary(); const std::string model = bambu::modelOf(who); const bambu::Reply c = bambu::cameraOf(s, model); s["camera"] = c.line; s["camera_why"] = c.why; seen(who, s);
+            s["options"] = bambu::options(s, model); s["refreshes_nozzles"] = bambu::refreshesNozzles(s, model); call(gReport, [&](JNIEnv* t) { return bytes(t, s); }); });
 }
 FN(void, disconnect)(JNIEnv*, jclass) { std::unique_ptr<bambu::Link> old; { std::lock_guard<std::mutex> l(gLock); old = std::move(gLink); } }
 /** What the printer with this serial can do, for the panel: the same table that refuses. */
@@ -73,8 +75,8 @@ FN(void, cameraOff)(JNIEnv*, jclass) { std::unique_ptr<bambu::Camera> old; { std
 /** bambu::order() to the printer with this serial and no other: {"text": why not, or empty} */
 FN(jbyteArray, order)(JNIEnv* e, jclass, jstring serial, jbyteArray what) {
     static std::atomic<int> sequence{1000}; json s = json::object(); const std::string who = text(e, serial); { std::lock_guard<std::mutex> l(gSeenLock); if (gSeenOf == who) s = gSeen; }
-    bambu::Order o = bambu::order(json::parse(text(e, what), nullptr, false), s, ++sequence, bambu::modelOf(who));
-    if (o.why.empty() && !o.line.empty()) { std::lock_guard<std::mutex> l(gLock); if (!gLink || gLink->serial() != who || !gLink->send(o.line)) o.why = "The connection to the printer is lost. Nothing was started or stopped."; }
+    bambu::Order o = bambu::order(json::parse(text(e, what), nullptr, false), s, sequence += 2, bambu::modelOf(who));
+    if (o.why.empty() && !o.line.empty()) { std::lock_guard<std::mutex> l(gLock); if (!gLink || gLink->serial() != who || !bambu::give(*gLink, o)) o.why = "The connection to the printer is lost. Nothing was started or stopped."; }
     return bytes(e, json{{"text", o.why}});
 }
 FN(jbyteArray, upload)(JNIEnv* e, jclass, jstring host, jstring serial, jstring code, jobjectArray pins, jstring file, jbyteArray name, jobject progress) {

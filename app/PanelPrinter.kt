@@ -208,7 +208,7 @@ fun PrinterPanel(app: AppState, profile: String) {
     Box(Modifier.fillMaxSize().background(desk().header).padding(12.dp).verticalScroll(rememberScrollState()), Alignment.TopCenter) {
         if (p == null || edit || store.code(profile) == null) Column(Modifier.width(720.dp).background(desk().panel, RoundedCornerShape(6.dp)).padding(20.dp), Arrangement.spacedBy(14.dp)) {
             Connect(profile, p) { q, code -> store.put(profile, q, code); saved = q; edit = false; again++ }; sending()
-        } else DeviceView(p, { store.code(profile) }, sending) {
+        } else DeviceView(app, profile, p, { store.code(profile) }, sending) {
             Bambu.status?.optString("firmware")?.takeIf { it.isNotEmpty() }?.let { Text(it, style = deskText(12, color = desk().textDim)) }
             if (Bambu.state == Bambu.State.Failed || Bambu.state == Bambu.State.Off) PanelButton("Try again", primary = true) { again++ }
             if (Bambu.state != Bambu.State.Connected) PanelButton("Change address or code") { edit = true }

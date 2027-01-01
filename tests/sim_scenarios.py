@@ -961,7 +961,10 @@ class FakePrinter:
     def __call__(self, line):
         with socket.create_connection(("127.0.0.1", self.control), 5) as c: f = c.makefile("rw"); f.write(line + "\n"); f.flush(); return f.readline().strip()
     def __enter__(self): return self
-    def __exit__(self, *_):
+    def __exit__(self, kind, *_):
+        if kind:      # before the printer is gone: later the window only tells that
+            try: self.s.panel_shot(f"{self.s.out}/{self.s.headset}-printer-failed.png", step=1); print("     the window then:", [t[4] for t in self.s.texts()][-90:], "\n     the printer got:", self("got")[:1500], flush=True)
+            except Exception: pass
         self.redirect(False)
         self.p.kill(); self.p.wait(); shutil.rmtree(self.dir)
 
@@ -1013,16 +1016,31 @@ def control(s):
         p("live on"); s.start(); sent = lambda: [(j["system"]["led_mode"] if "system" in j else j["print"].get("param") or f'{j["print"]["command"]} {j["print"]["target"]}').strip() for j in json.loads(p("got"))]
         def press(*at): s.tap(*at); time.sleep(0.8)
         def now(n, what, last=None): got = sent(); check(len(got) == n and (last is None or last in got[-1]), f"{what}: {got}")
-        LAMP, NOZZLE, FAN, HOME, X10, FEED, SLOT, LOAD = (0.953, 0.151), (0.72, 0.2134), (0.809, 0.3217), (0.9143, 0.3355), (0.959, 0.312), (0.689, 0.569), (0.566, 0.76), (0.561, 0.8716)
+        LAMP, NOZZLE, FAN, HOME, X10, FEED = (0.953, 0.151), (0.72, 0.2134), (0.809, 0.3217), (0.9143, 0.3355), (0.959, 0.312), (0.689, 0.569)
         s.controllers(); s.face(); press(0.31, 0.081); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); search(s); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785)
         s.wait(lambda: "camera picture 640 x 360" in s.log(), 15, "the camera's picture"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-device.png", step=1); now(0, "sent without being asked")
         press(*LAMP); now(1, "the light", "off"); press(*FAN); now(2, "the fan", "M106 P1 S26")
         press(*X10); now(2, "moved without a question"); yes(s); now(2, "moved before the axes were homed"); press(*HOME); now(3, "homing", "G28"); press(*X10); now(4, "the X axis", "G1 X10.0 F3000"); press(*FEED); now(4, "fed with a cold nozzle")
         typed(s, NOZZLE, NUMBERS, ["CLEAR", *"400"]); now(4, "too hot"); typed(s, NOZZLE, NUMBERS, ["CLEAR", *"220"]); now(4, "heated without a question"); s.panel_shot(f"{s.out}/{s.headset}-device-question.png", step=1); yes(s); now(5, "the nozzle", "M104 S220")
-        press(*FEED); now(6, "the extruder", "G0 E10.0"); press(*SLOT); press(*LOAD); now(6, "loaded without a question"); yes(s); now(7, "loading", "ams_change_filament 0"); s.panel_shot(f"{s.out}/{s.headset}-device-after.png", step=1)
+        press(*FEED); now(6, "the extruder", "G0 E10.0"); s.choose("A1", "Load"); time.sleep(0.5); now(6, "loaded without a question"); yes(s); now(7, "loading", "ams_change_filament 0"); s.panel_shot(f"{s.out}/{s.headset}-device-after.png", step=1)
         says(p, "RUNNING"); s.panel_shot(f"{s.out}/{s.headset}-device-printing.png", step=1)
-        for at in (HOME, X10, FEED, LOAD): press(*at)
+        for at in (HOME, X10, FEED, s.find("Load")): press(*at)
         now(7, "moved during a print"); check("12345678" not in (log := s.adb("logcat", "-d")) and "03900A" not in log, "the code or the serial number is in the log")
+    s.start(); cube(s)
+
+
+def skip(s):
+    """One of two objects is left out of a running print: read back from the file the app itself sent. Nothing is skipped before the question, and a skipped one stays skipped."""
+    with FakePrinter(s, "03900A000000001") as p:
+        s.start(); cube(s); s.choose("#instance_add"); time.sleep(0.5); s.choose("#toolbar_arrange", "Arrange"); time.sleep(1.5); sent = lambda: [j["print"] for j in json.loads(p("got")) if "print" in j]
+        s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); search(s); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer")
+        k = s.log().count("a print of"); s.choose("Slice plate"); s.wait(lambda: s.log().count("a print of") > k, 60, "the print"); s.controllers(); s.face(); s.tap(0.857, 0.081); time.sleep(0.8); s.tap(0.865, 0.14); time.sleep(1); s.tap(0.965, 0.081); time.sleep(1); s.tap(0.313, 0.475); s.tap(0.665, 0.688)
+        s.wait(sent, 30, "the start"); job = sent()[0]["subtask_name"]; p("live on"); s.choose("Device")
+        says(p, "RUNNING", subtask_name=job); check(not s.has("Skip objects"), "offered on a printer that cannot skip"); says(p, "RUNNING", subtask_name=job, fun="2000000000000", plate_idx=1); s.choose("Skip objects"); s.wait(lambda: s.has("*(1)") and s.has("*(2)"), 15, "both objects of the file")
+        s.panel_shot(f"{s.out}/{s.headset}-skip.png", step=1); s.choose("Skip…"); check(s.has("Choose an object first.") and len(sent()) == 1, "nothing was chosen"); s.choose("*(2)"); s.panel_shot(f"{s.out}/{s.headset}-skip-chosen.png", step=1); s.choose("Skip…"); check(len(sent()) == 1, "skipped without a question")
+        s.panel_shot(f"{s.out}/{s.headset}-skip-question.png", step=1); s.choose("Cancel"); check(len(sent()) == 1, "skipped after a cancel"); s.choose("Skip…", "Skip"); time.sleep(0.8); check(len(sent()) == 2 and sent()[1]["command"] == "skip_objects" and len(sent()[1]["obj_list"]) == 1, f"the order: {sent()[1:]}")
+        s.choose("Skip objects"); s.wait(lambda: s.has("*(2): skipped"), 15, "the skipped one"); s.panel_shot(f"{s.out}/{s.headset}-skip-after.png", step=1); s.choose("*(1)", "Skip…"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-skip-last.png", step=1); s.choose("Skip"); s.wait(lambda: s.has("Nothing would be left to print*"), 5, "the refusal of the last one"); check(len(sent()) == 2, f"more than was asked for: {sent()[2:]}")
+        log = s.adb("logcat", "-d"); check("12345678" not in log and "03900A" not in log, "the code or the serial number is in the log")
     s.start(); cube(s)
 
 
@@ -1039,19 +1057,50 @@ def camera(s):
         n = shown(); p("drop_video"); s.wait(lambda: s.has("The camera's picture is interrupted.") or shown() > n, 10, "a word about the drop"); s.wait(lambda: shown() > n, 20, "the video again")
         s.choose("Prepare"); s.wait(lambda: asked()[-1] == "TEARDOWN", 10, "the end of the video with another tab open"); links = s.log().count("printer Conn"); p("code 87654321"); s.controllers(); s.face(); s.tap(0.31, 0.081); s.wait(lambda: s.has("The camera does not accept this access code.*"), 15, "the refused code"); check(s.log().count("printer Conn") == links, "opening the tab again made a new connection to the printer"); s.panel_shot(f"{s.out}/{s.headset}-camera-code.png", step=2)
         check(set(asked()) <= {"OPTIONS", "DESCRIBE", "SETUP", "PLAY", "GET_PARAMETER", "TEARDOWN"} and not json.loads(p("got")), f"more than the video was asked for: {asked()} {p('got')}"); log = s.adb("logcat", "-d"); check("12345678" not in log and "03900A" not in log and "12345678" not in p("asked"), "the code or the serial number is in the log, or readable in a request")
-def skip(s):
-    """One of two objects is left out of a running print: read back from the file the app itself sent. Nothing is skipped before the question, and a skipped one stays skipped."""
-    with FakePrinter(s, "03900A000000001") as p:
-        s.start(); cube(s); s.choose("#instance_add"); time.sleep(0.5); s.choose("#toolbar_arrange", "Arrange"); time.sleep(1.5); sent = lambda: [j["print"] for j in json.loads(p("got")) if "print" in j]
-        s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); search(s); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer")
-        k = s.log().count("a print of"); s.choose("Slice plate"); s.wait(lambda: s.log().count("a print of") > k, 60, "the print"); s.controllers(); s.face(); s.tap(0.857, 0.081); time.sleep(0.8); s.tap(0.865, 0.14); time.sleep(1); s.tap(0.965, 0.081); time.sleep(1); s.tap(0.313, 0.475); s.tap(0.665, 0.688)
-        s.wait(sent, 30, "the start"); job = sent()[0]["subtask_name"]; p("live on"); s.choose("Device")
-        says(p, "RUNNING", subtask_name=job); check(not s.has("Skip objects"), "offered on a printer that cannot skip"); says(p, "RUNNING", subtask_name=job, fun="2000000000000", plate_idx=1); s.choose("Skip objects"); s.wait(lambda: s.has("*(1)") and s.has("*(2)"), 15, "both objects of the file")
-        s.panel_shot(f"{s.out}/{s.headset}-skip.png", step=1); s.choose("Skip…"); check(s.has("Choose an object first.") and len(sent()) == 1, "nothing was chosen"); s.choose("*(2)"); s.panel_shot(f"{s.out}/{s.headset}-skip-chosen.png", step=1); s.choose("Skip…"); check(len(sent()) == 1, "skipped without a question")
-        s.panel_shot(f"{s.out}/{s.headset}-skip-question.png", step=1); s.choose("Cancel"); check(len(sent()) == 1, "skipped after a cancel"); s.choose("Skip…", "Skip"); time.sleep(0.8); check(len(sent()) == 2 and sent()[1]["command"] == "skip_objects" and len(sent()[1]["obj_list"]) == 1, f"the order: {sent()[1:]}")
-        s.choose("Skip objects"); s.wait(lambda: s.has("*(2): skipped"), 15, "the skipped one"); s.panel_shot(f"{s.out}/{s.headset}-skip-after.png", step=1); s.choose("*(1)", "Skip…"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-skip-last.png", step=1); s.choose("Skip"); s.wait(lambda: s.has("Nothing would be left to print*"), 5, "the refusal of the last one"); check(len(sent()) == 2, f"more than was asked for: {sent()[2:]}")
-        log = s.adb("logcat", "-d"); check("12345678" not in log and "03900A" not in log, "the code or the serial number is in the log")
     s.start(); cube(s)
+
+
+def linked(s):
+    """The printer's address and code typed in, and its first report."""
+    s.controllers(); s.face(); s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); search(s); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer"); time.sleep(0.5)
+
+
+def beside(s, name, gap=0.022):
+    """Presses the check box to the left of a text."""
+    t = s.wait(lambda: [t for t in s.texts() if s.called(t, name)], 5, name)[-1]; s.controllers(); s.face(); s.tap(t[0] - gap, (t[1] + t[3]) / 2); time.sleep(0.8)
+
+
+def silent(s): log = s.adb("logcat", "-d"); check("12345678" not in log and "03900A" not in log and "09400A" not in log and "FAKEAMS" not in log, "the code or a serial number is in the log")
+
+
+def settings(s):
+    """What the desktop's windows set on the printer: a slot of the AMS, and a print option; each sent once, when it is confirmed. Its nozzle, storage and versions are only shown."""
+    with FakePrinter(s, "03900A000000001") as p:
+        p("live on"); s.start(); linked(s); sent = lambda: [next(iter(j.values())) for j in json.loads(p("got"))]; shot = lambda name: s.panel_shot(f"{s.out}/{s.headset}-{name}.png", step=2)
+        s.choose("A1"); s.choose("Edit"); s.wait(lambda: s.has("AMS Materials Setting*") and s.has("*°C"), 15, "the slot's window"); shot("slot"); s.choose("Close"); check(not sent(), f"sent without a confirmation: {sent()}")
+        s.choose("Edit", "Reset"); shot("slot-reset"); s.choose("Cancel", "Close"); check(not sent(), "cleared after a cancel"); s.choose("Edit"); time.sleep(1); s.choose("Confirm"); s.wait(lambda: len(sent()) == 2, 5, "the slot"); j, k = sent(); check(j["command"] == "ams_filament_setting" and (j["ams_id"], j["slot_id"], j["tray_id"]) == (0, 0, 0) and j["tray_type"] == "PLA", f"the slot: {j}"); check((k["command"], k["cali_idx"], k["filament_id"]) == ("extrusion_cali_sel", -1, j["tray_info_idx"]), f"its flow calibration, the default one, as the desktop sends it: {k}")
+        s.choose("Printer Parts"); shot("parts"); check(s.has("Stainless Steel") and s.has("0.4 mm") and s.has("Please change the nozzle settings on the printer.") and not s.has("Refresh"), "the nozzle"); s.choose("Close")
+        s.choose("Print Options"); shot("options"); check(s.has("Auto-recover from step loss") and s.has("Allow Prompt Sound") and s.has("Filament Tangle Detection") and not s.has("*paghetti*"), f"only what this printer has: {[t[4] for t in s.texts()]}"); beside(s, "Auto-recover from step loss"); s.wait(lambda: len(sent()) == 3, 5, "the option"); j = sent()[2]; check(j["command"] == "print_option" and j["auto_recovery"] is True and j["option"] == 1, f"the option: {j}"); shot("options-after"); s.choose("Close")
+        s.choose("Storage"); shot("storage"); check(s.has("The files on it cannot be listed*"), "what is not possible is not told"); s.choose("Close"); s.choose("Firmware"); shot("firmware"); check(s.has("01.02.03.04") and s.has("AMS-1") and s.has("Updates are made on the printer's screen*") and not s.has("*FAKEAMS*"), "the versions"); s.choose("Close")
+        says(p, "RUNNING"); s.choose("A1"); s.choose("Edit"); time.sleep(1); s.choose("Confirm"); time.sleep(0.8); check(len(sent()) == 3, f"more than was asked for: {sent()[3:]}"); silent(s)
+    s.start(); cube(s)
+
+
+def print_two_nozzles(s):
+    """A plate for two nozzles is started on such a printer: each filament only from what leads to its nozzle. With another nozzle than the sliced one nothing is sent."""
+    f = "Bambu PLA Basic @BBL H2D"; machine = "Bambu Lab H2D 0.4 nozzle"; unit = lambda i, info: {"id": str(i), "info": info, "tray": [{"id": "0", "tray_type": "PLA", "tray_color": "0000FFFF" if i else "FF0000FF"}]}
+    has = lambda size: {"cfg": "0", "fun": "0", "aux": "0", "stat": "0", "ams": {"tray_exist_bits": "11", "ams": [unit(0, "3"), unit(1, "103")]}, "device": {"nozzle": {"state": 0, "info": [{"id": 0, "diameter": size, "type": "HS01", "stat": 0}, {"id": 1, "diameter": size, "type": "HS01", "stat": 0}]}}}
+    s.other = {"models": [{"vendor": "BBL", "model": "Bambu Lab H2D", "nozzle_diameter": "0.4"}], "filaments": [f], "presets": {"machine": machine, "filaments": [f, f]},
+               "orca_presets": [{"machine": machine, "filament": f, "filament_01": f, "process": "0.20mm Standard @BBL H2D", "filament_colors": "#FF0000,#0000FF"}]}
+    try:
+        with FakePrinter(s, "09400A000000001") as p:
+            s.start(); bring(s, "block.stl", solid(30, 20, 10)[0]); s.wait(lambda: s.selected()[5] > 0, 20, "the block"); linked(s); says(p, "IDLE", **has(0.6)); sent = lambda: [j["print"] for j in json.loads(p("got")) if "print" in j]
+            k = s.log().count("a print of"); s.choose("Slice plate"); s.wait(lambda: s.log().count("a print of") > k, 120, "the print"); s.controllers(); s.face(); s.tap(0.857, 0.081); time.sleep(0.8); s.tap(0.865, 0.14); time.sleep(1); s.tap(0.965, 0.081); time.sleep(1); beside(s, "*is on the bed, and it is empty"); s.panel_shot(f"{s.out}/{s.headset}-two-refused.png", step=2)
+            side = "Left" if s.has("*, Left Nozzle") else "Right"; check(s.has("*left 0.4 mm*") and s.has("*right 0.4 mm*"), "which nozzles it was sliced for")
+            check(s.has(f"*sliced for a 0.4 mm {side.lower()} nozzle*"), f"the other nozzle is not told: {[x[4] for x in s.texts()][-25:]}"); s.choose("Print now"); time.sleep(1); check(not sent() and not json.loads(p("files")), "sent for the wrong nozzle")
+            says(p, "IDLE", **has(0.4)); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-two-print.png", step=2); check(s.has("AMS B1: PLA" if side == "Left" else "AMS A1: PLA"), "the spool that leads there"); s.choose("Print now"); s.wait(sent, 40, "the start"); j = sent()[0]
+            unit_id = 1 if side == "Left" else 0; check(j["command"] == "project_file" and j["ams_mapping"][0] == unit_id * 4 and j["ams_mapping2"][0] == {"ams_id": unit_id, "slot_id": 0} and j["ams_mapping2"][1:] == [{"ams_id": 255, "slot_id": 255}] and j["use_ams"] is True, f"the start: {j}"); time.sleep(2); check(len(sent()) == 1, "started twice"); silent(s)
+    finally: s.other = {}; s.start(); cube(s)
 
 
 def presets(s):
@@ -1086,7 +1135,7 @@ def own_filaments(s):
     """The wizard's "Custom Filaments", a web page: in words only its picture tells what stands there."""
     s.choose("Bambu PLA*"); time.sleep(0.8)
     if not s.has("Add/Remove filament"): drag_panel(s, (0.5, 0.78), (0.5, 0.25))      # (at the end of the list, which one more filament makes longer than its window)
-    s.choose("Add/Remove filament"); time.sleep(4); s.tap(0.60, 0.163); time.sleep(1)
+    s.choose("Add/Remove filament"); time.sleep(4); s.wait(lambda: not s.has("Loading printer*"), 30, "the wizard's page"); time.sleep(1); s.tap(0.60, 0.163); time.sleep(1)
 
 
 def own_filament(s):
@@ -1261,7 +1310,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, unframe, presets, filaments, create_filament, edit_filament, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, skip, camera, warnings, ams, ams_map, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, unframe, presets, filaments, create_filament, edit_filament, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, camera, skip, settings, print_two_nozzles, warnings, ams, ams_map, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
 
 
 def main():
