@@ -72,6 +72,7 @@ object Bambu {
     @JvmStatic private external fun order(serial: String, what: ByteArray): ByteArray
     fun order(p: SavedPrinter, act: String, job: JSONObject = JSONObject()): String = JSONObject(String(order(p.serial, JSONObject(job.toString()).put("act", act).toString().toByteArray()))).optString("text")
 
+    @JvmStatic external fun printed(host: String, serial: String, code: String, pins: Array<String>, to: String): ByteArray
     @JvmStatic external fun camera(host: String, serial: String, code: String, pins: Array<String>, roots: ByteArray, video: Boolean)
     @JvmStatic external fun cameraOff()
     @JvmStatic private external fun abilities(serial: String): ByteArray
@@ -84,6 +85,8 @@ object Bambu {
     var state by mutableStateOf(State.Off); private set
     var problem by mutableStateOf(""); private set
     var status by mutableStateOf<JSONObject?>(null); private set
+    /** the printer profile the connected printer was saved for */
+    @Volatile var profile = ""
 
     @Keep @JvmStatic fun onState(s: Int, error: ByteArray) {
         Log.i("orca-ar", "printer ${State.entries[s]}")            // never its address, number or code
@@ -191,7 +194,7 @@ fun PrinterPanel(app: AppState, profile: String) {
     // connected while its profile is chosen, also with another tab open (AppState outlives this screen)
     LaunchedEffect(profile, saved, again) {
         val code = p?.let { store.code(profile) }
-        withContext(Dispatchers.IO) { if (p != null && code != null) Bambu.link(p, code, again > 0) else Bambu.unlink() }
+        Bambu.profile = profile; withContext(Dispatchers.IO) { if (p != null && code != null) Bambu.link(p, code, again > 0) else Bambu.unlink() }
     }
     val sending: @Composable ColumnScope.() -> Unit = {
         Sending.running?.let { j ->

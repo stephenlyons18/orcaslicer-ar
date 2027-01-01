@@ -373,14 +373,13 @@ std::string safeName(const std::string& name) {
     stem.resize(cut); return (stem.empty() ? "plate" : stem) + end;
 }
 
-Error upload(const Printer& p, const std::string& file, const std::string& given, const std::function<bool(double)>& progress) {
-    std::unique_ptr<FILE, int (*)(FILE*)> f(std::fopen(file.c_str(), "rb"), std::fclose); struct stat st{};
-    if (!f || ::fstat(fileno(f.get()), &st) != 0 || st.st_size <= 0) return {Why::File, "The sliced file cannot be read."};
-    const std::string name = safeName(given); const Error lost{Why::Lost, "The connection was lost during the upload."};
-    Tls c; if (Error e = c.open(p.host, p.ftps, &p.pins)) return e;
-    std::string in; char buf[16384];
+namespace {
+const Error kLostFile{Why::Lost, "The connection was lost while the file was on its way."};
+/** One FTPS session: logged in, ready for a transfer. */
+struct Ftp {
+    const Printer& p; Tls c; std::string in; char buf[16384];
     // an answer: "226 text", or "226-text" and more lines up to "226 text"
-    auto answer = [&](std::string* text = nullptr, int ms = kAnswerMs) {
+    int answer(std::string* text = nullptr, int ms = kAnswerMs) {
         const auto until = Clock::now() + std::chrono::milliseconds(ms); std::string first;
         for (;;) {
             size_t e; while ((e = in.find('\n')) != std::string::npos) {
@@ -394,25 +393,43 @@ Error upload(const Printer& p, const std::string& file, const std::string& given
             if (in.size() > 65536) return -1;
             const int n = c.read(buf, sizeof buf, left(until)); if (n <= 0) return -1; in.append(buf, n);
         }
-    };
-    auto ask = [&](const std::string& line, std::string* text = nullptr, int ms = kAnswerMs) { const std::string l = line + "\r\n"; return c.write(l.data(), l.size(), ms) ? answer(text, ms) : -1; };
-    auto refused = [&](const std::string& what, int code, const std::string& text) {
-        if (code < 0) return lost;
+    }
+    int ask(const std::string& line, std::string* text = nullptr, int ms = kAnswerMs) { const std::string l = line + "\r\n"; return c.write(l.data(), l.size(), ms) ? answer(text, ms) : -1; }
+    static Error refused(const std::string& what, int code, const std::string& text) {
+        if (code < 0) return kLostFile;
         if (code == 452 || code == 552) return Error{Why::Full, "The printer's storage is full."};
         return Error{Why::Refused, what + " (" + (text.empty() ? std::to_string(code) : text) + ")."};
-    };
-    std::string text; int r = answer(&text); if (r != 220) return refused("The printer takes no files", r, text);
-    r = ask("USER bblp", &text); if (r == 331) r = ask("PASS " + p.code, &text);
-    if (r == 530) return {Why::WrongCode, "The printer does not accept this access code."};
-    if (r != 230) return refused("The printer takes no files", r, "");
-    for (const char* s : {"PBSZ 0", "PROT P", "TYPE I"}) if ((r = ask(s, &text)) != 200) return refused("The printer takes no files", r, text);
-    if ((r = ask("PASV", &text)) != 227) return refused("The printer takes no files", r, text);
-    int v[6]; const size_t open = text.find('('); if (open == std::string::npos || std::sscanf(text.c_str() + open, "(%d,%d,%d,%d,%d,%d", v, v + 1, v + 2, v + 3, v + 4, v + 5) != 6 || v[4] < 0 || v[4] > 255 || v[5] < 0 || v[5] > 255) return refused("The printer takes no files", r, text);
-    // the TCP connection first, then the command, then TLS: a server like vsftpd starts TLS only once it has the command.
-    // It goes to the printer's address, whatever address it names; and with the first connection's session, which many demand.
-    const std::string store = "STOR " + name + "\r\n"; Tls d; Session resume = c.session();
-    if (!c.write(store.data(), store.size())) return lost;
-    if (Error e = d.open(p.host, v[4] * 256 + v[5], &p.pins, resume.get())) { r = answer(&text, 2000); return r >= 400 ? refused("The printer does not take the file", r, text) : e; }
+    }
+    Error open() {
+        if (Error e = c.open(p.host, p.ftps, &p.pins)) return e;
+        const char* no = "The printer's storage cannot be used"; std::string text; int r = answer(&text); if (r != 220) return refused(no, r, text);
+        r = ask("USER bblp", &text); if (r == 331) r = ask("PASS " + p.code, &text);
+        if (r == 530) return {Why::WrongCode, "The printer does not accept this access code."};
+        if (r != 230) return refused(no, r, "");
+        for (const char* s : {"PBSZ 0", "PROT P", "TYPE I"}) if ((r = ask(s, &text)) != 200) return refused(no, r, text);
+        return {};
+    }
+    /** Starts "STOR name" or "RETR name" with its data connection. */
+    Error transfer(const std::string& command, Tls& d) {
+        const char* no = "The printer's storage cannot be used"; std::string text; int r = ask("PASV", &text); if (r != 227) return refused(no, r, text);
+        int v[6]; const size_t at = text.find('('); if (at == std::string::npos || std::sscanf(text.c_str() + at, "(%d,%d,%d,%d,%d,%d", v, v + 1, v + 2, v + 3, v + 4, v + 5) != 6 || v[4] < 0 || v[4] > 255 || v[5] < 0 || v[5] > 255) return refused(no, r, text);
+        // the TCP connection first, then the command, then TLS: a server like vsftpd starts TLS only once it has the command.
+        // It goes to the printer's address, whatever address it names; and with the first connection's session, which many demand.
+        const std::string line = command + "\r\n"; Session resume = c.session();
+        if (!c.write(line.data(), line.size())) return kLostFile;
+        if (Error e = d.open(p.host, v[4] * 256 + v[5], &p.pins, resume.get())) { r = answer(&text, 2000); return r >= 400 ? refused("The printer refuses the file", r, text) : e; }
+        return {};
+    }
+};
+} // namespace
+
+Error upload(const Printer& p, const std::string& file, const std::string& given, const std::function<bool(double)>& progress) {
+    std::unique_ptr<FILE, int (*)(FILE*)> f(std::fopen(file.c_str(), "rb"), std::fclose); struct stat st{};
+    if (!f || ::fstat(fileno(f.get()), &st) != 0 || st.st_size <= 0) return {Why::File, "The sliced file cannot be read."};
+    const std::string name = safeName(given); const Error lost = kLostFile;
+    Ftp x{p, {}, {}, {}}; if (Error e = x.open()) return e;
+    Tls d; if (Error e = x.transfer("STOR " + name, d)) return e;
+    std::string text; int r = 0;
     double done = 0; Error bad; std::vector<char> part(1 << 16);
     while (!bad) {
         const size_t n = std::fread(part.data(), 1, part.size(), f.get()); if (n == 0) { if (std::ferror(f.get())) bad = {Why::File, "The sliced file cannot be read."}; break; }
@@ -422,17 +439,39 @@ Error upload(const Printer& p, const std::string& file, const std::string& given
     if (!bad) d.finish();
     d.close();
     // 150 "send it", then 226 "got it"; a refusal (full, no card) may come instead of either
-    r = answer(&text, bad ? 3000 : kAnswerMs); if (r == 150 || r == 125) r = answer(&text, bad ? 3000 : 60000);
-    if (r >= 400 && bad.why != Why::Cancelled) bad = refused("The printer does not take the file", r, text);
+    r = x.answer(&text, bad ? 3000 : kAnswerMs); if (r == 150 || r == 125) r = x.answer(&text, bad ? 3000 : 60000);
+    if (r >= 400 && bad.why != Why::Cancelled) bad = Ftp::refused("The printer does not take the file", r, text);
     else if (!bad && r != 226 && r != 250) bad = lost;
     if (!bad) {
-        std::string size; r = ask("SIZE " + name, &size);
+        std::string size; r = x.ask("SIZE " + name, &size);
         if (r == 213 && std::atoll(size.c_str() + 4) != (long long)st.st_size) bad = {Why::Lost, "Only a part of the file arrived."};
     }
-    if (bad) (void)ask("DELE " + name, nullptr, 3000);              // no half file that could be printed from the printer's screen
-    (void)c.write("QUIT\r\n", 6, 500);
+    if (bad) (void)x.ask("DELE " + name, nullptr, 3000);              // no half file that could be printed from the printer's screen
+    (void)x.c.write("QUIT\r\n", 6, 500);
     if (!bad && progress && !progress(1)) return {Why::Cancelled, "Cancelled. " + name + " is on the printer, nothing was started."};
     return bad;
+}
+
+Error download(const Printer& p, const std::vector<std::string>& names, const std::string& to, long long most, std::string* found) {
+    Ftp x{p, {}, {}, {}}; if (Error e = x.open()) return e;
+    std::string name, text; long long size = -1;                    // the only one of the names that is there; two files of different size leave open which one is meant
+    for (const std::string& n : names) {
+        if (n.empty() || n.find_first_of("\r\n") != std::string::npos) continue;
+        const int r = x.ask("SIZE " + n, &text); if (r < 0) return kLostFile;
+        if (r != 213) continue;
+        const long long is = std::atoll(text.c_str() + 4);
+        if (size >= 0 && is != size) return {Why::File, "The printer holds several files of this name."};
+        if (size < 0) { name = n; size = is; }
+    }
+    if (size < 0) return {Why::File, "The file is not on the printer's storage."};
+    if (size == 0 || size > most) return {Why::File, "The file on the printer cannot be read from here."};
+    std::unique_ptr<FILE, int (*)(FILE*)> f(std::fopen(to.c_str(), "wb"), std::fclose); if (!f) return {Why::File, "There is no room for the file."};
+    Tls d; if (Error e = x.transfer("RETR " + name, d)) return e;
+    std::vector<char> part(1 << 16); long long got = 0;
+    while (got < size) { const int n = d.read(part.data(), (int)part.size(), kAnswerMs); if (n <= 0) return kLostFile; if (std::fwrite(part.data(), 1, n, f.get()) != (size_t)n) return {Why::File, "There is no room for the file."}; got += n; }
+    if (got != size || std::fflush(f.get()) != 0) return {Why::File, "Only a part of the file arrived."};
+    d.close(); (void)x.c.write("QUIT\r\n", 6, 500); if (found) *found = name;
+    return {};
 }
 
 } // namespace bambu

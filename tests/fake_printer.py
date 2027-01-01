@@ -5,6 +5,7 @@ Control, one line each: code|cert|report <json>|drop|deaf|full|cut|mute|plain, l
 import base64, hashlib, io, json, os, re, select, socket, ssl, subprocess, sys, threading, time, zipfile
 
 CODE, DIR, DATA, SERIAL = "12345678", sys.argv[1], int((sys.argv + ["0"])[2]), sys.argv[3] if len(sys.argv) > 3 else "FAKE00A000000001"
+AT = os.environ.get("PRINTER_AT", "127.0.0.1")      # where it listens; its control port is always here
 PICTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "camera.jpg")
 # ours: ffmpeg -f lavfi -i testsrc2=size=640x360:rate=10:duration=2 -pix_fmt yuv420p -c:v libx264 -profile:v high -preset veryslow -tune zerolatency -crf 38 -g 10 -keyint_min 10 -sc_threshold 0
 # -x264-params slices=2:sliced-threads=0 -bsf:v filter_units=remove_types=6 -f h264 camera.h264: 20 pictures in two slices each, every tenth stands alone
@@ -80,6 +81,7 @@ class Printer:
         if m and m[4]: return {"bed_target_temper": int(m[5]), "bed_temper": int(m[5])}
         if m and m[1] == "4": return {"nozzle_target_temper": int(m[3]), "nozzle_temper": int(m[3])}
         if m: return {{"1": "cooling_fan_speed", "2": "big_fan1_speed", "3": "big_fan2_speed"}[m[2]]: str(-(-int(m[3]) * 15 // 255))}
+        if j.get("print", {}).get("command") == "skip_objects": return {"s_obj": j["print"]["obj_list"]}
         if j.get("print", {}).get("command") == "ams_change_filament": return {"ams": {"tray_now": str(j["print"]["target"])}}
 
     @staticmethod
@@ -120,7 +122,7 @@ class Printer:
                 elif not ok: say("530 no")
                 elif c in ("PBSZ", "PROT", "TYPE"): say("200 ok")
                 elif c == "PASV":
-                    listener = socket.create_server(("127.0.0.1", DATA)); p = listener.getsockname()[1]; say(f"227 Entering Passive Mode (10,9,8,7,{p >> 8},{p & 255}).")      # a wrong address, as behind a router
+                    listener = socket.create_server((AT, DATA)); p = listener.getsockname()[1]; say(f"227 Entering Passive Mode (10,9,8,7,{p >> 8},{p & 255}).")      # a wrong address, as behind a router
                 elif c == "STOR":
                     if self.full: say("552 full"); listener.close(); continue
                     say("150 go"); d, _ = listener.accept(); listener.close(); d = context.wrap_socket(d, server_side=True)
@@ -134,6 +136,11 @@ class Printer:
                         if self.cut and len(data) > 100000: d.close(); s.close(); return
                     self.files[a] = data; say("226 done")
                     # some printers never answer the end of the data connection: neither does this one
+                elif c == "RETR":
+                    if a not in self.files: say("550 no"); listener.close(); continue
+                    say("150 go"); d, _ = listener.accept(); listener.close(); d = context.wrap_socket(d, server_side=True)
+                    if not d.session_reused: say("522 SSL connection failed: session reuse required"); d.close(); continue
+                    d.sendall(self.files[a][:100000] if self.cut else self.files[a]); d.close(); say("226 done")
                 elif c == "SIZE": say(f"213 {len(self.files[a])}" if a in self.files else "550 no")
                 elif c == "DELE": self.files.pop(a, None); say("250 gone")
                 elif c == "QUIT": say("221 bye"); return
@@ -231,6 +238,7 @@ class Printer:
             elif c == "got": r = json.dumps(self.got)
             elif c == "files": r = json.dumps({k: [len(v), hashlib.md5(v).hexdigest()] for k, v in self.files.items()})
             elif c == "inside": r = json.dumps({k: zipfile.ZipFile(io.BytesIO(v)).namelist() for k, v in self.files.items() if k.endswith(".3mf")})
+            elif c == "copy": k, _, n = a.partition(" "); self.files[n] = self.files[k]; r = "ok"
             elif c == "logins": r = json.dumps(self.logins)
             elif c == "resumed": r = str(self.resumed)
             else: r = "what?"
@@ -241,7 +249,7 @@ def units(): return [n for n in re.split(b"\0\0\0?\1", open(VIDEO, "rb").read())
 
 
 def serve(handler, p=None):
-    l = socket.create_server(("127.0.0.1", 0))
+    l = socket.create_server((AT if p else "127.0.0.1", 0))
     def loop():
         while True:
             s, _ = l.accept()

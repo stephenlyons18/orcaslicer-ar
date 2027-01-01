@@ -186,6 +186,16 @@ int main(int n, char** v) {
     json f = got("files"); CHECK(!e, "%s", e.text.c_str()); CHECK(f.size() == 1 && f.begin().value()[0] == data.size(), "%s", f.dump().c_str()); CHECK(f.contains("_My _best___DELE x.gcode.3mf"), "%s", f.dump().c_str());
     CHECK(seen == 1 && !back, "progress ended at %f", seen); CHECK(tell("resumed") == "1", "the data connection resumes the session");
     { std::string got5, own; got5 = f.begin().value()[1]; FILE* q = popen(("md5sum " + file).c_str(), "r"); char b[64] = {}; if (q) { if (!std::fgets(b, 33, q)) b[0] = 0; pclose(q); } CHECK(got5 == b, "the file changed on its way"); }
+    // and back again, wherever it lies; but not if two different files bear the name
+    {
+        const std::string back = dir + "/back.3mf"; const auto same = [&] { std::ifstream q(back, std::ios::binary); return std::string((std::istreambuf_iterator<char>(q)), {}) == data; }; std::string name;
+        tell("reset"); CHECK(!upload(good, file, "a.3mf", nullptr), "sent"); e = download(good, {"b.3mf", "cache/a.3mf", "a.3mf"}, back, 1 << 24, &name); CHECK(!e && same() && name == "a.3mf", "%s", e.text.c_str());
+        CHECK(tell("resumed") == "1", "sending counts once"); tell("copy a.3mf cache/a.3mf"); e = download(good, {"a.3mf", "cache/a.3mf"}, back, 1 << 24); CHECK(!e, "the same file twice: %s", e.text.c_str());
+        std::ofstream(dir + "/small.3mf") << "x"; CHECK(!upload(good, dir + "/small.3mf", "b.3mf", nullptr), "sent"); tell("copy b.3mf cache/a.3mf"); e = download(good, {"a.3mf", "cache/a.3mf"}, back, 1 << 24); CHECK(e.why == Why::File && e.text.find("several") != std::string::npos, "%s", e.text.c_str());
+        CHECK(download(good, {"c.3mf"}, back, 1 << 24).why == Why::File && download(good, {}, back, 1 << 24).why == Why::File && download(good, {"a.3mf"}, back, 1000).why == Why::File, "nothing, or too much");
+        tell("cut on"); CHECK(download(good, {"a.3mf"}, back, 1 << 24).why == Why::Lost, "a part is not enough"); tell("cut off");
+        { Printer p = good; p.code = "1"; CHECK(download(p, {"a.3mf"}, back, 1 << 24).why == Why::WrongCode, "a wrong code"); } { Printer p = good; p.pins = {"00"}; CHECK(download(p, {"a.3mf"}, back, 1 << 24).why == Why::WrongPrinter, "a stranger"); }
+    }
     // a cancel after the last byte still counts: nothing may start after it
     tell("reset"); e = upload(good, file, "a.3mf", [](double q) { return q < 1; }); CHECK(e.why == Why::Cancelled, "%d %s", (int)e.why, e.text.c_str());
     tell("reset"); e = upload(good, file, "a.3mf", [](double q) { return q < 0.3; }); CHECK(e.why == Why::Cancelled, "%s", e.text.c_str()); CHECK(got("files").empty(), "half a file is left: %s", tell("files").c_str());
@@ -223,6 +233,17 @@ int main(int n, char** v) {
         { Status t; t.report(R"({"print":{"command":"push_status","msg":0,"gcode_state":"IDLE","ams":{"ams":[{"id":"1","tray":[{"id":"2","tray_type":"PLA","tray_info_idx":"GFA00"}]},{"id":"129","tray":[{"id":"0","tray_type":"ABS"}]}]}}})");
           const json u = t.summary()["trays"]; CHECK(u.size() == 2 && u[0]["id"] == 6 && u[0]["filament"] == "GFA00" && u[1]["filament"] == "" && u[1]["id"] == 129, "%s", u.dump().c_str()); }
         { json odd = idle; odd["trays"].push_back({{"id", 512}, {"type", "PLA"}}); says(feeds({{true, "PLA", 512}}), odd, "no spool"); odd["trays"].push_back({{"id", 128}, {"type", "PLA"}}); says(feeds({{true, "PLA", 128}}), odd, nullptr); }
+        // leaving out objects of the running print
+        { Status t; t.report(R"({"print":{"command":"push_status","msg":0,"gcode_state":"RUNNING","subtask_name":"cube","gcode_file":"/data/Metadata/plate_1.gcode","fun":"2000000000000","s_obj":[12],"plate_idx":"1"}})"); const json run = t.summary();
+          CHECK(printedFiles(run) == (std::vector<std::string>{"cube.gcode.3mf", "cache/cube.gcode.3mf", "cube.3mf", "cache/cube.3mf"}) && run["plate"] == 1, "%s", run.dump().c_str());
+          CHECK(printedFiles({{"file", "x/my.gcode.3mf"}, {"job", "other"}}) == (std::vector<std::string>{"my.gcode.3mf", "cache/my.gcode.3mf"}) && printedFiles({{"job", "../a"}}).empty() && printedFiles(json::object()).empty(), "names");
+          const auto ask = [](std::vector<int> out) { return json{{"act", "skip"}, {"job", "cube"}, {"objects", {11, 12, 13, 14}}, {"skip", out}}; }; auto now = [&](const char* k, json v) { json j = run; j[k] = std::move(v); return j; };
+          const Order o = order(ask({11, 13}), run, 5); CHECK(o.why.empty() && json::parse(o.line)["print"] == json({{"command", "skip_objects"}, {"obj_list", {11, 13}}, {"sequence_id", "5"}}), "%s %s", o.why.c_str(), o.line.c_str());
+          CHECK(order(ask({11}), now("state", "PAUSE"), 5).why.empty(), "while it is paused");
+          const auto no = [&](const json& w, const json& s, const char* part) { const Order x = order(w, s, 5); CHECK(x.line.empty() && x.why.find(part) != std::string::npos, "'%s', expected '%s'", x.why.c_str(), part); };
+          no(ask({}), run, "Choose"); no(ask({15}), run, "not on the printed plate"); no(ask({12}), run, "already"); no(ask({11, 13, 14}), run, "Stop the print"); no(ask({11}), now("state", "IDLE"), "not printing"); no(ask({11}), now("state", "PREPARE"), "not printing");
+          no(ask({11}), now("job", "other"), "something else"); no(ask({11}), now("can_skip", false), "does not say"); no(ask({11}), json::object(), "does not say"); no({{"act", "skip"}, {"skip", {11}}}, run, "not complete");
+          json many = ask({1}); for (int i = 20; i < 90; ++i) many["objects"].push_back(i); no(many, run, "more than 64"); }
         // a refused command is told, until the next one is taken
         { Status t; t.report(R"({"print":{"command":"push_status","msg":0,"gcode_state":"IDLE"}})"); CHECK(!t.summary().contains("refused"), "nothing was refused yet");
           CHECK(t.report(R"({"print":{"command":"stop","sequence_id":"7","result":"FAIL","reason":"not allowed"}})") && t.summary()["refused"] == "stop: not allowed" && t.summary()["refused_id"] == "7", "%s", t.summary().dump().c_str());

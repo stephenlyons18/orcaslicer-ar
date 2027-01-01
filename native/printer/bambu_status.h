@@ -1,9 +1,11 @@
 // What a Bambu printer reports, put together. The big ones send everything each time, P1 and A1 only what changed.
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <vector>
 
 namespace bambu {
 
@@ -61,6 +63,10 @@ public:
         r["json_home"] = (fun >> 32 & 1) != 0; r["json_move"] = (fun >> 38 & 1) != 0; r["json_bed"] = (fun >> 39 & 1) != 0;
         if (auto u = ams.find("ams"); u != ams.end() && u->is_array()) { r["ams"] = json::array(); for (const json& x : *u) if (x.is_object()) r["ams"].push_back({{"id", (int)num(x, "id", 0)}, {"humidity", num(x, "humidity", -1)}, {"temp", num(x, "temp", -1)}}); }
         if (ams.contains("tray_now")) r["tray_now"] = (int)num(ams, "tray_now", 255);
+        r["can_skip"] = (fun >> 49 & 1) != 0;                                               // Orca's is_support_partskip
+        r["skipped"] = json::array(); if (auto o = state.find("s_obj"); o != state.end() && o->is_array()) for (const json& x : *o) if (x.is_number_integer()) r["skipped"].push_back(x);
+        if (state.contains("plate_idx")) r["plate"] = (int)num(state, "plate_idx", 0);
+        r["kind"] = str(state, "print_type");
         if (auto m = info.find("module"); m != info.end() && m->is_array()) for (const json& x : *m) if (x.is_object() && str(x, "name") == "ota") r["firmware"] = str(x, "sw_ver");
         return r;
     }
@@ -84,5 +90,15 @@ private:
         return t;
     }
 };
+
+/** Where the file that is being printed may lie on the printer's storage. s: Status::summary(). The report names the file or only the job. */
+inline std::vector<std::string> printedFiles(const nlohmann::json& s) {
+    std::vector<std::string> names, out; const std::string file = s.value("file", ""), job = s.value("job", ""); const std::string base = file.substr(file.rfind('/') + 1);
+    const auto add = [&](const std::string& n) { if (n.find('/') == std::string::npos && std::find(names.begin(), names.end(), n) == names.end()) names.push_back(n); };
+    if (base.size() > 4 && base.compare(base.size() - 4, 4, ".3mf") == 0) add(base);
+    else if (!job.empty()) { add(job + ".gcode.3mf"); add(job + ".3mf"); }
+    for (const auto& n : names) { out.push_back(n); out.push_back("cache/" + n); }
+    return out;
+}
 
 } // namespace bambu

@@ -135,7 +135,7 @@ internal fun DeviceView(p: SavedPrinter, code: () -> String?, sending: @Composab
             }
             Card("Printing progress", "monitor_item_print") {
                 if (s == null) Text(connection(p), style = deskText(14, color = desk().textDim)) else Progress(p, s)
-                PrintControls(p); sending()
+                PrintControls(p, code); sending()
             }
         }
         Column(Modifier.weight(1f), Arrangement.spacedBy(12.dp)) { if (s != null) Controls(p, s) }

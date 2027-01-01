@@ -82,3 +82,8 @@ FN(jbyteArray, upload)(JNIEnv* e, jclass, jstring host, jstring serial, jstring 
     const bambu::Error x = bambu::upload(printer(e, host, serial, code, pins), text(e, file), as, [&](double part) { const bool go = e->CallBooleanMethod(progress, at, part); if (e->ExceptionCheck()) { e->ExceptionClear(); return false; } return go; });
     json j = told(x); j["name"] = as; return bytes(e, j);
 }
+/** The file that the printer prints now, copied to `to`: {"text": why not, or empty; "job", "plate": what it is, as last reported} */
+FN(jbyteArray, printed)(JNIEnv* e, jclass, jstring host, jstring serial, jstring code, jobjectArray pins, jstring to) {
+    json s = json::object(); const bambu::Printer p = printer(e, host, serial, code, pins); { std::lock_guard<std::mutex> l(gSeenLock); if (gSeenOf == p.serial) s = gSeen; }
+    json j = told(bambu::download(p, bambu::printedFiles(s), text(e, to), 512ll << 20)); j["job"] = s.value("job", ""); j["plate"] = s.value("plate", 0); return bytes(e, j);
+}

@@ -75,6 +75,9 @@ private:
 /** Puts a file on the printer's storage under `name` and checks that all of it arrived. Blocks; progress (0..1) returns false to cancel. */
 Error upload(const Printer& p, const std::string& file, const std::string& name, const std::function<bool(double)>& progress);
 
+/** Reads a file from the printer's storage into `to`: the one of `names` that exists. Refuses when the names lead to different files, or above `most` bytes. */
+Error download(const Printer& p, const std::vector<std::string>& names, const std::string& to, long long most, std::string* found = nullptr);
+
 /** The printer model a serial number belongs to, named as Orca's profiles name it. Empty: a number not known here. */
 std::string modelOf(const std::string& serial);
 
