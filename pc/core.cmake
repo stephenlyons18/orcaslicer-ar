@@ -1,5 +1,6 @@
 # Added to the engine's own build right after its project() (tools/pc.sh): liborcacore for Linux instead of Android, with the engine's
 # sources unchanged. What Android has and Linux has not is named here.
+set(ORCA_PC "${CMAKE_CURRENT_LIST_DIR}")
 set(SLIC3R_OPENGL_ES ON)                      # the app draws with OpenGL ES 3 everywhere, through EGL, which Linux has too
 add_compile_definitions(SLIC3R_OPENGL_ES=1 EGL_NO_X11)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -12,5 +13,18 @@ endforeach ()
 find_library(ORCA_PC_EGL NAMES EGL libEGL.so.1 REQUIRED)
 add_library(EGL INTERFACE)
 target_link_libraries(EGL INTERFACE "${ORCA_PC_EGL}")
-cmake_language(DEFER CALL add_subdirectory "${CMAKE_CURRENT_SOURCE_DIR}/../mobile/core" "${CMAKE_BINARY_DIR}/mobile-core")
-cmake_language(DEFER CALL target_sources orcacore PRIVATE "${CMAKE_CURRENT_LIST_DIR}/log.cpp")
+set(DBUS_INCLUDE_DIR "${CMAKE_CURRENT_LIST_DIR}/include")
+set(DBUS_ARCH_INCLUDE_DIR "${DBUS_INCLUDE_DIR}")      # asked for on every Linux, used only by the desktop's own windows
+set(DBUS_LIBRARIES dl)
+set(OPENGL_opengl_LIBRARY "${ORCA_PC_EGL}")                      # the same
+set(OPENGL_glx_LIBRARY "${ORCA_PC_EGL}")
+set(OPENGL_INCLUDE_DIR "${ORCA_PC_GL_HEADERS}")
+set(glfw3_DIR "${CMAKE_CURRENT_LIST_DIR}/none")
+# The engine adds the core after everything else, but only for Android: here it is added where it asks for that option.
+macro(option _name _text)
+    _option("${_name}" "${_text}" ${ARGN})
+    if ("${_name}" STREQUAL "ORCA_MOBILE_CORE")
+        add_subdirectory("${CMAKE_SOURCE_DIR}/../mobile/core" "${CMAKE_BINARY_DIR}/mobile-core")
+        target_sources(orcacore PRIVATE "${ORCA_PC}/log.cpp")
+    endif ()
+endmacro()

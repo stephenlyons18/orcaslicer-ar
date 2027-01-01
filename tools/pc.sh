@@ -13,11 +13,13 @@ case ${1:?usage: tools/pc.sh deps|core|console} in
     cmake -S "$AR_ENGINE/orcaslicer-src/deps" -B "$D" -G Ninja -DCMAKE_BUILD_TYPE=Release -DDESTDIR="$PC/prefix" -DDEP_DOWNLOAD_DIR="$AR_ENGINE/dl-cache"
     # the releases have their configure scripts ready made: the GNU tools that would write them again are not needed, nor the one for manuals
     mkdir -p "$PC/bin"; ln -sf /bin/true "$PC/bin/autoreconf"; export PATH=$PC/bin:$PATH AUTOCONF=true AUTOMAKE=true ACLOCAL=true AUTOHEADER=true MAKEINFO=true
-    export CMAKE_BUILD_PARALLEL_LEVEL=$JOBS MAKEFLAGS=-j$JOBS      # one after the other, each on several cores; no windows (wxWidgets, GLFW) and no video
-    ninja -C "$D" -j1 dep_OCCT-prefix/src/dep_OCCT-stamp/dep_OCCT-configure && cmake -DUSE_XLIB=OFF "$D/dep_OCCT-prefix/src/dep_OCCT-build" > /dev/null      # no windows
-    nice -n 10 ninja -C "$D" -j1 $(printf 'dep_%s ' Boost TBB OpenSSL CURL Cereal Draco NLopt JPEG PNG FREETYPE Eigen CGAL Qhull libnoise SLVS OpenVDB OCCT OpenCV Assimp DataChannel python3) ;;
+    export CMAKE_BUILD_PARALLEL_LEVEL=$JOBS MAKEFLAGS=-j$JOBS      # one after the other, each on several cores; no windows (wxWidgets, GLFW)
+    ninja -C "$D" -j1 dep_OCCT-prefix/src/dep_OCCT-stamp/dep_OCCT-configure && cmake -DUSE_XLIB=OFF "$D/dep_OCCT-prefix/src/dep_OCCT-build" > /dev/null      # no windows,
+    sed -i "s/defined(HAVE_FREETYPE) \&\& !defined(__ANDROID__)/0 \&\& !defined(__ANDROID__)/" "$D/dep_OCCT-prefix/src/dep_OCCT/src/Visualization/TKService/Font/Font_FontMgr.cxx"      # and no fontconfig: the fonts are Orca's
+    nice -n 10 ninja -C "$D" -j1 $(printf 'dep_%s ' Boost TBB OpenSSL CURL Cereal Draco NLopt JPEG PNG FREETYPE Eigen CGAL Qhull libnoise SLVS OpenVDB OCCT OpenCV Assimp DataChannel FFMPEG python3) ;;
   core)
     P=$PC/prefix/usr/local; mkdir -p "$PC/gl"
+    ln -sfn libpython3.12.so "$P/libpython/lib/libpython3.14.so"      # the headset has 3.14; here it is the one that OrcaSlicer builds for Linux
     cp -ru "$ANDROID_SDK_ROOT"/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/{EGL,KHR,GLES3} "$PC/gl/"      # Khronos' own headers
     cp -u "$HERE"/native/engine/* "$HERE"/native/printer/* "$AR_ENGINE/mobile/core/src/"
     [ -f "$PC/core/build.ninja" ] || cmake -S "$AR_ENGINE/orcaslicer-src" -B "$PC/core" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$P" -DORCA_DEPS_PREFIX="$P" \
