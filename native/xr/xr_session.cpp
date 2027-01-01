@@ -2,15 +2,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
-#ifdef __ANDROID__
 #include <android/log.h>
 #include <unistd.h>
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "orcaxr", __VA_ARGS__)
-#else
-#define LOG(...) (std::fprintf(stderr, "orcaxr: " __VA_ARGS__), std::fputc('\n', stderr))
-#endif
 
 namespace oxr {
 
@@ -42,7 +39,7 @@ bool Headset::create(const PlatformInit& p, const char* appName, std::string* er
     }
     const char* gfxExt = XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME;
 #else
-    const char* gfxExt = XR_KHR_OPENGL_ENABLE_EXTENSION_NAME;
+    const bool egl = p.context != EGL_NO_CONTEXT; const char* gfxExt = egl ? XR_MNDX_EGL_ENABLE_EXTENSION_NAME : XR_KHR_OPENGL_ENABLE_EXTENSION_NAME;
 #endif
     uint32_t n = 0;
     if (XR_FAILED(xrEnumerateInstanceExtensionProperties(nullptr, 0, &n, nullptr))) return fail("No OpenXR runtime is installed");
@@ -50,6 +47,16 @@ bool Headset::create(const PlatformInit& p, const char* appName, std::string* er
     xrEnumerateInstanceExtensionProperties(nullptr, n, &n, exts.data());
     if (!hasExtension(exts, gfxExt)) return fail("The OpenXR runtime has no OpenGL support");
     std::vector<const char*> enable{gfxExt};
+#ifndef __ANDROID__
+    // EGL only says how the context is handed over; what OpenGL it must be is asked through the extension for that kind
+    const bool es = egl && hasExtension(exts, XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME);
+    if (es) enable.push_back(XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME);
+    else if (egl && hasExtension(exts, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME)) enable.push_back(XR_KHR_OPENGL_ENABLE_EXTENSION_NAME);
+    // a PC's runtime also makes up a hand from the controller it holds: only hands that are seen are hands here
+    handSource = kHandTracking && hasExtension(exts, XR_EXT_HAND_TRACKING_EXTENSION_NAME) && hasExtension(exts, XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME) &&
+        !std::getenv("ORCA_AR_ANY_HANDS");      // (tests/pc_room.py: a simulated controller is the only hand there)
+    if (handSource) enable.push_back(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME);
+#endif
     bool ptExt = hasExtension(exts, XR_FB_PASSTHROUGH_EXTENSION_NAME);
 #ifdef XR_FB_composition_layer_settings
     layerSettings = hasExtension(exts, XR_FB_COMPOSITION_LAYER_SETTINGS_EXTENSION_NAME);
@@ -111,14 +118,23 @@ bool Headset::create(const PlatformInit& p, const char* appName, std::string* er
     XrGraphicsBindingOpenGLESAndroidKHR binding{XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR};
     binding.display = p.display; binding.config = p.config; binding.context = p.context;
 #else
-    PFN_xrGetOpenGLGraphicsRequirementsKHR req = nullptr;
-    xrGetInstanceProcAddr(instance, "xrGetOpenGLGraphicsRequirementsKHR", (PFN_xrVoidFunction*)&req);
-    XrGraphicsRequirementsOpenGLKHR gr{XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_KHR}; if (req) req(instance, system, &gr);
+    if (es) {
+        PFN_xrGetOpenGLESGraphicsRequirementsKHR req = nullptr; xrGetInstanceProcAddr(instance, "xrGetOpenGLESGraphicsRequirementsKHR", (PFN_xrVoidFunction*)&req);
+        XrGraphicsRequirementsOpenGLESKHR gr{XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR}; if (req) req(instance, system, &gr);
+    } else {
+        PFN_xrGetOpenGLGraphicsRequirementsKHR req = nullptr; xrGetInstanceProcAddr(instance, "xrGetOpenGLGraphicsRequirementsKHR", (PFN_xrVoidFunction*)&req);
+        XrGraphicsRequirementsOpenGLKHR gr{XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_KHR}; if (req) req(instance, system, &gr);
+    }
+    imageType = es ? XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR : XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR;
+    XrGraphicsBindingEGLMNDX eglBinding{XR_TYPE_GRAPHICS_BINDING_EGL_MNDX};
+    eglBinding.getProcAddress = (PFN_xrEglGetProcAddressMNDX)eglGetProcAddress; eglBinding.display = p.display; eglBinding.config = p.config; eglBinding.context = p.context;
     XrGraphicsBindingOpenGLXlibKHR binding{XR_TYPE_GRAPHICS_BINDING_OPENGL_XLIB_KHR};
-    binding.xDisplay = p.display; binding.glxFBConfig = p.fbConfig; binding.glxDrawable = p.drawable; binding.glxContext = p.context;
-    binding.visualid = 0;
+    binding.xDisplay = p.xDisplay; binding.visualid = p.visual; binding.glxFBConfig = p.fbConfig; binding.glxDrawable = p.drawable; binding.glxContext = p.glx;
 #endif
     XrSessionCreateInfo sci{XR_TYPE_SESSION_CREATE_INFO}; sci.next = &binding; sci.systemId = system;
+#ifndef __ANDROID__
+    if (egl) sci.next = &eglBinding;
+#endif
     if (XR_FAILED(xrCreateSession(instance, &sci, &session))) return fail("Could not create the XR session");
 
     // stage (floor-level) space when the runtime has one, else local (head-level origin)
@@ -199,6 +215,11 @@ void Headset::makeHandTrackers(bool enabled) {
     for (int i = 0; i < 2; ++i) {
         XrHandTrackerCreateInfoEXT ci{XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT};
         ci.hand = i == 0 ? XR_HAND_LEFT_EXT : XR_HAND_RIGHT_EXT; ci.handJointSet = XR_HAND_JOINT_SET_DEFAULT_EXT;
+#ifndef __ANDROID__
+        XrHandTrackingDataSourceEXT seen = XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT;
+        XrHandTrackingDataSourceInfoEXT from{XR_TYPE_HAND_TRACKING_DATA_SOURCE_INFO_EXT}; from.requestedDataSourceCount = 1; from.requestedDataSources = &seen;
+        if (handSource) ci.next = &from;
+#endif
         if (XR_FAILED(create(session, &ci, &trackers[i]))) trackers[i] = XR_NULL_HANDLE;
     }
     LOG("hand tracking: %s%s", trackers[0] && trackers[1] ? "ready" : "no trackers", handAim ? ", runtime aim" : "");
@@ -214,7 +235,7 @@ bool Headset::makeEye(Eye& eye, int w, int h) {
 #ifdef __ANDROID__
     std::vector<XrSwapchainImageOpenGLESKHR> imgs(ni, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});
 #else
-    std::vector<XrSwapchainImageOpenGLKHR> imgs(ni, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR});
+    std::vector<XrSwapchainImageOpenGLKHR> imgs(ni, {imageType});
 #endif
     XRCHECK(xrEnumerateSwapchainImages(eye.swapchain, ni, &ni, (XrSwapchainImageBaseHeader*)imgs.data()));
     for (auto& i : imgs) eye.images.push_back(i.image);
@@ -278,7 +299,7 @@ bool Headset::makeChain(Chain& c, int w, int h) {
 #ifdef __ANDROID__
     std::vector<XrSwapchainImageOpenGLESKHR> imgs(ni, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});
 #else
-    std::vector<XrSwapchainImageOpenGLKHR> imgs(ni, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR});
+    std::vector<XrSwapchainImageOpenGLKHR> imgs(ni, {imageType});
 #endif
     XRCHECK(xrEnumerateSwapchainImages(c.sc, ni, &ni, (XrSwapchainImageBaseHeader*)imgs.data()));
     for (auto& i : imgs) c.images.push_back(i.image);
@@ -315,11 +336,11 @@ void Headset::updateUi(Interaction& ia, Renderer& r) {
         uint32_t idx = 0; XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO}; xrAcquireSwapchainImage(c->sc, &ai, &idx);
         XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO}; wi.timeout = XR_INFINITE_DURATION; xrWaitSwapchainImage(c->sc, &wi);
 #ifndef __ANDROID__
-        if (srgb) glEnable(GL_FRAMEBUFFER_SRGB);                       // (OpenGL ES encodes sRGB targets by itself)
+        encode(true);
 #endif
         r.drawImageInto(c->images[idx], c->w, c->h, ia.panel.tex, ia.panel.external, srgb ? 2.2f : 1.f, c == &uiBase ? holes : std::vector<float>{});
 #ifndef __ANDROID__
-        glDisable(GL_FRAMEBUFFER_SRGB);
+        encode(false);
 #endif
         XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO}; xrReleaseSwapchainImage(c->sc, &ri);
     }
@@ -504,7 +525,7 @@ bool Headset::frame(Interaction& ia, Renderer& r) {
             (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) && (vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT)) {
             r.gamma = srgb ? 2.2f : 1.f;
 #ifndef __ANDROID__
-            if (srgb) glEnable(GL_FRAMEBUFFER_SRGB);
+            encode(true);
 #endif
             for (int e = 0; e < 2; ++e) {
                 Eye& eye = eyes[e]; uint32_t idx = 0;
@@ -535,7 +556,7 @@ bool Headset::frame(Interaction& ia, Renderer& r) {
                 glBlitFramebuffer(0, 0, eye.w, eye.h, 0, 0, eye.w, eye.h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 #endif
                 glBindFramebuffer(GL_FRAMEBUFFER, 0);
-                if (e == 0) mirrorTex = eye.images[idx];
+                mirrorTex[e] = eye.images[idx];
                 XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO}; xrReleaseSwapchainImage(eye.swapchain, &ri);
                 pv[e].pose = views[e].pose; pv[e].fov = views[e].fov;
                 pv[e].subImage.swapchain = eye.swapchain; pv[e].subImage.imageRect = {{0, 0}, {eye.w, eye.h}};
@@ -584,7 +605,7 @@ bool Headset::frame(Interaction& ia, Renderer& r) {
                 overLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
             }
 #ifndef __ANDROID__
-            glDisable(GL_FRAMEBUFFER_SRGB);
+            encode(false);
 #endif
             layer.space = appSpace; layer.viewCount = 2; layer.views = pv; rendered = true;
         }

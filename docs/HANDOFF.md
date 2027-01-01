@@ -26,7 +26,7 @@ app on a real printer. Every merge to `dev` publishes the APK as `dev-build`.
 4. Also only with the user at the printer: skipping an object (B30), with a small print of two. The video of X1, P2S and H2 (B36) needs such a printer.
    Waiting for the user's word: AMS slot settings and the printer's options (B35), two nozzles (B32), and whether to port the engine to OrcaSlicer 2.5.5
    ourselves or wait for orcaslicer-android (B20: it changes the G-code; what is left to do is on the card).
-5. Other headsets (B15): what remains needs the headsets, or new permissions. The PC build (B16) is begun on its own branch: the engine slices on Linux, the room is not drawn yet. Two nozzles (B32) needs
+5. Other headsets (B15): what remains needs the headsets, or new permissions. The PC build (B16) is begun on its own branch: the engine slices on Linux and the room works in Monado without a headset; the window is next (`docs/PC.md`). Two nozzles (B32) needs
    someone with such a printer.
    `docs/PARITY.md` has the state of every feature.
 

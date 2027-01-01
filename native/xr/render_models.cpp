@@ -1,12 +1,7 @@
 #include "render_models.h"
 #include <algorithm>
-#include <cstdio>
-#ifdef __ANDROID__
 #include <android/log.h>
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "orca-ar", __VA_ARGS__)
-#else
-#define LOG(...) (std::printf(__VA_ARGS__), std::printf("\n"))
-#endif
 
 namespace oxr {
 
