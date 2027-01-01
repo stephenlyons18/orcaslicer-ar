@@ -131,18 +131,22 @@ def picture(r):
     r.load(); r.stand(); r.picture("bed"); r.lean(); r.picture("close")
 
 
-def take(r, name, close, open_):
+def take(r, name, close, open_, fingers=(0, 0, 0)):
     """A hand at the object closes, moves 40 and 30 mm over the bed and opens: the object moved with it, and one undo takes it back."""
-    b = r.selected(); c = mid(b); r.move(r=r.world(c)); r.set(**close); r.move(r=r.world((c[0] + 40, c[1] - 30, c[2]))); r.picture(name)
+    b = r.selected(); c = mid(b); at = lambda *p: [v - f for v, f in zip(r.world(p), fingers)]; r.move(r=at(*c)); r.set(**close); r.move(r=at(c[0] + 40, c[1] - 30, c[2])); r.picture(name)
     r.set(**open_); after = r.changed(b); told("moved", b, after)
     near(after, shifted(b, begun((40, -30, 0))), 0.5, "moved by the hand"); near(size(after), size(b), 0.02, "its size"); r.rest(); r.e("project.undo"); near(r.changed(after), b, 0.02, "undone")
 
 
 def grab(r): take(r, "grab", {"trigger": 1.}, {"trigger": 0.})
 def grip(r): take(r, "grip", {"grip": 1.}, {"grip": 0.})
+# fingers: where thumb and index finger of Monado's made-up hand meet, from the place it is sent to
 def hand(r):
-    """The same with a bare hand: all fingers closed."""
-    r.set(bare=True); take(r, "hand", {"curl": (1.,) * 5}, {"curl": (0.,) * 5})
+    """The same with a bare hand that pinches."""
+    r.set(bare=True); take(r, "hand", {"curl": (0., 0., 0., 0.9, 0.8)}, {"curl": (0.,) * 5}, (-0.0245, -0.044, -0.0745))
+def fist(r):
+    """And with one that closes."""
+    r.set(bare=True); take(r, "fist", {"curl": (1.,) * 5}, {"curl": (0.,) * 5}, (-0.020, -0.034, -0.064))
 
 
 def ray(r):
@@ -151,15 +155,34 @@ def ray(r):
     r.move(r=at); r.set(rot=aim(top)); r.set(trigger=1.)
     for i in range(1, 25): r.m.hands[1].rot = aim((top[0] - 50 * i / 24, top[1] + 20 * i / 24, top[2])); r.m.send(); time.sleep(0.04)
     time.sleep(0.3); r.picture("ray"); r.set(trigger=0.); after = r.changed(b); told("by ray", b, after)
-    near(after, shifted(b, (-50, 20, 0)), 3, "moved by the ray"); r.rest(); r.e("project.undo"); near(r.changed(after), b, 0.02, "undone")
+    d = [q - a for q, a in zip(r.world((top[0] - 50, top[1] + 20, top[2])), at)]; slack = 12 * sum(v * v for v in d) / abs(d[1])      # a ray counts after 0.012 rad: more mm, the flatter it meets the bed (ar_room.h: kDragStart)
+    near(after, shifted(b, begun((-50, 20, 0), slack)), 2, "moved by the ray"); r.rest(); r.e("project.undo"); near(r.changed(after), b, 0.02, "undone")
 
 
 def scale(r):
-    """Both hands at it, 60 mm apart, go 120 mm apart: larger by that, and it still stands on the bed."""
+    """Both hands at it, 48 mm apart, go 96 mm apart: larger by that, and it still stands on the bed."""
     b = r.selected(); c = mid(b); at = lambda d: {"l": r.world((c[0] - d, c[1], c[2])), "r": r.world((c[0] + d, c[1], c[2]))}
-    r.move(**at(30)); r.set(trigger=1.); r.set("l", trigger=1.)
-    r.move(s=1.5, **at(60)); r.picture("scaled"); r.set("l", trigger=0.); r.set(trigger=0.); after = r.changed(b); k = [x / y for x, y in zip(size(after), size(b))]; told("scaled", size(b), size(after))
+    r.move(**at(24)); r.set(trigger=1.); r.set("l", trigger=1.)
+    r.move(s=1.5, **at(48)); r.picture("scaled"); r.set("l", trigger=0.); r.set(trigger=0.); after = r.changed(b); k = [x / y for x, y in zip(size(after), size(b))]; told("scaled", size(b), size(after))
     near(k, [k[0]] * 3, 0.01, "evenly"); check(1.5 < k[0] < 2.1, f"scaled by {k[0]:.2f}"); near([after[2]], [0], 0.02, "on the bed"); r.rest(); r.e("project.undo"); near(r.changed(after), b, 0.02, "undone")
+
+
+def lift(r):
+    """Raised 80 mm and let go it stays in the air, but the model stands on the bed below it, as it is sliced; it comes down once it is not selected."""
+    b = r.selected(); c = mid(b); stands = lambda: r.e("object.transform_get", obj=0, inst=0)["offset"]; was = stands(); r.move(r=r.world(c)); r.set(trigger=1.); r.move(r=r.world((c[0], c[1], c[2] + 80))); r.picture("lifted"); r.set(trigger=0.)
+    o = r.changed(b); told("shown", b, o); check(o[2] > 30, "not in the air"); near(size(o), size(b), 0.02, "its size"); near(stands(), was, 0.02, "the model on the bed"); r.rest()
+    r.e("selection.set", items=[]); time.sleep(0.5); r.e("selection.set", items=[{"obj": 0, "inst": -1, "vol": -1}]); near(r.changed([0.] * 6), b, 0.02, "back on the bed")
+
+
+def slice_(r):
+    """What a hand moved is what is sliced: the print lies where the object stands."""
+    b = r.selected(); c = mid(b); r.move(r=r.world(c)); r.set(trigger=1.); r.move(r=r.world((c[0] - 60, c[1] + 40, c[2]))); r.set(trigger=0.); after = r.changed(b); r.rest(); r.e("slice.start")
+    done = r.e.answer(lambda name, x: name == "slice" and x.get("state") in ("done", "error", "canceled", "empty")); check(done["state"] == "done", f"slicing: {done}")
+    g = os.path.join(r.out, "block.gcode"); r.e("slice.export_gcode", path=g); xy, wall = [], False
+    for line in open(g, errors="replace"):
+        if line.startswith("; FEATURE:") or line.startswith(";TYPE:"): wall = "uter wall" in line
+        elif wall and (m := re.match(r"G1 (?=.*E[\d.])X(\S+) Y(\S+)", line)): xy.append((float(m.group(1)), float(m.group(2))))
+    check(xy, "no walls in the G-code"); x, y = zip(*xy); walls = [min(x), min(y), max(x), max(y)]; told("the object, and the print's walls", after[:2] + after[3:5], walls); near(walls, after[:2] + after[3:5], 0.5, "the print")
 
 
 def bed(r):
@@ -175,18 +198,18 @@ def miss(r):
     r.move(r=r.world((c[0], c[1] - 60, c[2]))); r.move(r=r.world((c[0], c[1] + 60, c[2]))); r.rest(); check(r.selected() == b, f"changed: {r.selected()}, was {b}")
 
 
-ALL = [picture, grab, grip, ray, scale, miss, hand, bed]
+ALL = [picture, grab, grip, ray, scale, lift, miss, hand, fist, slice_, bed]
 
 
 def main(names):
-    out = os.environ.get("OUT") or tempfile.mkdtemp(); os.makedirs(out, exist_ok=True); todo = [s for s in ALL if not names or s.__name__ in names]; bad = 0
-    if hand in todo: os.environ["ORCA_AR_ANY_HANDS"] = "1"
+    out = os.environ.get("OUT") or tempfile.mkdtemp(); os.makedirs(out, exist_ok=True); todo = [s for s in ALL if not names or s.__name__.strip("_") in names]; bad = 0
+    if hand in todo or fist in todo: os.environ["ORCA_AR_ANY_HANDS"] = "1"
     r = Room(out); print(re.search(r"(egl|glx): .*", r.log()).group(0)); print(re.search(r"runtime .*", r.log()).group(0))
     try:
         if picture not in todo: r.load(); r.lean()
         for s in todo:
-            try: s(r); print("ok  ", s.__name__, flush=True)
-            except AssertionError as e: bad += 1; print("FAIL", s.__name__, "-", e, flush=True); r.rest()
+            try: s(r); print("ok  ", s.__name__.strip("_"), flush=True)
+            except AssertionError as e: bad += 1; print("FAIL", s.__name__.strip("_"), "-", e, flush=True); r.rest()
         times = [float(t) for t in re.findall(r"engine (\S+) ms a frame", r.log())][3:]
         if times: print(f"drawn by the processor, so no measure of speed: the engine's part {sum(times) / len(times):.1f} ms a frame")
     finally: r.close()
