@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 public final class Console {
     private static PrintStream out;
     private static BufferedReader in;
+    private static native void quit(int code);
     private static synchronized void say(String line) { out.println(line); out.flush(); }
 
     public void onEvent(String kind, String json) { say("event " + kind + " " + json); }
@@ -29,6 +30,6 @@ public final class Console {
             int cut = line.indexOf(' ');
             say(Native.call(cut < 0 ? line : line.substring(0, cut), cut < 0 ? "{}" : line.substring(cut + 1)));
         }
-        System.exit(0);           // the engine keeps threads of its own
+        quit(0);
     }
 }
