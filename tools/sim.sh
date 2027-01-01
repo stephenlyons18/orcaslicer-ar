@@ -16,6 +16,8 @@ get() {   # <url> <sha1> <folder>
   [ -e "$3/.done" ] && return; mkdir -p "$3"; curl -fL --progress-bar -o "$SIM/dl.zip" "$1"; echo "$2  $SIM/dl.zip" | sha1sum -c --quiet
   unzip -q -o "$SIM/dl.zip" -d "$3"; rm "$SIM/dl.zip"; touch "$3/.done"
 }
+# No simulator runs. A list that did not come says nothing, so it counts as running. (Not piped into grep -q: that ends the list early, which pipefail takes for "not found".)
+ended() { local all; all=$(tasklist.exe 2>/dev/null) || return 1; [[ $all == *System* && $all != *qemu-system* && $all != *emulator.exe* ]]; }
 case ${1:?usage: tools/sim.sh setup|build|start|stop|install|test} in
   setup)
     get $DL/emulator-windows_x64-16970787.zip 7599293267e61ce67423f87848ff8219da09258b "$WIN/sdk/emu"; [ -e "$WIN/sdk/emulator" ] || mv "$WIN/sdk/emu/emulator" "$WIN/sdk/"
@@ -62,7 +64,7 @@ I
     "$BT/apksigner" sign --ks "$ORCA_KEYSTORE" --ks-pass pass:android --out "$SIM/headset.apk" "$B/aligned.apk"; ls -l "$SIM/headset.apk" ;;
   start)
     # adb still tells of one that has just ended: it also has to be running
-    if [ "$(adb get-state 2>/dev/null | tr -d '\r')" != device ] || ! tasklist.exe 2>/dev/null | grep -qi "qemu-system"; then
+    if [ "$(adb get-state 2>/dev/null | tr -d '\r')" != device ] || ended; then
       # the window is off; the PC's graphics card draws. Started through cmd so that it outlives this shell.
       cat > "$WIN/start.cmd" <<'C'
 @echo off
@@ -79,7 +81,7 @@ C
     echo "emulator ready: Android $(adb shell getprop ro.build.version.release | tr -d '\r'), $(adb shell getprop ro.product.cpu.abilist | tr -d '\r')" ;;
   stop)
     adb emu kill      # and wait for its end: until then it holds its log, and a new one cannot start
-    for i in $(seq 40); do tasklist.exe 2>/dev/null | grep -qiE "qemu-system|emulator\.exe" || break; sleep 1; done; sleep 1 ;;
+    for i in $(seq 60); do ended && break; sleep 1; done; sleep 1 ;;
   install)
     APK=${2:-$AR_REPO/dist/OrcaSlicer-AR.apk}; cp "$APK" "$WIN/app.apk"; cp "$SIM/headset.apk" "$WIN/headset.apk"
     adb install -r "$(wslpath -w "$WIN/headset.apk")"; adb install -r -d "$(wslpath -w "$WIN/app.apk")" ;;
