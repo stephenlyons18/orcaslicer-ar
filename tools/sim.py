@@ -30,7 +30,10 @@ class Sim:
         self.adb_exe, self.proc = adb, None
 
     def adb(self, *args, check=True):
-        r = subprocess.run([self.adb_exe, "-s", self.SERIAL, *args], capture_output=True, text=True, errors="replace")
+        for again in (True, False):
+            r = subprocess.run([self.adb_exe, "-s", self.SERIAL, *args], capture_output=True, text=True, errors="replace")
+            # the way from WSL to a Windows program sometimes times out. Only reading the log is asked again: anything else may have been done already
+            if not (again and r.returncode and args[:2] == ("logcat", "-d") and "UtilAcceptVsock" in r.stderr): break
         if check and r.returncode:
             raise RuntimeError(f"adb {' '.join(args)}: {r.stderr.strip() or r.stdout.strip()}")
         return r.stdout.replace("\r", "")
