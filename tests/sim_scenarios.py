@@ -1099,7 +1099,7 @@ def own_filament(s):
 
 def create_filament(s):
     """The wizard's "Create New" filament asks what the desktop asks: without a type it refuses; the one it makes can be chosen for the print."""
-    own_files(s, "-delete"); s.controllers(); s.face(); own_filaments(s); s.panel_shot(f"{s.out}/{s.headset}-custom-filaments.png", step=2); own_filament(s)
+    own_files(s, "-delete"); s.start(); s.controllers(); s.face(); own_filaments(s); s.panel_shot(f"{s.out}/{s.headset}-custom-filaments.png", step=2); own_filament(s)
     s.choose("Bambu PLA*"); time.sleep(0.8); s.choose("mine ABS test*"); time.sleep(1); check(s.has("mine ABS test*") and not s.has("Bambu PLA*"), f"it is not the project's filament: {[t[4] for t in s.texts()]}")
     own_files(s, "-delete"); s.start(); cube(s)
 

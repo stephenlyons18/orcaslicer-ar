@@ -12,7 +12,8 @@ Then B29 (an object can be picked up off the bed) and B22 (the plate's menu, arr
 plates, comparing presets, filaments from the AMS, filament grouping), B31 (slicing errors), B13 (profiles and settings tested) and B33
 (the printer's warnings in words, transferring compared settings, selecting with a frame) and B34 (spools matched to the
 project's filaments, Create Filament, frames that take out), B30 and B36
-(skipping an object of a running print; the camera video of X1, P2S and H2). No print was started from the
+(skipping an object of a running print; the camera video of X1, P2S and H2) and B37 (your own
+filaments listed, edited and deleted). No print was started from the
 app on a real printer. Every merge to `dev` publishes the APK as `dev-build`.
 
 ## Next steps
