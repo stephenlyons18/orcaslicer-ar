@@ -75,7 +75,8 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Bambu printer in the local network: find it, connect, watch it (state, stage, layer, time left, temperatures, fans, humidity, spools) | panel, the Device tab, laid out as on the desktop | sim, with a simulated printer |
 | Its camera | panel: P1 and A1 series; **missing:** the video stream of X1, P2S and H2 (the tab says so) | sim, with a simulated printer |
 | Its controls: light, fans, nozzle and bed temperature, print speed, axes and homing, extruder, AMS load and unload | panel; what heats or moves asks first, and is refused while it prints or is paused; **missing:** nozzle, axes and filament of printers with two nozzles | sim, with a simulated printer |
-| Printer parts, print and safety options, storage and time-lapse files, AMS slot settings, firmware, HMS texts | **missing** | |
+| Printer parts, print and safety options, storage and time-lapse files, AMS slot settings, firmware | **missing** | |
+| The printer's warnings (HMS) and its error, in words | panel: OrcaSlicer's own texts; for the P1, A1 and X1 series, which it has no file for, only what all other series agree on; a button opens Bambu's page for the code. The app asks no server by itself | sim, with a simulated printer |
 | Send the sliced plate to it | panel: "Send" in the menu of the export button | sim, with a simulated printer |
 | Start it, with the spool for each filament; pause, go on, stop | panel: "Print" in the same menu; a start needs a confirmation naming printer, plate and filaments; **missing:** printers with two nozzles (send the file, start it on their screen) | sim, with a simulated printer |
 | Other printers (OctoPrint, Klipper and so on) | panel | no |
@@ -106,7 +107,7 @@ engine's command, nobody has pressed it. A real keyboard's shortcuts work as on 
 | Rename an object or a part | panel, from its menu | sim (an object) |
 | Options of arrange (distance, rotation, several materials, Y axis) | panel: the arrange button opens them, at the bed too. Orient has none on the desktop either | sim |
 | Select the objects of a plate, or of all plates | panel, from the plate's menu | no |
-| Rectangle selection | **missing** | |
+| Rectangle selection | native: "Select multiple objects" on, then a pull over the empty bed draws a frame, by hand or controller; **missing:** in the window's 3D view, and with Alt to deselect | sim |
 | Search in the object list: plates, objects, parts | panel | sim |
 | The plate's menu: delete, fix, reload, arrange or orient everything on it, delete the plate | panel; at the bed: a press that rests on the empty plate | sim: select, arrange and delete all; the other entries no |
 
@@ -137,7 +138,7 @@ engine's command, nobody has pressed it. A real keyboard's shortcuts work as on 
 | Colours of a textured model when it is imported | panel | no |
 | Preferences, language | panel; what belongs to a mouse, a window or the desktop's system is left out | no |
 | Create a filament of your own | panel: the wizard's button opens the filament settings, saved there under a new name; **missing:** the desktop's guided dialog | no |
-| Compare presets | panel; **missing:** moving the differences from one to the other | sim |
+| Compare presets | panel: ticked differences go from the left preset into the right one; a value for several nozzles goes as a whole | sim (a process preset) |
 | Which nozzle prints which filament (filament grouping) | panel, on Bambu printers with two nozzles: the slicer chooses, or by hand | sim |
 | Take over the filaments of the printer's AMS | panel: replaces the project's filaments; **missing:** matching them one by one, colours only | sim, with a simulated printer |
 

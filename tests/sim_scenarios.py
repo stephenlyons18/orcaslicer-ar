@@ -749,6 +749,32 @@ def compare(s):
     check(s.has("Quality: Layer height") and s.has("0.08") and not s.has("Quality: Seam position") and left, "the two layer heights"); s.choose("OK"); check(not s.has("Compare presets"), "it stays open")
 
 
+def transfer(s):
+    """A setting ticked in the comparison goes into the preset on the right, which is then the chosen one, changed and not saved."""
+    s.choose("#compare"); time.sleep(1); y = s.find("Quality: Layer height")[1]; s.tap(*min(((((t[0] + t[2]) / 2, (t[1] + t[3]) / 2)) for t in s.texts() if t[4] == "#check_off" and t[0] > 0.3), key=lambda q: abs(q[1] - y))); time.sleep(0.5)
+    s.panel_shot(f"{s.out}/{s.headset}-transfer.png", step=2); check(s.has("Transfer") and s.has("Cancel") and not s.has("OK"), "nothing to transfer with"); s.choose("Transfer"); time.sleep(1.2)
+    check(any(t[4] == "* 0.08mm Extra Fine" for t in s.texts()) and s.has("0.2") and not s.has("0.08"), f"not transferred: {[t[4] for t in s.texts() if 'mm' in t[4]]}"); s.panel_shot(f"{s.out}/{s.headset}-transferred.png", step=2)
+    s.choose("#undo"); time.sleep(0.6); check(s.has("0.08") and s.has("0.08mm Extra Fine"), "the preset itself was changed"); s.choose("0.08mm Extra Fine", "0.20mm Standard"); time.sleep(1); check(s.has("0.20mm Standard") and not s.has("0.08"), "back to the first one")
+
+
+def frame(s):
+    """With "Select multiple objects" on, a pull over the empty bed draws a frame: what it touches is added to the selection. Without it nothing happens."""
+    a = everything(s); rest_on(s, (60, 60, 0)); s.choose("Add Primitive", "Cylinder"); s.wait(lambda: s.selected()[5] > 0 and s.selected() != a, 8, "the cylinder"); s.controllers(); s.face(); s.choose("#toolbar_arrange", "Arrange"); time.sleep(2); b = everything(s)
+    clear = lambda: (look(s), tap_at(s, (40, 40, 0))); ends = [(b[0] - 12, b[1] - 12, 0), (b[3] + 12, b[4] + 12, 0)]; clear(); check(s.selected()[5] == 0, f"still selected: {s.selected()}")
+    p = s.plate(); ray_drag(s, *ends); check(s.selected()[5] == 0 and 'a frame {"min"' not in s.log(), "a frame without the switch"); s.controllers(); s.face(); s.choose("#check_off"); look(s)
+    s.aim("R", s.room(ends[0])); s.frames(6); s.press("R", "trigger"); s.frames(3)
+    for i in range(1, 9): s.aim("R", s.room([u + (v - u) * i / 8 for u, v in zip(*ends)])); s.frames(1)
+    s.shot(f"{s.out}/{s.headset}-frame.png", step=1); s.release("R", "trigger"); s.wait(lambda: s.selected()[5] > 0, 5, "the frame's selection"); near(s.selected(), b, 0.01, "both objects")
+    wide = 0 if b[3] - b[0] > b[4] - b[1] else 1; far = [b[3] + 12, b[4] + 12, 0]; far[wide] = b[wide] + 8; s.controllers(); s.face(); s.choose("#check_on"); clear(); s.controllers(); s.face(); s.choose("#check_off"); look(s)
+    ray_drag(s, ends[0], tuple(far)); s.wait(lambda: s.selected()[5] > 0, 5, "the smaller frame's selection"); c = s.selected(); check(c[3 + wide] - c[wide] < 27, f"it only touched one of them: {c}"); near(s.settled(), p, 0.0005, "the bed meanwhile")
+    if "hands" not in LACKS.get(s.headset, ()):                      # the same with a bare hand; its place follows from the head, so from a step back: close up it would be at the bed
+        s.controllers(); s.face(); s.choose("#check_on"); clear(); s.controllers(); s.face(); s.choose("#check_off"); s.bare(); s.head(); s.at("L", (-0.5, 1.0, 0.1))
+        point = lambda q: s.aim("R", s.room(q)); point(ends[0]); s.frames(20); s.press("R", "pinch")                                        # (a press that rests 0.7 s would open the menu)
+        for i in range(3, 13): point([u + (v - u) * i / 12 for u, v in zip(*ends)]); s.frames(2)
+        s.frames(20); s.release("R", "pinch"); s.wait(lambda: s.selected()[5] > 0, 5, "the frame of a bare hand"); near(s.selected(), b, 0.01, "both objects, by hand"); near(s.settled(), p, 0.0005, "the bed, by hand")
+    s.controllers(); s.face(); s.choose("#check_on"); s.start(); cube(s)
+
+
 def solid(x, y, z):
     """A block as an STL, and as an OBJ."""
     v = [(a, b, c) for a in (0, x) for b in (0, y) for c in (0, z)]
@@ -787,8 +813,8 @@ def files(s):
     stl, obj = solid(30, 20, 10); put(s, "x", b""); file_menu(s, "new"); time.sleep(1); s.panel_shot(f"{s.out}/{s.headset}-files-new.png", step=2)
     s.tap(0.62, 0.626); time.sleep(1.5); check(everything(s)[5] == 0, "a new project is not empty")          # "Would you like to save?" No
     bring(s, "block.stl", stl); near(size(s.selected()), (30, 20, 10), 0.01, "the STL's size"); bring(s, "part.obj", obj); near(size(s.selected()), (30, 20, 10), 0.01, "the OBJ's size")
-    b = everything(s); bring(s, "cone.step", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cone.step"), "rb").read()); s.tap(0.677, 0.76)       # Orca's own question
-    s.wait(lambda: everything(s) != b, 15, "the STEP file on the plate"); b = everything(s); folder = f"/sdcard/Android/media/{s.PACKAGE}/Models"; s.adb("shell", f"rm -f {folder}/*")
+    b = everything(s); bring(s, "cone.step", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cone.step"), "rb").read()); s.find("Step file import parameters", seconds=30); s.choose("OK")       # Orca's own question
+    s.wait(lambda: everything(s) != b, 40, "the STEP file on the plate"); b = everything(s); folder = f"/sdcard/Android/media/{s.PACKAGE}/Models"; s.adb("shell", f"rm -f {folder}/*")
     file_menu(s, "save"); time.sleep(0.6); s.tap(0.81, 0.83); s.wait(lambda: ".3mf" in s.adb("shell", "ls", folder), 10, "the saved project")
     file_menu(s, "new"); time.sleep(1); check(everything(s)[5] == 0, "a new project is not empty"); file_menu(s, "open"); time.sleep(1); s.tap(0.45, 0.264); time.sleep(2.5)
     near(everything(s), b, 0.01, "the project opened again")
@@ -823,8 +849,8 @@ def ball(r=35, n=100):
 
 def refused(s):
     """What the slicer refuses is said with the object's name and the reason."""
-    s.start(); bring(s, "cone.step", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cone.step"), "rb").read()); s.tap(0.677, 0.76)       # Orca's own question
-    s.wait(lambda: everything(s)[5] > 0, 15, "the cone"); n = s.log().count("slicing ended"); s.choose("Slice plate"); s.wait(lambda: s.log().count("slicing ended") > n, 60, "the end of the slicing"); s.wait(lambda: s.has("*empty first layer*"), 5, "the reason")
+    s.start(); bring(s, "cone.step", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cone.step"), "rb").read()); s.find("Step file import parameters", seconds=30); s.choose("OK")       # Orca's own question
+    s.wait(lambda: everything(s)[5] > 0, 40, "the cone"); n = s.log().count("slicing ended"); s.choose("Slice plate"); s.wait(lambda: s.log().count("slicing ended") > n, 60, "the end of the slicing"); s.wait(lambda: s.has("*empty first layer*"), 5, "the reason")
     s.panel_shot(f"{s.out}/{s.headset}-refused.png", step=2); check(not s.has("Errors") and any("empty first layer" in t[4] for t in s.texts()), "the reason is not told"); s.start(); cube(s)
 
 
@@ -992,6 +1018,16 @@ def configs(s):
     s.panel_shot(f"{s.out}/{s.headset}-configs.png", step=2); check(s.has("Import result"), "no result is told"); s.choose("OK", "0.20mm Standard"); time.sleep(0.8); s.choose("Mine 0.12"); time.sleep(1); check(s.has("0.12"), "its layer height"); s.choose("#cross", "Delete"); time.sleep(1); check(not s.has("Mine 0.12"), "it is still there")
 
 
+def warnings(s):
+    """The printer's codes in words: those every series of printers agrees on, else the code alone; and nothing is sent for it."""
+    word = lambda c: {"attr": int(c[:8], 16), "code": int(c[8:], 16)}
+    with FakePrinter(s, "03900A000000001") as p:
+        s.start(); s.controllers(); s.face(); s.tap(0.31, 0.081); time.sleep(0.8); typed(s, (0.46, 0.275), NUMBERS, "127.0.0.1"); s.tap(0.27, 0.334); time.sleep(1.5); typed(s, (0.46, 0.4175), LETTERS, "12345678"); s.tap(0.30, 0.4785); s.wait(lambda: "printer reports" in s.log(), 15, "the printer")
+        says(p, "PAUSE", hms=[word("03000F0000010001"), word("0300910000010008")]); s.wait(lambda: s.has("Abnormal accelerometer data detected. Please try restarting the printer."), 15, "the warning in words"); time.sleep(0.5); s.panel_shot(f"{s.out}/{s.headset}-warnings.png", step=2)
+        check(s.has("0300-0F00-0001-0001*") and s.has("*no text for*") and s.has("0300-9100-0001-0008") and s.has("Bambu's page"), f"the codes: {[t[4] for t in s.texts()]}"); says(p, "RUNNING", hms=[]); check(not s.has("*accelerometer*") and not s.has("Bambu's page"), "it stays"); check(not json.loads(p("got")), "something was sent to the printer")
+    s.start(); cube(s)
+
+
 def ams(s):
     """What the printer has loaded becomes the project's filaments, after a look at the list. Without a connected printer it says so."""
     with FakePrinter(s, "03900A000000001") as p:
@@ -1096,7 +1132,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, presets, filaments, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, ams, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, presets, filaments, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, warnings, ams, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
 
 
 def main():

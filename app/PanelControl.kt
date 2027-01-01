@@ -73,7 +73,7 @@ internal fun DeviceView(p: SavedPrinter, code: () -> String?, sending: @Composab
                 }
             }
             Card("Printing progress", "monitor_item_print") {
-                if (s == null) Text(connection(p), style = deskText(14, color = desk().textDim)) else Progress(s)
+                if (s == null) Text(connection(p), style = deskText(14, color = desk().textDim)) else Progress(p, s)
                 PrintControls(p); sending()
             }
         }
@@ -90,7 +90,7 @@ internal fun connection(p: SavedPrinter) = when (Bambu.state) {
 }
 
 @Composable
-private fun Progress(s: JSONObject) {
+private fun Progress(p: SavedPrinter, s: JSONObject) {
     val job = s.optString("job"); val c = desk(); val state = s.optString("state")
     Text(when (state) { "RUNNING" -> "Printing"; "PAUSE" -> "Paused"; "FINISH" -> "Finished"; "FAILED" -> "Stopped"; "PREPARE" -> "Preparing"; "SLICING" -> "Slicing"; "IDLE" -> "Ready"; else -> state }
         + if (job.isEmpty()) "" else ": $job", style = deskText(16, FontWeight.Bold))
@@ -105,8 +105,7 @@ private fun Progress(s: JSONObject) {
             }
         }
     }
-    val hms = s.optJSONArray("hms") ?: JSONArray()
-    for (i in 0 until hms.length()) Text("The printer reports ${hms.getString(i)}: see its screen", style = deskText(14, color = OrcaColors.warning))
+    PrinterWarnings(p, s)
 }
 
 private class Question(val title: String, val text: String, val yes: String, val go: () -> Unit)
