@@ -20,6 +20,7 @@ public:
     /** Once per frame, after xrSyncActions. */
     void locate(XrSpace base, XrTime t);
     /** Draws the models of this hand; false: there is none now. */
+    bool has(int hand) const { for (const auto& m : models) if (m->shown && m->hand == hand) return true; return false; }
     bool draw(Renderer& r, int hand, const M4& vp, V3 eye);
     /** Before the session ends. */
     void stop();

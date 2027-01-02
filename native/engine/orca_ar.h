@@ -20,6 +20,12 @@ void orca_ar_gl_created(void);
  * a background where the headset cannot show it). first: the frame's first eye. Changes GL state freely.
  * Returns 1 while something is animating. */
 int  orca_ar_draw_eye(const OrcaArEye *eye, int first);
+/* The depth range it drew with (mm), for what is drawn into the same depth buffer afterwards. */
+void orca_ar_depth_range(double distance, double *near_mm, double *far_mm);
+// The sliced print: what the last frame drew of it (both eyes), 0: none. detail: 1 as fine as the headset's pixels, less is coarser
+int  orca_ar_preview_cost(int *lines, int *triangles, int *draws);
+void orca_ar_preview_detail(float detail);
+int  orca_ar_preview_busy(void);      // a sliced print is being made ready to be shown
 
 /* The outline of the build volume over the current plate, up to the printable height (at the start: shown). */
 void orca_ar_show_volume(int on);
@@ -33,6 +39,15 @@ void orca_ar_set_ray(const double origin[3], const double dir[3], double distanc
 int  orca_ar_pick(char *json, int cap);
 /* The object at this place (a hand on it), as orca_ar_pick; reach: mm around it that still count. */
 int  orca_ar_touch(const double at[3], double reach, char *json, int cap);
+/* What this ray would take if it were pressed now, and how far along it that is (mm); what a hand at this place would take (reach: mm
+ * around it). Exact, and cheap enough for every frame and both hands. Nothing changes. box: around an object or a prime tower. */
+enum { ORCA_AR_AT_NOTHING, ORCA_AR_AT_OBJECT, ORCA_AR_AT_HANDLE /* of the open tool; part: which */, ORCA_AR_AT_FACE /* to lie on */, ORCA_AR_AT_TOWER };
+enum { ORCA_AR_CUT_PLANE = 100 };     /* as the part of a handle: the cut plane itself */
+typedef struct OrcaArAim { int kind, obj, inst, part; double distance, box[6]; } OrcaArAim;
+int  orca_ar_aim(const double origin[3], const double dir[3], double distance, double mm_per_px, OrcaArAim *out);
+int  orca_ar_near(const double at[3], double reach, OrcaArAim *out);
+/* Draws that as what this hand (0, 1) would take; NULL: nothing. */
+void orca_ar_light(int hand, const OrcaArAim *what);
 /* 1 when the ray started dragging something of the engine's: a gizmo handle, a brush stroke, the prime tower, ...
  * 2 when it is on the selection and the open tool lets objects be moved: nothing was started, move it with
  * orca_ar_preview_selection. 0: nothing there to drag. */

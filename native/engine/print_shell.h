@@ -68,6 +68,13 @@ public:
         cells = std::move(g);
     }
 
+    /** Can something small at this point be seen? After find(), until thin(). */
+    bool visible(const PrintPoint& p) const { return cells.d && cells.touches(p, p); }
+    /** The part of the grid that only find() and visible() need goes; build() needs the rest. */
+    void thin() { cells.near.clear(); cells.near.shrink_to_fit(); }
+    /** One line on its own, as the lists have them. */
+    PrintLine line(const std::vector<PrintPoint>& p, size_t i) const { return pack(p, Found{uint32_t(i), uint32_t(i + 1), 0, 0}); }
+
     /** The lists to draw. After find(); again when only the colours changed. */
     void build(const std::vector<PrintPoint>& pts) {
         blocks.clear(); for (Level& l : level) { l.lines.clear(); l.ids.clear(); }
@@ -106,21 +113,25 @@ public:
             k.layer = usual; blocks.push_back(k);
         }
     }
-    /** The grid is only needed between find() and the last build(). */
-    void done() { cells = Grid{}; }
     bool ready() const { return !blocks.empty(); }
+    /** The lists without the grid, which stays here for the next build(). */
+    Shell take() {
+        Shell s; for (int l = 0; l < Levels; ++l) s.level[l] = std::move(level[l]);
+        s.blocks = std::move(blocks); std::copy(origin, origin + 3, s.origin); s.unit = unit; s.lines = lines; s.seen = seen; for (Level& l : level) l = Level{};
+        blocks.clear(); thin(); return s;
+    }
 
     struct View {
         float eye[3];                             // mm
         float planes[6][4]; int nplanes = 0;      // what both eyes see: inside where dot(plane, (p, 1)) >= 0
-        float pixel = 0.0011f;                    // the angle of a pixel, radians; larger: coarser
+        float pixel = 0.0011f; bool parallel = false;      // the angle of a pixel, radians (larger: coarser); parallel: its size, mm
         uint32_t from = 0, to = ~0u;              // the points shown: [from, to)
         float cutTop = 1e9f, cutLow = -1e9f;      // mm: what was printed above and below is not shown, so the inside is seen there
         float deep = 20.f;                        // mm the inside is drawn below the cut
         float clip[4] = {0, 0, 0, 1}; bool clipped = false;      // the section view: cut away where dot(clip, (p, 1)) < 0
     };
     /** What to draw for a view, the nearest first; returns the number of lines. */
-    size_t choose(const View& v, std::vector<PrintDraw>& out) const {
+    size_t choose(const View& v, std::vector<PrintDraw>& out, uint32_t* last = nullptr) const {
         out.clear(); size_t total = 0;
         for (const Block& b : blocks) {
             bool hidden = false;
@@ -128,7 +139,7 @@ public:
             for (int k = 0; k < v.nplanes && !hidden; ++k) hidden = corner(v.planes[k], true) < 0;
             if (hidden || (v.clipped && corner(v.clip, true) < 0)) continue;
             float d2 = 0; for (int a = 0; a < 3; ++a) { const float d = std::max({b.lo[a] - v.eye[a], 0.f, v.eye[a] - b.hi[a]}); d2 += d * d; }
-            const float d = std::max(std::sqrt(d2), 1.f), px = d * v.pixel;
+            const float d = std::max(std::sqrt(d2), 1.f), px = v.parallel ? v.pixel : d * v.pixel;
             // its inside shows where the slider or a section opens it
             const bool open = (b.hi[2] > v.cutTop - v.deep && b.lo[2] < v.cutTop + 1) || (b.lo[2] < v.cutLow + 2 && b.hi[2] > v.cutLow - 1) || (v.clipped && corner(v.clip, false) < v.deep);
             int l = Fine;
@@ -140,6 +151,25 @@ public:
             total += add(b, l, v, d, flat, out);
             if (open) total += add(b, px > kTolerance[Inside] * 2 ? Inside : InsideFine, v, d, flat, out);
         }
+        // The last line may run on past the end of what is shown, where it stands for several short ones: it is left out, and *last is
+        // where it starts, so that the caller draws the short ones from there.
+        if (last) {
+            *last = ~0u; PrintDraw* at = nullptr;
+            for (PrintDraw& d : out) { const uint32_t id = level[d.level].ids[d.first + d.count - 1]; if (!at || id > *last) { *last = id; at = &d; } }
+            if (at) { --at->count; --total; }
+        }
+        out.erase(std::remove_if(out.begin(), out.end(), [](const PrintDraw& d) { return !d.count; }), out.end());
+        // Every draw costs the driver time, hundreds of them more than the lines in them: blocks that lie next to each other in a list go
+        // together. With everything shown also over a few lines that only the edge of the picture hides.
+        const uint32_t gap = !v.from && v.to == ~0u && !v.clipped ? 400 : 0;
+        std::sort(out.begin(), out.end(), [](const PrintDraw& a, const PrintDraw& b) { return a.level != b.level ? a.level < b.level : a.first < b.first; });
+        size_t n = 0;
+        for (const PrintDraw& d : out) {
+            PrintDraw* p = n ? &out[n - 1] : nullptr;
+            if (p && p->level == d.level && p->flat == d.flat && d.first - (p->first + p->count) <= gap) { total += d.first - (p->first + p->count); p->count = d.first + d.count - p->first; p->distance = std::min(p->distance, d.distance); }
+            else out[n++] = d;
+        }
+        out.resize(n);
         std::sort(out.begin(), out.end(), [](const PrintDraw& a, const PrintDraw& b) { return a.distance < b.distance; });
         return total;
     }

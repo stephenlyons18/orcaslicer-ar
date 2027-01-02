@@ -69,12 +69,13 @@ stage_app() {   # the headset activity and manifest, into the engine app's arm64
   local m=mobile/app/app/src/main/java/org/orcaport/mobile/ar; mkdir -p "$m"; cp "$AR_REPO/app/PanelWindows.kt" "$m/"   # used by all of the app's screens
 }
 headset_lib() {   # <liborcacore.so>: the OpenXR part, next to the engine's libraries in the APK
-  local S=mobile/app/app/build/staging; mkdir -p "$S/jni/arm64-v8a" "$S/assets-arm64-v8a/models"
-  cmake -S "$AR_REPO/native" -B "$ORCA_AR_HOME/build-ar" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  local S=mobile/app/app/build/staging B; mkdir -p "$S/jni/arm64-v8a" "$S/assets-arm64-v8a/models"
+  B=$ORCA_AR_HOME/build-ar-$(printf %s "$AR_REPO" | cksum | cut -d' ' -f1)      # one for each checkout: CMake refuses to share it
+  cmake -S "$AR_REPO/native" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TOOLCHAIN_FILE="$ANDROID_SDK_ROOT/ndk/29.0.14206865/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared -DORCACORE="$1"
-  ninja -C "$ORCA_AR_HOME/build-ar" -j"$JOBS"
-  "$NDK_BIN/llvm-strip" --strip-unneeded -o "$S/jni/arm64-v8a/liborcaar.so" "$ORCA_AR_HOME/build-ar/liborcaar.so"
+  ninja -C "$B" -j"$JOBS"
+  "$NDK_BIN/llvm-strip" --strip-unneeded -o "$S/jni/arm64-v8a/liborcaar.so" "$B/liborcaar.so"
   cp "$AR_REPO/third_party/openxr/lib/arm64-v8a/libopenxr_loader.so" "$S/jni/arm64-v8a/"
   cp "$AR_REPO"/assets/models/*.glb "$S/assets-arm64-v8a/models/"
 }
@@ -97,7 +98,7 @@ NDK_BIN=$ANDROID_SDK_ROOT/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_6
 cd "$AR_ENGINE"
 case $STEP in
   deps) stage_python; ./configure-deps.sh "$ABI"; ./run-deps.sh "$SHORT" ;;
-  core) stage_python; keystore; cp -u "$AR_REPO"/native/engine/{Ar.cpp,orca_ar.h} "$AR_REPO"/native/printer/* mobile/core/src/
+  core) stage_python; keystore; cp -u "$AR_REPO"/native/engine/* "$AR_REPO"/native/printer/* mobile/core/src/
         [ -f "build/engine-$ABI/CMakeCache.txt" ] || ./configure-engine.sh "$ABI" -DORCA_MOBILE_CORE=ON
         nice -n 10 ninja -C "build/engine-$ABI" -j"$JOBS" orcacore ;;
   apk)  "$AR_SELF" core arm64-v8a

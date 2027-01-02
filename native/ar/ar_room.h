@@ -56,7 +56,7 @@ struct ArRoom {
     ar::Keyboard keys; GLuint keysTex = 0; int keyLit[2] = {-1, -1}; bool keyDown[2] = {}; float keyHeld[2] = {}; bool keysStale = false; float frameTime = 0;
     // the ray's press on the scene
     bool pressed = false, dragging = false, selectSent = false, framing = false; V3 pressO, pressD, frameFrom, frameTo; std::string pressHit;
-    float engineMs = 0, engineLongest = 0; int frames = 0;
+    float engineMs = 0, engineLongest = 0; int frames = 0; float detail = 1, calmFor = 0;      // of the sliced print: stats()
 
     enum Room { Tap = 0, Menu = 1, Moved = 2, Grab = 3, Framed = 4 };   // ArActivity.onRoom
     // ---- what each system does in its own way: the app's screens hear of it
@@ -292,6 +292,7 @@ struct ArRoom {
         labelsAge = 0; const int n = ia.inWindow ? 0 : orca_ar_labels(); if (n < 0) return;
         ia.overlay.names.clear();
         for (int i = 0; i < n; ++i) { double at[3]; char t[128]; if (orca_ar_label(i, at, t, sizeof t) >= 0) ia.overlay.names.push_back({v3((float)at[0], (float)at[1], (float)at[2]), t}); }
+        if (!ia.inWindow && orca_ar_preview_busy()) ia.overlay.names.push_back({v3((plateMin.x + plateMax.x) / 2, (plateMin.y + plateMax.y) / 2, plateMax.z * 0.5f), "Preparing the sliced view ..."});
         { std::lock_guard<std::mutex> l(gStatusLock); if (!gStatus.empty() && !ia.inWindow) ia.overlay.names.push_back({v3((plateMin.x + plateMax.x) / 2, (plateMin.y + plateMax.y) / 2, plateMax.z * 0.5f), gStatus}); }
         std::string all; for (auto& [p, t] : ia.overlay.names) all += (all.empty() ? "" : ", ") + t;
         if (all != workLabel) { workLabel = all; LOG("labels: %s", all.c_str()); }
@@ -620,6 +621,14 @@ struct ArRoom {
         const float s = std::chrono::duration<float>(std::chrono::steady_clock::now() - since).count();
         if (s < 1) return;
         LOG("fps %.0f, missed %d, engine %.1f ms a frame, longest eye %.0f", headset.framesDone / s, headset.framesLate, engineMs / std::max(1, headset.framesDone), engineLongest);
+        int lines, triangles, draws;
+        if (!ia.inWindow && orca_ar_preview_cost(&lines, &triangles, &draws)) {
+            // A headset that misses frames gets the sliced print coarser until it holds them, and finer again once it has time to spare
+            const bool late = headset.framesLate > headset.framesDone / 20, calm = headset.framesLate == 0; calmFor = calm ? calmFor + s : 0;
+            if (late && detail > 0.3f) { detail = std::max(0.3f, detail * 0.8f); calmFor = -10; orca_ar_preview_detail(detail); }
+            else if (calmFor > 6 && detail < 1) { detail = std::min(1.f, detail * 1.15f); calmFor = 0; orca_ar_preview_detail(detail); }
+            LOG("sliced view: %d lines, %d triangles, %d draws for both eyes, detail %.2f", lines, triangles, draws, detail);
+        }
         headset.framesDone = headset.framesLate = 0; engineMs = engineLongest = 0; since = std::chrono::steady_clock::now();
     }
 };

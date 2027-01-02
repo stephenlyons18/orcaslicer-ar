@@ -54,11 +54,16 @@ public:
     float gamma = 1.f;
     /** drawMesh multiplies the alpha by each vertex's u (a hand model fading out at the wrist). */
     bool fadeUv = false;
+    /** drawMesh draws the shape pushed out along its normals by this much (m), or only its outline's colour: for the lines around
+     *  hands and controllers. `flat`: one colour, no light, no image; blending and masks are then the caller's. */
+    /** How opaque the lit colours of drawMesh are, and, with fillOverOnly, only over what is drawn there already (the room stays as it is). */
+    float fill = 1; bool fillOverOnly = false;
+    float grow = 0; bool flat = false; V3 flatColor; float flatAlpha = 1;
     /** mipmappedCopy makes a new texture each time (the Android emulator's GL keeps a reused texture's old mipmaps). */
     bool regenerateCopies = false;
 private:
     GLuint meshProg = 0, lineProg = 0, texProg = 0, oesProg = 0, lineVao = 0, lineVbo = 0, quadVao = 0, quadVbo = 0;
-    GLint uMvp = -1, uModel = -1, uColor = -1, uLit = -1, uEye = -1;
+    GLint uGrow = -1, uPremul = -1, uMvp = -1, uModel = -1, uColor = -1, uLit = -1, uEye = -1;
     unsigned uploaded = ~0u; const Scene* uploadedScene = nullptr;
     GLuint maskFbo = 0, maskTex = 0; int maskW = 0, maskH = 0;
     GLuint copyFbo = 0; int copyW = 0, copyH = 0;

@@ -30,17 +30,17 @@ static GLuint program(GLuint vs, GLuint fs) {
 // faces: two-sided lighting from a key light above the viewer and a fill light, plus a little ambient
 static const char* kMeshVs = R"(
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec2 aUv;
-uniform mat4 uMvp; uniform mat4 uModel; out vec3 vN; out vec3 vP; out vec2 vUv;
-void main(){ vN = mat3(uModel) * aNrm; vP = (uModel * vec4(aPos,1.0)).xyz; vUv = aUv; gl_Position = uMvp * vec4(aPos,1.0); })";
+uniform mat4 uMvp; uniform mat4 uModel; uniform float uGrow; out vec3 vN; out vec3 vP; out vec2 vUv;
+void main(){ vec3 p = aPos + aNrm * uGrow; vN = mat3(uModel) * aNrm; vP = (uModel * vec4(p,1.0)).xyz; vUv = aUv; gl_Position = uMvp * vec4(p,1.0); })";
 static const char* kMeshFs = R"(
 in vec3 vN; in vec3 vP; in vec2 vUv; uniform vec4 uColor; uniform float uLit; uniform vec3 uEye; uniform float uGamma;
-uniform sampler2D uTex; uniform float uUseTex; uniform float uFadeUv; out vec4 o;
+uniform sampler2D uTex; uniform float uUseTex; uniform float uFadeUv; uniform float uPremul; out vec4 o;
 void main(){ vec3 n = normalize(vN); if (dot(n, uEye - vP) < 0.0) n = -n;
   float l = 0.38 + 0.47*max(dot(n, normalize(vec3(0.35,0.9,0.45))),0.0) + 0.22*max(dot(n, normalize(vec3(-0.6,0.2,-0.5))),0.0);
   vec3 base = uUseTex > 0.5 ? uColor.rgb * texture(uTex, vUv).rgb : uColor.rgb;
   float a = uColor.a;
   if (uFadeUv > 0.5) { a *= vUv.x; if (a < 0.02) discard; }
-  o = vec4(pow(base * mix(1.0, l, uLit), vec3(uGamma)), a); })";
+  o = vec4(pow(base * mix(1.0, l, uLit), vec3(uGamma)) * mix(1.0, a, uPremul), a); })";
 static const char* kLineVs = R"(
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aCol; uniform mat4 uMvp; uniform float uSize; out vec3 vC;
 void main(){ vC = aCol; gl_PointSize = uSize; gl_Position = uMvp * vec4(aPos,1.0); })";
@@ -76,7 +76,7 @@ bool Renderer::init() {
     oesProg = program(texVs, compile(GL_FRAGMENT_SHADER, withMask(kOesFs),
                       "#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\nprecision highp float;\n"));
 #endif
-    uMvp = glGetUniformLocation(meshProg, "uMvp"); uModel = glGetUniformLocation(meshProg, "uModel");
+    uGrow = glGetUniformLocation(meshProg, "uGrow"); uPremul = glGetUniformLocation(meshProg, "uPremul"); uMvp = glGetUniformLocation(meshProg, "uMvp"); uModel = glGetUniformLocation(meshProg, "uModel");
     uColor = glGetUniformLocation(meshProg, "uColor"); uLit = glGetUniformLocation(meshProg, "uLit"); uEye = glGetUniformLocation(meshProg, "uEye");
     glGenVertexArrays(1, &lineVao); glGenBuffers(1, &lineVbo);
     glBindVertexArray(lineVao); glBindBuffer(GL_ARRAY_BUFFER, lineVbo);
@@ -195,16 +195,22 @@ void Renderer::uploadMesh(GpuMesh& m, const std::vector<float>& tris, unsigned v
 void Renderer::drawMesh(const GpuMesh& m, const M4& mm, const M4& vp, V3 eye, V3 c, float alpha, GLuint tex) {
     if (!m.vao || !m.count) return;
     M4 mvp = mul(vp, mm);
-    glUseProgram(meshProg);
+    glUseProgram(meshProg); glUniform1f(uGrow, grow);
+    if (flat) { c = flatColor; alpha = flatAlpha; tex = 0; } else alpha *= fill;
     glUniformMatrix4fv(uMvp, 1, GL_FALSE, mvp.m); glUniformMatrix4fv(uModel, 1, GL_FALSE, mm.m); glUniform3f(uEye, eye.x, eye.y, eye.z);
-    glUniform1f(glGetUniformLocation(meshProg, "uGamma"), gamma); glUniform1f(uLit, 1.f); glUniform4f(uColor, c.x, c.y, c.z, alpha);
+    glUniform1f(glGetUniformLocation(meshProg, "uGamma"), gamma); glUniform1f(uLit, flat ? 0.f : 1.f); glUniform4f(uColor, c.x, c.y, c.z, alpha);
     glUniform1f(glGetUniformLocation(meshProg, "uUseTex"), tex ? 1.f : 0.f);
     if (tex) { glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex); glUniform1i(glGetUniformLocation(meshProg, "uTex"), 0); }
     glUniform1f(glGetUniformLocation(meshProg, "uFadeUv"), fadeUv ? 1.f : 0.f);
-    if (alpha < 0.999f || fadeUv) { glEnable(GL_BLEND); glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
+    if (!flat && (alpha < 0.999f || fadeUv)) {
+        glEnable(GL_BLEND);
+        if (fillOverOnly) { glBlendColor(0, 0, 0, alpha); glBlendFuncSeparate(GL_DST_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA, GL_ZERO, GL_ONE); }      // (the shader's colour is multiplied by alpha for it)
+        else glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        glUniform1f(uPremul, fillOverOnly ? 1.f : 0.f);
+    }
     glBindVertexArray(m.vao); glDrawArrays(GL_TRIANGLES, 0, m.count); glBindVertexArray(0);
-    glUniform1f(glGetUniformLocation(meshProg, "uUseTex"), 0.f); glUniform1f(glGetUniformLocation(meshProg, "uFadeUv"), 0.f);
-    glDisable(GL_BLEND);
+    glUniform1f(glGetUniformLocation(meshProg, "uUseTex"), 0.f); glUniform1f(glGetUniformLocation(meshProg, "uFadeUv"), 0.f); glUniform1f(uGrow, 0.f); glUniform1f(uPremul, 0.f);
+    if (!flat) glDisable(GL_BLEND);
 }
 
 void Renderer::drawLines(const Lines& l, const M4& vp) {

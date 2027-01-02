@@ -864,6 +864,28 @@ def ball(r=35, n=100):
     return bytes(80) + struct.pack("<I", len(t)) + b"".join(struct.pack("<12fH", 0, 0, 0, *a, *b, *c, 0) for a, b, c in t)
 
 
+def frames_of(s, since):
+    """What the headset's loop said about its frames since then: the longest the engine held one, the average, how many were missed."""
+    m = re.findall(r"fps (\d+), missed (\d+), engine (\S+) ms a frame, longest eye (\d+)", "\n".join(s.log().split("\n")[since:]))
+    return (max(int(x[3]) for x in m), sum(float(x[2]) for x in m) / len(m), sum(int(x[1]) for x in m), sum(int(x[0]) for x in m) // len(m)) if m else None
+
+
+def large(s):
+    """A large print with every layer shown: the headset's loop goes on while it is made ready, looked at and moved through."""
+    a = everything(s); lines = lambda: len(s.log().split("\n")); said = {}
+    def part(name, since): said[name] = frames_of(s, since); print(f"     {name}: longest eye %d ms, %.1f ms a frame, %d missed, %d a second%s" % (*(said[name] or (0, 0, 0, 0)), "".join("; " + m for m in re.findall(r"sliced view: (.*)", "\n".join(s.log().split("\n")[since:]))[-1:])))
+    n = lines(); bring(s, "large.stl", ball(75, 360)); s.wait(lambda: size(s.selected())[0] > 120, 40, "the large model"); time.sleep(2); part("loading it", n)
+    look(s); n = lines(); time.sleep(3); part("the model", n)
+    seen = s.log().count("a print of"); s.controllers(); s.face(); n = lines(); s.tap(0.805, 0.081); s.wait(lambda: s.log().count("a print of") > seen, 240, "the print"); part("slicing and making it ready", n)
+    time.sleep(3); s.head(0, 1.55, 0.1, 0, -0.5); s.at("R", (0.3, 1.3, -0.3)); s.frames(5); n = lines(); time.sleep(4); part("all layers", n); s.shot(f"{s.out}/{s.headset}-large.png", step=1)
+    k = s.log().count("top layer"); s.aim("R", s.room((128, 60, 75))); s.frames(6); n = lines(); s.press("R", "trigger"); s.frames(6)
+    for z in list(range(75, 20, -3)) + list(range(20, 90, 3)): s.aim("R", s.room((128, 60, z))); s.frames(2)
+    s.release("R", "trigger"); s.wait(lambda: s.log().count("top layer") > k, 10, "the top layer"); time.sleep(1); part("moving through its layers", n); s.shot(f"{s.out}/{s.headset}-large-part.png", step=1)
+    look(s); s.frames(5); n = lines(); time.sleep(3); part("close to it", n); s.shot(f"{s.out}/{s.headset}-large-close.png", step=1)
+    cost = [int(v) for v in re.findall(r"sliced view: (\d+) lines, ", s.log())]; print("     lines drawn:", cost[-3:] or "not said")
+    s.controllers(); s.face(); s.tap(0.13, 0.081); time.sleep(1); s.undo(); time.sleep(1); near(everything(s), a, 0.01, "the object after undo")
+
+
 def refused(s):
     """What the slicer refuses is said with the object's name and the reason."""
     s.start(); bring(s, "cone.step", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cone.step"), "rb").read()); s.find("Step file import parameters", seconds=30); s.choose("OK")       # Orca's own question
@@ -1261,7 +1283,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, unframe, presets, filaments, create_filament, edit_filament, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, skip, camera, warnings, ams, ams_map, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, large, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, unframe, presets, filaments, create_filament, edit_filament, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, skip, camera, warnings, ams, ams_map, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
 
 
 def main():
