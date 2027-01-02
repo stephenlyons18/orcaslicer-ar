@@ -508,7 +508,10 @@ bool Headset::frame(Interaction& ia, Renderer& r) {
         ia.passthroughAvailable = room.available;
         for (int i = 0; i < 2; ++i) ia.touchModel[i] = touchModel[i];
         if (renderModelsOn && !ia.deviceModel) ia.deviceModel = [this](Renderer& rr, int hand, const M4& vp, V3 eye) { return renderModels.draw(rr, hand, vp, eye); };
-        if (renderModelsOn && !ia.hasDeviceModel) ia.hasDeviceModel = [this](int hand) { return renderModels.has(hand); };
+        if (renderModelsOn && !ia.hasDeviceModel) {
+            ia.hasDeviceModel = [this](int hand) { return renderModels.has(hand); };
+            ia.deviceShell = [this](Renderer& rr, int hand, const M4& vp, V3 eye) { renderModels.drawShell(rr, hand, vp, eye); };
+        }
         if (room.layer && ia.passthrough != passthroughOn) {          // the badge switched it: run the cameras only when shown
             if (ia.passthrough) ptStart(passthrough); else ptPause(passthrough);
             passthroughOn = ia.passthrough;

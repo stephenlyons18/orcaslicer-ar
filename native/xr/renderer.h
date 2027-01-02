@@ -3,6 +3,8 @@
 // OpenGL ES 3 (headsets) and desktop GL 3.3 (simulator); on Android a panel can show an external (SurfaceTexture) image.
 #pragma once
 #include <cstdint>
+#include <map>
+#include <set>
 #include <vector>
 #include "gl.h"
 #include "scene.h"
@@ -14,17 +16,21 @@ namespace oxr {
 struct Lines { std::vector<float> v; void add(V3 a, V3 b, V3 c) { for (V3 p : {a, b}) { v.insert(v.end(), {p.x, p.y, p.z, c.x, c.y, c.z}); } } };
 
 /** Triangles on the GPU (x y z nx ny nz per vertex, then u v when textured), re-uploaded when `version` changes. */
-struct GpuMesh { GLuint vao = 0, vbo = 0; int count = 0; unsigned version = ~0u; };
+struct GpuMesh { GLuint vao = 0, vbo = 0, ibo = 0; int count = 0, indices = 0; unsigned version = ~0u, context = 0; };
 
 class Renderer {
 public:
     bool init();
+    // Asking GL itself (glIs..., glGet...) waits for the driver, which costs more than drawing: the answers are kept.
+    bool alive(const GpuMesh& m) const;                      // made in the GL context there is now
+    bool alive(GLuint texture) const { return texture && textures.count(texture); }       // the same for one of makeTexture
     void upload(Scene& s);                                   // (re)creates the mesh buffers when the scene changed
     void beginView(GLuint fbo, int x, int y, int w, int h, bool clear);
     /** `fade` < 1 draws the whole model see-through (the app dims it while a sketch is edited). */
     void drawScene(const Scene& s, const Pose& model, const M4& viewProj, V3 eyePos, ElemRef hover, const std::vector<ElemRef>& selected, float fade = 1.f);
     void drawLines(const Lines& l, const M4& viewProj);
     void uploadMesh(GpuMesh& m, const std::vector<float>& tris, unsigned version, int floatsPerVertex = 6);
+    void uploadIndices(GpuMesh& m, const std::vector<uint16_t>& three);      // triangles of shared corners: after uploadMesh
     /** A lit mesh placed by `model`, its colour times texture `tex` if given (alpha < 1: blended, premultiplied). */
     void drawMesh(const GpuMesh& m, const M4& model, const M4& viewProj, V3 eye, V3 color, float alpha = 1.f, GLuint tex = 0);
     /** Points (x y z r g b; the second vertex of each Lines pair is ignored) drawn as round dots of `sizePx` pixels. */
@@ -62,8 +68,10 @@ public:
     /** mipmappedCopy makes a new texture each time (the Android emulator's GL keeps a reused texture's old mipmaps). */
     bool regenerateCopies = false;
 private:
+    std::set<GLuint> textures; std::map<std::pair<GLuint, const char*>, GLint> places;
+    GLint place(GLuint prog, const char* name);              // glGetUniformLocation, asked once
     GLuint meshProg = 0, lineProg = 0, texProg = 0, oesProg = 0, lineVao = 0, lineVbo = 0, quadVao = 0, quadVbo = 0;
-    GLint uGrow = -1, uPremul = -1, uMvp = -1, uModel = -1, uColor = -1, uLit = -1, uEye = -1;
+    GLint uGamma_ = -1, uUseTex_ = -1, uFadeUv_ = -1, uTex_ = -1, uGrow = -1, uPremul = -1, uMvp = -1, uModel = -1, uColor = -1, uLit = -1, uEye = -1;
     unsigned uploaded = ~0u; const Scene* uploadedScene = nullptr;
     GLuint maskFbo = 0, maskTex = 0; int maskW = 0, maskH = 0;
     GLuint copyFbo = 0; int copyW = 0, copyH = 0;

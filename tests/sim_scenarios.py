@@ -165,6 +165,7 @@ def placed(s):
     """The plate on a table in front of the viewer, the panel above it, both from where the viewer stood at the start."""
     x, y, z, turned, scale = s.plate(); w = s.windows()[0]["pos"]
     near((x, y, z), (0, 1.12, -0.62), 0.02, "the plate"); near((turned, scale), (0, 1), 0.1, "its turn and size")
+    n = len(s.log().split("\n")); s.controllers(); time.sleep(3.5); f = frames_of(s, n); check(f and f[3] >= 30, f"only {f and f[3]} frames a second with an empty plate and two controllers")
     check(w[2] < z - 0.2 and w[1] > y + 0.3, f"the panel {w} is not behind and above the plate")
 
 
@@ -267,7 +268,8 @@ def tilt(s):
             s.frames(25); s.release("R", what); s.frames(5); s.controllers() if not bare else s.move("R", (0.4, 1.3, -0.2)); s.frames(5); return s.settled()
         b = turn(-15, 5); near(b[:4], a[:4], 0.3, f"the bed after a {who} nodded a little"); near((tilted(s),), (0,), 0.05, f"its tilt after a {who} nodded a little")
         turn(-15, 45); t = tilted(s); check(30 < t < 50, f"a {who} that nods by 60 degrees tilts the bed by {t}"); s.head(0, 1.6, 0.2, 0, -0.35); s.shot(f"{s.out}/{s.headset}-tilted-{who}.png", step=1); s.head()
-        s.controllers(); s.face(); b = s.plate(); s.badge(6); s.settled(); near((tilted(s),), (0,), 0.05, "the tilt after FLAT"); near(s.plate()[:3], b[:3], 0.002, "the bed's middle after FLAT")
+        s.controllers(); s.face(); b = s.plate(); w = s.window(0.2, 1); s.at("R", (w[0], w[1] + 0.2, w[2] + 0.3)); s.badge(6); time.sleep(0.5); s.settled();      # (from over the tilted bed, which stands between)
+        near((tilted(s),), (0,), 0.05, "the tilt after FLAT"); near(s.plate()[:3], b[:3], 0.002, "the bed's middle after FLAT")
         if bare: s.bare()
         turn(-15, 45); s.head(); s.controllers(); m = re.findall(r"flat button at (\S+) (\S+) (\S+)", s.log()); check(m, "no button at the tilted bed"); q = [float(v) for v in m[-1]]; q[1] += FLOOR.get(s.headset, 0)
         s.at("R", (q[0], q[1] + 0.1, q[2] + 0.35)); s.aim("R", q); s.frames(6); s.click("R"); s.settled(); near((tilted(s),), (0,), 0.05, "the tilt after LAY FLAT at the bed"); s.menu(); s.settled()
@@ -277,7 +279,7 @@ def lit(s):
     """What a hand or controller would take is named and lit, exactly where its shape is; a near miss lights nothing. Its hints can be switched off."""
     b = s.selected(); check(any(b), "no object to point at"); s.controllers(); s.face(); c = middle(b); top = b[5]; said = lambda: re.findall(r"right hand at (\w+)", s.log())[-1:]
     def at(what, name): s.frames(6); s.wait(lambda: said() == [what], 3, f"{what} with {name}: it is {said()}")
-    s.at("R", (0.3, 1.45, -0.2)); s.aim("R", s.room((c[0], c[1], top - 1))); at("object", "a ray"); s.head(0.1, 1.5, 0.0, 0, -0.5); s.shot(f"{s.out}/{s.headset}-lit-ray.png", step=1)
+    s.at("R", (0.3, 1.45, -0.2)); s.aim("R", s.room((c[0], c[1], top - 1))); at("object", "a ray"); s.head(0.1, 1.5, 0.0, 0, -0.5); s.frames(6); s.shot(f"{s.out}/{s.headset}-lit-ray.png", step=1)
     s.aim("R", s.room((c[0], c[1] - 40, 0))); at("nothing", "a ray beside it")
     n = s.log().count("hint right: "); s.aim("R", s.room((c[0], c[1], top - 1))); s.frames(50); s.wait(lambda: s.log().count("hint right: ") > n, 3, "the hint"); s.shot(f"{s.out}/{s.headset}-hint.png", step=1)
     if "grip" not in LACKS.get(s.headset, ()): s.at("R", s.room((c[0], c[1], top + 6))); s.aim("R", [u + v for u, v in zip(s.room((c[0], c[1], top + 6)), (0, 0.3, -1))]); at("object", "a controller at it")
@@ -1355,6 +1357,7 @@ def main():
             if crash: why = f"{why or ''} CRASH {crash[-1]}"
             print(f"{'FAIL' if why else 'ok  '} {headset:8} {f.__name__} ({time.time() - t:.0f} s){': ' + why if why else ''}", flush=True); failed += bool(why)
             if why:
+                open(f"{o.out}/{headset}-{f.__name__}-failed.txt", "w").write(s.log())
                 try: s.shot(f"{o.out}/{headset}-{f.__name__}-failed.png", step=2)
                 except Exception: pass
                 if crash or "went away" in why: break

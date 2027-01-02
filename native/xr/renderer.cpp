@@ -67,7 +67,9 @@ void main(){ vec4 c = texture(uTex, vUv); o = finish(uAlpha > 0.5 ? c : vec4(c.r
 
 static std::string withMask(const char* fs) { std::string s = fs; s.replace(s.find("%MASK%"), 6, kPanelMask); return s; }
 
+static unsigned gContext = 0;       // one more with every GL context: what an earlier one made is gone
 bool Renderer::init() {
+    ++gContext; textures.clear(); places.clear();
     GLuint lineVs = compile(GL_VERTEX_SHADER, kLineVs), texVs = compile(GL_VERTEX_SHADER, kTexVs);
     meshProg = program(compile(GL_VERTEX_SHADER, kMeshVs), compile(GL_FRAGMENT_SHADER, kMeshFs));
     lineProg = program(lineVs, compile(GL_FRAGMENT_SHADER, kLineFs));
@@ -76,6 +78,7 @@ bool Renderer::init() {
     oesProg = program(texVs, compile(GL_FRAGMENT_SHADER, withMask(kOesFs),
                       "#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\nprecision highp float;\n"));
 #endif
+    uGamma_ = glGetUniformLocation(meshProg, "uGamma"); uUseTex_ = glGetUniformLocation(meshProg, "uUseTex"); uFadeUv_ = glGetUniformLocation(meshProg, "uFadeUv"); uTex_ = glGetUniformLocation(meshProg, "uTex");
     uGrow = glGetUniformLocation(meshProg, "uGrow"); uPremul = glGetUniformLocation(meshProg, "uPremul"); uMvp = glGetUniformLocation(meshProg, "uMvp"); uModel = glGetUniformLocation(meshProg, "uModel");
     uColor = glGetUniformLocation(meshProg, "uColor"); uLit = glGetUniformLocation(meshProg, "uLit"); uEye = glGetUniformLocation(meshProg, "uEye");
     glGenVertexArrays(1, &lineVao); glGenBuffers(1, &lineVbo);
@@ -132,8 +135,8 @@ void Renderer::drawScene(const Scene& s, const Pose& model, const M4& vp, V3 eye
     M4 mm = fromPose(model); M4 mvp = mul(vp, mm);
     glUseProgram(meshProg);
     glUniformMatrix4fv(uMvp, 1, GL_FALSE, mvp.m); glUniformMatrix4fv(uModel, 1, GL_FALSE, mm.m); glUniform3f(uEye, eye.x, eye.y, eye.z);
-    glUniform1f(glGetUniformLocation(meshProg, "uGamma"), gamma); glUniform1f(glGetUniformLocation(meshProg, "uUseTex"), 0.f);
-    glUniform1f(glGetUniformLocation(meshProg, "uFadeUv"), 0.f);
+    glUniform1f(uGamma_, gamma); glUniform1f(uUseTex_, 0.f);
+    glUniform1f(uFadeUv_, 0.f);
     const V3 hoverCol{0.73f, 0.86f, 0.96f}, selCol{0.26f, 0.56f, 0.87f};
     auto faceRange = [&](const Mesh& m, int id, int& first, int& count) {
         if (id <= 0 || id >= (int)m.faceFirst.size() || m.faceFirst[id] < 0) return false;
@@ -177,9 +180,16 @@ void Renderer::drawScene(const Scene& s, const Pose& model, const M4& vp, V3 eye
     glLineWidth(1.f); glBindVertexArray(0); glDisable(GL_BLEND);
 }
 
+bool Renderer::alive(const GpuMesh& m) const { return m.vao && m.context == gContext; }
+GLint Renderer::place(GLuint prog, const char* name) {
+    auto [it, fresh] = places.emplace(std::make_pair(prog, name), -1); if (fresh) it->second = glGetUniformLocation(prog, name);
+    return it->second;
+}
+
 void Renderer::uploadMesh(GpuMesh& m, const std::vector<float>& tris, unsigned version, int fpv) {
-    if (m.version == version && m.vao && glIsVertexArray(m.vao)) return;
-    if (!m.vao || !glIsVertexArray(m.vao)) {
+    if (m.version == version && alive(m)) return;
+    if (!alive(m)) {
+        m.ibo = 0; m.indices = 0; m.context = gContext;
         glGenVertexArrays(1, &m.vao); glGenBuffers(1, &m.vbo);
         glBindVertexArray(m.vao); glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
         glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, fpv * 4, (void*)0);
@@ -192,32 +202,38 @@ void Renderer::uploadMesh(GpuMesh& m, const std::vector<float>& tris, unsigned v
     m.count = (int)(tris.size() / fpv); m.version = version;
 }
 
+void Renderer::uploadIndices(GpuMesh& m, const std::vector<uint16_t>& three) {
+    if (!m.ibo) glGenBuffers(1, &m.ibo);
+    glBindVertexArray(m.vao); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ibo); glBufferData(GL_ELEMENT_ARRAY_BUFFER, three.size() * 2, three.data(), GL_STATIC_DRAW); glBindVertexArray(0);
+    m.indices = (int)three.size();
+}
+
 void Renderer::drawMesh(const GpuMesh& m, const M4& mm, const M4& vp, V3 eye, V3 c, float alpha, GLuint tex) {
     if (!m.vao || !m.count) return;
     M4 mvp = mul(vp, mm);
     glUseProgram(meshProg); glUniform1f(uGrow, grow);
     if (flat) { c = flatColor; alpha = flatAlpha; tex = 0; } else alpha *= fill;
     glUniformMatrix4fv(uMvp, 1, GL_FALSE, mvp.m); glUniformMatrix4fv(uModel, 1, GL_FALSE, mm.m); glUniform3f(uEye, eye.x, eye.y, eye.z);
-    glUniform1f(glGetUniformLocation(meshProg, "uGamma"), gamma); glUniform1f(uLit, flat ? 0.f : 1.f); glUniform4f(uColor, c.x, c.y, c.z, alpha);
-    glUniform1f(glGetUniformLocation(meshProg, "uUseTex"), tex ? 1.f : 0.f);
-    if (tex) { glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex); glUniform1i(glGetUniformLocation(meshProg, "uTex"), 0); }
-    glUniform1f(glGetUniformLocation(meshProg, "uFadeUv"), fadeUv ? 1.f : 0.f);
+    glUniform1f(uGamma_, gamma); glUniform1f(uLit, flat ? 0.f : 1.f); glUniform4f(uColor, c.x, c.y, c.z, alpha);
+    glUniform1f(uUseTex_, tex ? 1.f : 0.f);
+    if (tex) { glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex); glUniform1i(uTex_, 0); }
+    glUniform1f(uFadeUv_, fadeUv ? 1.f : 0.f);
     if (!flat && (alpha < 0.999f || fadeUv)) {
         glEnable(GL_BLEND);
         if (fillOverOnly) glBlendFuncSeparate(GL_DST_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);      // (the shader's colour is multiplied by alpha for it)
         else glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glUniform1f(uPremul, fillOverOnly ? 1.f : 0.f);
     }
-    glBindVertexArray(m.vao); glDrawArrays(GL_TRIANGLES, 0, m.count); glBindVertexArray(0);
-    glUniform1f(glGetUniformLocation(meshProg, "uUseTex"), 0.f); glUniform1f(glGetUniformLocation(meshProg, "uFadeUv"), 0.f); glUniform1f(uGrow, 0.f); glUniform1f(uPremul, 0.f);
+    glBindVertexArray(m.vao); if (m.indices) glDrawElements(GL_TRIANGLES, m.indices, GL_UNSIGNED_SHORT, nullptr); else glDrawArrays(GL_TRIANGLES, 0, m.count); glBindVertexArray(0);
+    glUniform1f(uUseTex_, 0.f); glUniform1f(uFadeUv_, 0.f); glUniform1f(uGrow, 0.f); glUniform1f(uPremul, 0.f);
     if (!flat) glDisable(GL_BLEND);
 }
 
 void Renderer::drawLines(const Lines& l, const M4& vp) {
     if (l.v.empty()) return;
-    glUseProgram(lineProg); glUniformMatrix4fv(glGetUniformLocation(lineProg, "uMvp"), 1, GL_FALSE, vp.m);
-    glUniform1f(glGetUniformLocation(lineProg, "uGamma"), gamma); glUniform1f(glGetUniformLocation(lineProg, "uRound"), 0.f);
-    glUniform1f(glGetUniformLocation(lineProg, "uSize"), 1.f);
+    glUseProgram(lineProg); glUniformMatrix4fv(place(lineProg, "uMvp"), 1, GL_FALSE, vp.m);
+    glUniform1f(place(lineProg, "uGamma"), gamma); glUniform1f(place(lineProg, "uRound"), 0.f);
+    glUniform1f(place(lineProg, "uSize"), 1.f);
     glBindVertexArray(lineVao); glBindBuffer(GL_ARRAY_BUFFER, lineVbo);
     glBufferData(GL_ARRAY_BUFFER, l.v.size() * 4, l.v.data(), GL_STREAM_DRAW);
     glDrawArrays(GL_LINES, 0, (GLsizei)(l.v.size() / 6)); glBindVertexArray(0);
@@ -225,9 +241,9 @@ void Renderer::drawLines(const Lines& l, const M4& vp) {
 
 void Renderer::drawDots(const std::vector<float>& pts, float sizePx, const M4& vp) {
     if (pts.empty()) return;
-    glUseProgram(lineProg); glUniformMatrix4fv(glGetUniformLocation(lineProg, "uMvp"), 1, GL_FALSE, vp.m);
-    glUniform1f(glGetUniformLocation(lineProg, "uGamma"), gamma); glUniform1f(glGetUniformLocation(lineProg, "uRound"), 1.f);
-    glUniform1f(glGetUniformLocation(lineProg, "uSize"), sizePx);
+    glUseProgram(lineProg); glUniformMatrix4fv(place(lineProg, "uMvp"), 1, GL_FALSE, vp.m);
+    glUniform1f(place(lineProg, "uGamma"), gamma); glUniform1f(place(lineProg, "uRound"), 1.f);
+    glUniform1f(place(lineProg, "uSize"), sizePx);
     glBindVertexArray(lineVao); glBindBuffer(GL_ARRAY_BUFFER, lineVbo);
     glBufferData(GL_ARRAY_BUFFER, pts.size() * 4, pts.data(), GL_STREAM_DRAW);
     glDisable(GL_DEPTH_TEST); glDrawArrays(GL_POINTS, 0, (GLsizei)(pts.size() / 6)); glEnable(GL_DEPTH_TEST);
@@ -241,13 +257,13 @@ void Renderer::drawPanel(GLuint tex, bool external, const Pose& c, float w, floa
     M4 mvp = mul(vp, m);
     GLuint prog = external ? oesProg : texProg; GLenum target = external ? GL_TEXTURE_EXTERNAL_OES : GL_TEXTURE_2D;
     static const float whole[4] = {0, 0, 1, 1}; if (!uv) uv = whole;
-    glUseProgram(prog); glUniformMatrix4fv(glGetUniformLocation(prog, "uMvp"), 1, GL_FALSE, mvp.m); glUniform1i(glGetUniformLocation(prog, "uTex"), 0);
-    glUniform1f(glGetUniformLocation(prog, "uGamma"), gamma); glUniform2f(glGetUniformLocation(prog, "uSize"), w, h);
-    glUniform1f(glGetUniformLocation(prog, "uRadius"), radius); glUniform1f(glGetUniformLocation(prog, "uDim"), dim);
-    glUniform4f(glGetUniformLocation(prog, "uUv"), uv[0], uv[1], uv[2], uv[3]); glUniform1f(glGetUniformLocation(prog, "uAlpha"), alpha ? 1.f : 0.f);
+    glUseProgram(prog); glUniformMatrix4fv(place(prog, "uMvp"), 1, GL_FALSE, mvp.m); glUniform1i(place(prog, "uTex"), 0);
+    glUniform1f(place(prog, "uGamma"), gamma); glUniform2f(place(prog, "uSize"), w, h);
+    glUniform1f(place(prog, "uRadius"), radius); glUniform1f(place(prog, "uDim"), dim);
+    glUniform4f(place(prog, "uUv"), uv[0], uv[1], uv[2], uv[3]); glUniform1f(place(prog, "uAlpha"), alpha ? 1.f : 0.f);
     int nh = (int)std::min<size_t>(holes.size() / 4, 4);
-    glUniform1i(glGetUniformLocation(prog, "uHoles"), nh);
-    if (nh) glUniform4fv(glGetUniformLocation(prog, "uHole"), nh, holes.data());
+    glUniform1i(place(prog, "uHoles"), nh);
+    if (nh) glUniform4fv(place(prog, "uHole"), nh, holes.data());
     glActiveTexture(GL_TEXTURE0); glBindTexture(target, tex);
     glEnable(GL_BLEND);
     // an external image with alpha is a composited window surface: premultiplied (and so is a copy of one)
@@ -297,6 +313,7 @@ static void smoothFiltering(GLenum target) {
 
 GLuint Renderer::makeTexture(int w, int h, const void* rgba, GLuint reuse) {
     GLuint t = reuse; if (!t) glGenTextures(1, &t);
+    textures.insert(t);
     glBindTexture(GL_TEXTURE_2D, t);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     glGenerateMipmap(GL_TEXTURE_2D); smoothFiltering(GL_TEXTURE_2D);

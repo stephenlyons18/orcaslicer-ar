@@ -25,6 +25,9 @@ public:
      *  `value(name)` (0..1; the WebXR input profiles' visual responses: trigger, squeeze, thumbstick axes, buttons), if given. */
     void draw(Renderer& r, const Pose& pose, const M4& vp, V3 eye, const std::function<float(const std::string&)>& value);
 
+    /** The whole model as one surface at rest, its corners' normals made smooth: pushed out (Renderer::grow) it is a line around the model, in one draw. */
+    void drawShell(Renderer& r, const Pose& pose, const M4& vp, V3 eye);
+
     /** A skinned hand: each joint (by its WebXR name) placed at a pose (world; -Z along the bone, +Y the back of the hand);
      *  `jointPose(name, &pose)` returns false for one it has none for. */
     void drawSkinned(Renderer& r, const M4& vp, V3 eye, const std::function<bool(const std::string&, Pose*)>& jointPose, V3 color, float alpha);
@@ -43,6 +46,7 @@ private:
     M4 local(int i, const std::vector<Node>& ns) const;
     M4 world(int i, const std::vector<Node>& ns) const;
     void prepare(Renderer& r);
+    GpuMesh shell; unsigned shellVersion = 0; std::string shellOf; std::vector<float> shellV; std::vector<uint16_t> shellI;
 };
 
 }  // namespace oxr

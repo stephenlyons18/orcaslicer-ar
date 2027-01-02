@@ -7,8 +7,6 @@
 namespace oxr {
 
 static const V3 kAt{0.30f, 0.70f, 1.f}, kHeld{0.35f, 0.88f, 0.55f};      // at something; holding it. The same for hands, controllers, rays, buttons and the bed
-/** How much of half the picture's width 1 m at 1 m takes. */
-static float vpScale(const M4& vp) { return std::sqrt(vp.m[0] * vp.m[0] + vp.m[4] * vp.m[4] + vp.m[8] * vp.m[8]); }
 static V3 forward(const Pose& p) { return rotate(p.rot, V3{0, 0, -1}); }
 static Pose unscaled(const Pose& p) { return Pose{p.pos, p.rot, 1}; }
 static const float kTrueScale = 0.001f;              // scene mm -> world m
@@ -143,7 +141,7 @@ bool Interaction::atBar(V3 p) const {
 }
 void Interaction::drawBar(Renderer& r, const M4& vp) {
     const bool hot = barHot || windowHold.on; GLuint& tex = barTex[hot];
-    if (!tex || !glIsTexture(tex)) {
+    if (!r.alive(tex)) {
         const int W = (int)(barWidth() * 1400), H = (int)(kBarH * 1400); Canvas c(W, H);
         if (hot) c.rect(0, 0, W, H, 42, 111, 201, H / 2.f); else c.rect(0, 0, W, H, 40, 46, 54, H / 2.f);
         const std::string t = "HOLD HERE TO MOVE THE WINDOW"; const int tw = Canvas::textWidth(t, 2), x = (W - tw) / 2; c.text(x, (H - 32) / 2, t, 2, 225, 230, 236);
@@ -571,7 +569,7 @@ void Interaction::render(Renderer& r, const M4& vp, V3 eye) {
         // The texture depends only on how many cells reach the rim (and the rim's highlight), so zooming reuses a few.
         float R = plateRadius(), g = plateGrid(); int cells = (int)std::lround(R / g);
         int key = cells; GLuint& plateTex = plateTexs[key];
-        if (!plateTex || !glIsTexture(plateTex)) {
+        if (!r.alive(plateTex)) {
             const int N = 512; Canvas c(N, N); float band = std::max(0.1f * cells, 0.6f), px = 2.f * cells / N;   // in cells
             for (int y = 0; y < N; ++y) for (int x = 0; x < N; ++x) {
                 float mx = (x + 0.5f) * px - cells, my = cells - (y + 0.5f) * px, rr = std::hypot(mx, my);
@@ -679,7 +677,7 @@ void Interaction::render(Renderer& r, const M4& vp, V3 eye) {
         // the badge: "BED 1:1   [PASSTHROUGH] [VOLUME] [-] [REAL SIZE] [+] [EDIT IN WINDOW]"
         const std::string ratio = scaleText(); const bool real = realSize();
         std::string key = ratio + "|" + std::to_string(badgeHot) + (level() ? "" : "F") + (hintsOn ? "H" : "h") + (passthroughAvailable ? passthrough ? "R" : "r" : "") + (volume ? "V" : "v") + (inWindow ? "W" : "w");
-        if (key != badgeDrawn || !badgeTex || !glIsTexture(badgeTex)) {
+        if (key != badgeDrawn || !r.alive(badgeTex)) {
             int W = (int)(kBadgeW * kBadgePx), H = (int)(kBadgeH * kBadgePx);
             Canvas c(W, H); c.rect(0, 0, W, H, 14, 17, 21);
             c.text(28, (H - 48) / 2, "BED", 3, 138, 150, 163);
@@ -698,13 +696,13 @@ void Interaction::render(Renderer& r, const M4& vp, V3 eye) {
             pill(badgeLeft(2), kBadgeBtnW[2], "VOLUME", volume, badgeHot == 2);
             pill(badgeLeft(7), kBadgeBtnW[7], "HINTS", hintsOn, badgeHot == 7); if (!level()) pill(badgeLeft(6), kBadgeBtnW[6], "FLAT", true, badgeHot == 6);
             if (onEditInWindow) pill(badgeLeft(3), kBadgeBtnW[3], inWindow ? "EDIT IN ROOM" : "EDIT IN WINDOW", true, badgeHot == 3);
-            badgeTex = r.makeTexture(W, H, c.px.data(), glIsTexture(badgeTex) ? badgeTex : 0); badgeDrawn = key;
+            badgeTex = r.makeTexture(W, H, c.px.data(), r.alive(badgeTex) ? badgeTex : 0); badgeDrawn = key;
         }
         r.drawPanel(badgeTex, false, badgePose(), kBadgeW, kBadgeH, kBadgeH / 2, vp);
     }
     if (levelShown && !inWindow && hasScene()) {
         const bool hot = badgeHot == 6; GLuint& tex = levelTex[hot];
-        if (!tex || !glIsTexture(tex)) { const int W = 400, H = 128; Canvas c(W, H); c.rect(0, 0, W, H, hot ? 58 : 42, hot ? 125 : 111, hot ? 221 : 201, H / 2); c.text((W - Canvas::textWidth("LAY FLAT", 5)) / 2, (H - 80) / 2, "LAY FLAT", 5, 255, 255, 255); tex = r.makeTexture(W, H, c.px.data()); }
+        if (!r.alive(tex)) { const int W = 400, H = 128; Canvas c(W, H); c.rect(0, 0, W, H, hot ? 58 : 42, hot ? 125 : 111, hot ? 221 : 201, H / 2); c.text((W - Canvas::textWidth("LAY FLAT", 5)) / 2, (H - 80) / 2, "LAY FLAT", 5, 255, 255, 255); tex = r.makeTexture(W, H, c.px.data()); }
         r.drawPanel(tex, false, levelAt, kLevelW, kLevelH, kLevelH / 2, vp);
     }
     if (cardTex && last[0].active) {                                   // info card floats above the left hand, facing it
@@ -771,7 +769,7 @@ void Interaction::drawRays(Renderer& r, const M4& vp, bool windows) {
 
 /** The windows as depth, and bit 1 of the stencil where they are: what is drawn over them afterwards stays within them. */
 void Interaction::windowsDepth(Renderer& r, const M4& vp) {
-    if (!plainTex || !glIsTexture(plainTex)) { const unsigned char px[4] = {255, 255, 255, 255}; plainTex = r.makeTexture(1, 1, px); }
+    if (!r.alive(plainTex)) { const unsigned char px[4] = {255, 255, 255, 255}; plainTex = r.makeTexture(1, 1, px); }
     glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); glDepthMask(GL_TRUE); glStencilMask(0xFF); glClearStencil(0); glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE); glEnable(GL_STENCIL_TEST); glStencilFunc(GL_ALWAYS, 1, 1); glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
     const auto at = [&](const Pose& p, float w, float h) { r.drawPanel(plainTex, false, p, w, h, 0, vp); glEnable(GL_DEPTH_TEST); };
@@ -787,16 +785,29 @@ void Interaction::windowsDepth(Renderer& r, const M4& vp) {
 void Interaction::drawHands(Renderer& r, const M4& vp, V3 eye, bool windows) {
     if (!windows) { glStencilMask(0xFF); glClearStencil(0); glClear(GL_STENCIL_BUFFER_BIT); }
     const bool room = passthroughAvailable && passthrough;
+    // over the windows only a hand that is seen near one
+    const auto byWindow = [&](V3 p) {
+        const Pose look{eye, lookRot(norm(p - eye)), 1}; const auto on = [&](const Pose& q, float w, float ht) { float t, u, v; const V3 l = rotate(conj(q.rot), p - q.pos); return rectRay(look, q, w + 0.5f, ht + 0.5f, &t, &u, &v, false) || (std::fabs(l.z) < 0.25f && std::fabs(l.x) < w / 2 + 0.25f && std::fabs(l.y) < ht / 2 + 0.25f); };
+        if (keyboard.visible && on(keyboardPose(), keyboard.w, keyboard.h)) return true;
+        if (!panel.visible) return false;
+        if (panel.sheets.empty()) return on(panel.pose, panel.width, panel.height);
+        for (const Sheet& s : panel.sheets) if (on(sheetPose(s), s.w / s.pxPerM, s.h / s.pxPerM)) return true;
+        return false;
+    };
     for (int i = 0; i < 2; ++i) {
-        const HandInput& h = last[i]; if (!h.active || (!h.hand && !showControllers)) continue;
+        const HandInput& h = last[i]; if (!h.active || (!h.hand && !showControllers) || (windows && !byWindow(h.grip.pos))) continue;
         const Doing now = hand_[i].doing; V3 color = now == Doing::Holding ? kHeld : now == Doing::At ? kAt : V3{0.95f, 0.97f, 1.f};
         if (now == Doing::At && h.hand && h.closing > 0.3f) color = lerp(kAt, kHeld, std::min(1.f, (h.closing - 0.3f) / 0.7f) * 0.7f);      // nearly a pinch
         // its shape, in whatever colours and masks are set
         const bool own = !h.hand && hasDeviceModel && hasDeviceModel(i), model = own || (!h.hand && touchModel[i]);     // (of neither: the grip whatHandsDo made)
-        if (!model) r.uploadMesh(handMesh[i], handTris[i], handVersion[i], 8);
-        const auto shape = [&](const M4& m) {
-            if (!model) { r.fadeUv = true; r.drawMesh(handMesh[i], identity(), m, eye, V3{0.86f, 0.88f, 0.92f}, 1.f, 0); r.fadeUv = false; }
-            else if (own) deviceModel(r, i, m, eye); else ctrlModel[i].draw(r, h.grip, m, eye, [&](const std::string& v) {     // its trigger, grip, stick and buttons moving as they are used
+        if (!model) {
+            if (handTris[i].empty()) continue;
+            const size_t pieces = handTris[i].size() / (8 * kLimbRings * kLimbAround); const bool fresh = !r.alive(handMesh[i]);
+            r.uploadMesh(handMesh[i], handTris[i], handVersion[i], 8); if (fresh || handMesh[i].indices != (int)pieces * (kLimbRings - 1) * kLimbAround * 6) r.uploadIndices(handMesh[i], limbTriangles(pieces));
+        }
+        const auto shape = [&] {
+            if (!model) { r.fadeUv = true; r.drawMesh(handMesh[i], identity(), vp, eye, V3{0.86f, 0.88f, 0.92f}, 1.f, 0); r.fadeUv = false; }
+            else if (own) deviceModel(r, i, vp, eye); else ctrlModel[i].draw(r, h.grip, vp, eye, [&](const std::string& v) {     // its trigger, grip, stick and buttons moving as they are used
                 if (v == "xr_standard_trigger_pressed") return h.select;
                 if (v == "xr_standard_squeeze_pressed") return h.squeeze;
                 if (v == "xr_standard_thumbstick_xaxis_pressed") return (h.stickX + 1) / 2;
@@ -806,33 +817,30 @@ void Interaction::drawHands(Renderer& r, const M4& vp, V3 eye, bool windows) {
                 return 0.f;
             });
         };
-        const float line = std::max(0.0012f, 0.0032f * len(h.grip.pos - eye)); const int in = windows ? 1 : 0;
-        // the line: a hand's surface pushed out and seen from behind, so it also runs between the fingers; a model has hard edges, where
-        // that would leave gaps: it is drawn shifted all around instead
-        const auto around = [&] {
-            if (!model) { glEnable(GL_CULL_FACE); glCullFace(GL_FRONT); r.grow = line; shape(vp); r.grow = 0; glDisable(GL_CULL_FACE); return; }
-            const float w = (float)this->eye.w, ht = (float)this->eye.h; const float px = line / std::max(0.05f, len(h.grip.pos - eye)) * vpScale(vp) * 0.5f;      // of the picture's width
-            for (int k = 0; k < 8; ++k) { const float a = k * 0.7853982f, dx = std::cos(a) * px * 2, dy = std::sin(a) * px * 2 * w / ht; M4 m = vp;
-                for (int c = 0; c < 4; ++c) { m.m[c * 4] += dx * vp.m[c * 4 + 3]; m.m[c * 4 + 1] += dy * vp.m[c * 4 + 3]; } shape(m); }
-        };
+        const float line = std::max(0.0012f, 0.0032f * len(h.grip.pos - eye)); const int in = windows ? 1 : 0, mask = 2 << i;
+        const auto shell = [&](const M4& m) { if (!model) { r.fadeUv = true; r.drawMesh(handMesh[i], identity(), m, eye, V3{1, 1, 1}, 1.f, 0); r.fadeUv = false; } else if (own) deviceShell(r, i, m, eye); else ctrlModel[i].drawShell(r, h.grip, m, eye); };
+        // the line: the surface pushed out and seen from behind, so it also runs between the fingers
+        const float away = 1 + 0.006f / std::max(len(h.grip.pos - eye), 0.1f); M4 behind = identity(); for (int k = 0; k < 3; ++k) behind.m[5 * k] = away;      // (larger about the eye: the same picture, farther off)
+        behind.m[12] = eye.x * (1 - away); behind.m[13] = eye.y * (1 - away); behind.m[14] = eye.z * (1 - away); const M4 far = mul(vp, behind);
+        const auto around = [&] { glEnable(GL_CULL_FACE); glCullFace(GL_FRONT); r.grow = line; shell(far); r.grow = 0; glDisable(GL_CULL_FACE); };
         glEnable(GL_STENCIL_TEST); glEnable(GL_DEPTH_TEST); r.flat = true;
-        glStencilMask(0xFE); glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+        glStencilMask(mask); glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
         // 1. where something hides it: only a faint line, so it is never lost
-        glDepthFunc(GL_GREATER); glDepthMask(GL_FALSE); glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE); glStencilFunc(GL_EQUAL, in | 2, 1); shape(vp);
+        glDepthFunc(GL_GREATER); glDepthMask(GL_FALSE); glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE); glStencilFunc(GL_EQUAL, in | mask, 1); shell(vp);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); glEnable(GL_BLEND); glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        r.flatColor = color; r.flatAlpha = 0.4f; glStencilFunc(GL_EQUAL, in, 3); glStencilOp(GL_KEEP, GL_KEEP, GL_INVERT); glStencilMask(2); around();
+        r.flatColor = color; r.flatAlpha = 0.4f; glStencilFunc(GL_EQUAL, in, 1 | mask); glStencilOp(GL_KEEP, GL_KEEP, GL_INVERT); around();
         // 2. its own depth, and where it is seen
-        glDepthFunc(GL_LEQUAL); glDepthMask(GL_TRUE); glStencilMask(0xFE); glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
-        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE); glStencilFunc(GL_EQUAL, in | 4, 1); shape(vp); glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        // (a model's parts move, its shell does not: its parts bring their own depth, below)
+        glDepthFunc(GL_LEQUAL); glDepthMask(GL_TRUE); glStencilMask(0); glStencilFunc(GL_EQUAL, in, 1);
+        if (!model) { glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE); shape(); glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); }
         // 3. itself. In your room you see your own hand where nothing drawn is behind it; over what is drawn a light copy of it stands in
-        r.flat = false; glStencilMask(0); glDepthMask(GL_FALSE); glStencilFunc(GL_EQUAL, in, 1);
+        r.flat = false; glDepthMask(model ? GL_TRUE : GL_FALSE);
         if (room && !windows) { r.fill = 0.55f; r.fillOverOnly = true; } else r.fill = room ? 0.6f : 1.f;
-        shape(vp); r.fill = 1; r.fillOverOnly = false;
+        shape(); r.fill = 1; r.fillOverOnly = false;
         // 4. the line around it
         r.flat = true; r.flatColor = color; r.flatAlpha = 1; glEnable(GL_BLEND); glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA); glDepthMask(GL_TRUE);
-        if (model) glStencilFunc(GL_EQUAL, in, 1 | 4); else glStencilFunc(GL_EQUAL, in, 1);
         around();
-        r.flat = false; glDisable(GL_BLEND); glDepthMask(GL_TRUE); glStencilMask(0xFE); glClear(GL_STENCIL_BUFFER_BIT); glDisable(GL_STENCIL_TEST); glStencilMask(0xFF); glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+        r.flat = false; glDisable(GL_BLEND); glDepthMask(GL_TRUE); glDisable(GL_STENCIL_TEST); glStencilMask(0xFF); glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
     }
 }
 
@@ -851,7 +859,7 @@ void Interaction::drawHints(Renderer& r, const M4& vp, V3 eye) {
             it = hintTex.emplace(text, std::make_pair(r.makeTexture(W, H, cv.px.data()), std::make_pair(W, H))).first;
         }
         const V3 p = last[i].hand ? last[i].joints[JWrist].pos : last[i].grip.pos; const float dist = std::max(len(eye - p), 0.25f);
-        const V3 z = norm(eye - p), x = norm(cross(V3{0, 1, 0}, z)), y = cross(z, x); const float k = 0.00042f * dist, w = it->second.second.first * k, h = it->second.second.second * k;
+        const V3 x = rotate(headPose.rot, V3{1, 0, 0}), y = rotate(headPose.rot, V3{0, 1, 0}), z = cross(x, y); const float k = 0.00042f * dist, w = it->second.second.first * k, h = it->second.second.second * k;
         // below the wrist and outwards: the fingers and what they reach for stay in view
         r.drawPanel(it->second.first, false, Pose{p - y * (0.05f + h / 2) + x * ((i ? 1.f : -1.f) * w * 0.3f), fromBasis(x, y, z), 1}, w, h, h * 0.12f, vp);
     }

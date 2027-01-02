@@ -32,7 +32,9 @@ static void shape() {
         HandInput h; syntheticHand(h, Pose{{0.2f, 1.2f, -0.4f}, lookRot({0.2f, -0.2f, -1}), 1}, left, pinch, fist);
         const std::vector<Limb> l = handLimbs(h); CHECK(l.size() > 20);
         for (const Limb& k : l) CHECK(k.ra > 0.003f && k.ra < 0.04f && k.rb > 0.003f && k.rb < 0.04f);
-        std::vector<float> t; limbMesh(l, h.joints[JWrist].pos, h.joints[JMiddleMeta].pos - h.joints[JWrist].pos, t); CHECK(t.size() % 24 == 0 && t.size() / 24 < 12000);
+        std::vector<float> v, t; limbMesh(l, h.joints[JWrist].pos, h.joints[JMiddleMeta].pos - h.joints[JWrist].pos, v); const std::vector<uint16_t> tri = limbTriangles(l.size());
+        CHECK(v.size() == l.size() * kLimbRings * kLimbAround * 8 && v.size() < 20000);
+        for (uint16_t i : tri) { CHECK((size_t)i * 8 < v.size()); t.insert(t.end(), v.begin() + i * 8, v.begin() + i * 8 + 8); }
         int in = 0, n = 0; float solid = 0;
         for (size_t i = 0; i < t.size(); i += 24) {                         // every side faces outwards, as its corners say
             const V3 a{t[i], t[i + 1], t[i + 2]}, b{t[i + 8], t[i + 9], t[i + 10]}, c{t[i + 16], t[i + 17], t[i + 18]}, f = cross(b - a, c - a), m{t[i + 3] + t[i + 11] + t[i + 19], t[i + 4] + t[i + 12] + t[i + 20], t[i + 5] + t[i + 13] + t[i + 21]};

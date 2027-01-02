@@ -177,7 +177,7 @@ struct ArRoom {
         const int tool = orca_ar_tool(); double lo[3], hi[3];
         if (tool == ORCA_AR_PREVIEW) { const double t = orca_ar_preview_box(lo, hi) ? meets(o, d, lo, hi) : 0; return t > 0 ? t : -1; }
         const double oo[3] = {o.x, o.y, o.z}, dd[3] = {d.x, d.y, d.z}; OrcaArAim a;
-        if (!orca_ar_aim(oo, dd, eyeDistance, eyeDistance * kPixelAngle, &a)) return -1;
+        if (!orca_ar_aim(oo, dd, eyeDistance, eyeDistance * kPixelAngle, &a)) { aimed[i] = {}; return -1; }
         aimed[i] = a; return a.distance;
     }
     /** What each hand is at is lit, an object also framed by the corners of its box; and its hint. */
@@ -698,7 +698,7 @@ struct ArRoom {
     void where() {
         static Pose said; const V3 c = apply(ia.model, v3((plateMin.x + plateMax.x) / 2, (plateMin.y + plateMax.y) / 2, 0)), x = rotate(ia.model.rot, {1, 0, 0}); const Pose now{c, ia.model.rot, ia.model.scale};
         if (!havePlate || headset.needsPlacement || ia.grabbing() || (len(now.pos - said.pos) < 5e-4f && std::fabs(now.scale / said.scale - 1) < 1e-3f && std::fabs(now.rot.x * said.rot.x + now.rot.y * said.rot.y + now.rot.z * said.rot.z + now.rot.w * said.rot.w) > 0.99999f)) return;
-        said = now; LOG("plate at %.3f %.3f %.3f, turned %.1f, scale %.4f, tilted %.1f", c.x, c.y, c.z, std::atan2(-x.z, x.x) * 57.29578f, ia.model.scale * 1000, tiltOf(ia.model.rot) * 57.29578f);
+        said = now; LOG("plate at %.3f %.3f %.3f, turned %.1f, scale %.4f tilted %.1f", c.x, c.y, c.z, std::atan2(-x.z, x.x) * 57.29578f, ia.model.scale * 1000, tiltOf(ia.model.rot) * 57.29578f);
     }
 
     // the selected objects' box once it changed and nobody holds them, for the log

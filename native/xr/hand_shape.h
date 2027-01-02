@@ -1,6 +1,8 @@
 // A hand as a surface: its tracked joints, each as thick as the headset measured it, joined like the limbs of a glove. It fits the hand it
 // was measured on, and needs no model. No GL here (tests/hand_shape_test.cpp).
 #pragma once
+#include <algorithm>
+#include <cstdint>
 #include <vector>
 #include "hands.h"
 
@@ -36,25 +38,31 @@ inline std::vector<Limb> handLimbs(const HandInput& h) {
     return out;
 }
 
-/** Triangles of the pieces: x y z nx ny nz u v for each corner; u: how opaque (the wrist fades out). */
-inline void limbMesh(const std::vector<Limb>& limbs, V3 wrist, V3 towards, std::vector<float>& out, int around = 12) {
-    out.clear(); const int caps = 3; towards = norm(towards);
+/** The surface of the pieces. Corners: x y z nx ny nz u v; u: how opaque (the wrist fades out). Triangles: three corners each, facing outwards; they
+ *  depend only on how many pieces there are. */
+constexpr int kLimbAround = 10, kLimbCaps = 2, kLimbRings = 2 * (kLimbCaps + 1);
+inline void limbMesh(const std::vector<Limb>& limbs, V3 wrist, V3 towards, std::vector<float>& out) {
+    out.clear(); out.reserve(limbs.size() * kLimbRings * kLimbAround * 8); towards = norm(towards);
+    float cs[kLimbAround], sn[kLimbAround]; for (int k = 0; k < kLimbAround; ++k) { const float a = 6.2831853f * k / kLimbAround; cs[k] = std::cos(a); sn[k] = std::sin(a); }
     for (const Limb& l : limbs) {
         const V3 d = l.b - l.a; const float n = len(d); const V3 w = n > 1e-5f ? d * (1 / n) : V3{0, 0, 1}, u = norm(cross(std::fabs(w.y) < 0.9f ? V3{0, 1, 0} : V3{1, 0, 0}, w)), v = cross(w, u);
-        // rings from one pole to the other: (sine along the piece, which end)
-        struct Ring { V3 c; float r, s; }; std::vector<Ring> rings;
-        for (int k = 0; k <= caps; ++k) { const float a = -1.5707963f + 1.5707963f * k / caps; rings.push_back({l.a + w * (std::sin(a) * l.ra), std::cos(a) * l.ra, std::sin(a)}); }
-        for (int k = 0; k <= caps; ++k) { const float a = 1.5707963f * k / caps; rings.push_back({l.b + w * (std::sin(a) * l.rb), std::cos(a) * l.rb, std::sin(a)}); }
-        const auto corner = [&](const Ring& r, int k) {
-            const float a = 6.2831853f * (k % around) / around; const V3 side = u * std::cos(a) + v * std::sin(a), p = r.c + side * r.r, nn = norm(side * std::sqrt(std::max(0.f, 1 - r.s * r.s)) + w * r.s);
-            const float solid = std::min(1.f, std::max(0.f, dot(p - wrist, towards) / 0.02f + 0.5f));
-            out.insert(out.end(), {p.x, p.y, p.z, nn.x, nn.y, nn.z, solid, 0});
-        };
-        for (size_t i = 0; i + 1 < rings.size(); ++i) for (int k = 0; k < around; ++k) {
-            if (rings[i].r > 1e-6f) { corner(rings[i], k); corner(rings[i], k + 1); corner(rings[i + 1], k); }
-            if (rings[i + 1].r > 1e-6f) { corner(rings[i], k + 1); corner(rings[i + 1], k + 1); corner(rings[i + 1], k); }
+        for (int ring = 0; ring < kLimbRings; ++ring) {                     // from one pole to the other
+            const bool end = ring > kLimbCaps; const float a = 1.5707963f * (end ? ring - kLimbCaps - 1 : ring - kLimbCaps) / kLimbCaps, s = std::sin(a), c = std::cos(a), r = end ? l.rb : l.ra; const V3 mid = (end ? l.b : l.a) + w * (s * r);
+            for (int k = 0; k < kLimbAround; ++k) {
+                const V3 side = u * cs[k] + v * sn[k], p = mid + side * (c * r), nn = side * c + w * s;
+                const float solid = std::min(1.f, std::max(0.f, dot(p - wrist, towards) / 0.02f + 0.5f));
+                out.insert(out.end(), {p.x, p.y, p.z, nn.x, nn.y, nn.z, solid, 0});
+            }
         }
     }
+}
+inline std::vector<uint16_t> limbTriangles(size_t limbs) {
+    std::vector<uint16_t> out;
+    for (size_t l = 0; l < limbs; ++l) for (int r = 0; r + 1 < kLimbRings; ++r) for (int k = 0; k < kLimbAround; ++k) {
+        const int at = int(l) * kLimbRings * kLimbAround + r * kLimbAround, j = (k + 1) % kLimbAround, a = at + k, b = at + j, c = a + kLimbAround, d = b + kLimbAround;
+        for (int i : {a, b, c, b, d, c}) out.push_back(uint16_t(i));
+    }
+    return out;
 }
 
 }  // namespace oxr
