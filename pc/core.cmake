@@ -33,5 +33,6 @@ macro(option _name _text)
         target_link_options(orcacore PRIVATE "-B${ORCA_PC_LLD}" -fuse-ld=lld)      # the core is linked with options of the NDK's linker, which links for Linux too
         # Android's jni.h takes a JNIEnv** where everybody else's takes a void**
         set_source_files_properties("${CMAKE_SOURCE_DIR}/../mobile/core/src/Host.cpp" TARGET_DIRECTORY orcacore PROPERTIES COMPILE_OPTIONS -fpermissive)
+        set_source_files_properties("${CMAKE_SOURCE_DIR}/../mobile/core/src/EditFilament.cpp" TARGET_DIRECTORY orcacore PROPERTIES COMPILE_OPTIONS "-include;${ORCA_PC}/include/wxstring_hash.h")
     endif ()
 endmacro()

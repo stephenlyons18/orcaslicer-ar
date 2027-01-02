@@ -1,4 +1,6 @@
 #include "gltf_model.h"
+#include <array>
+#include <map>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -162,8 +164,8 @@ int GltfModel::node(const std::string& name) const { for (size_t i = 0; i < node
 void GltfModel::place(int i, const Pose& p, bool seen) { if (i < 0 || i >= (int)nodes.size()) return; Node& n = nodes[i]; n.t = p.pos; n.r = p.rot; n.s = {1, 1, 1}; n.seen = seen; }
 
 void GltfModel::prepare(Renderer& r) {
-    for (auto& mesh : meshes) for (auto& p : mesh) if (!p.gpu.vao || !glIsVertexArray(p.gpu.vao)) r.uploadMesh(p.gpu, p.v, 1, 8);
-    for (auto& m : materials) if (!m.image.empty() && (!m.tex || !glIsTexture(m.tex))) m.tex = r.makeTexture(m.w, m.h, m.image.data());
+    for (auto& mesh : meshes) for (auto& p : mesh) if (!r.alive(p.gpu)) r.uploadMesh(p.gpu, p.v, 1, 8);
+    for (auto& m : materials) if (!m.image.empty() && (!r.alive(m.tex))) m.tex = r.makeTexture(m.w, m.h, m.image.data());
 }
 
 void GltfModel::draw(Renderer& r, const Pose& pose, const M4& vp, V3 eye, const std::function<float(const std::string&)>& value) {
@@ -189,6 +191,33 @@ void GltfModel::draw(Renderer& r, const Pose& pose, const M4& vp, V3 eye, const 
         M4 m = mul(root, world((int)i, ns));
         for (auto& p : meshes[ns[i].mesh]) { const Material* mt = p.material >= 0 ? &materials[p.material] : nullptr; r.drawMesh(p.gpu, m, vp, eye, mt ? mt->color : V3{1, 1, 1}, 1.f, mt ? mt->tex : 0); }
     }
+}
+
+void GltfModel::drawShell(Renderer& r, const Pose& pose, const M4& vp, V3 eye) {
+    if (!loaded()) return;
+    std::string now(nodes.size(), '0');                     // which parts are seen: another set is another surface
+    for (size_t i = 0; i < nodes.size(); ++i) { bool seen = nodes[i].mesh >= 0; for (int p = (int)i; p >= 0 && seen; p = nodes[p].parent) seen = nodes[p].seen; now[i] += seen; }
+    if (now != shellOf) {
+        shellOf = now; ++shellVersion; shellV.clear(); shellI.clear(); std::map<std::array<int, 3>, uint16_t> at;
+        for (size_t i = 0; i < nodes.size(); ++i) if (now[i] != '0') {
+            const M4 m = world((int)i, nodes);
+            for (const Prim& p : meshes[nodes[i].mesh]) for (size_t k = 0; k + 24 <= p.v.size(); k += 24) {
+                V3 q[3]; for (int c = 0; c < 3; ++c) q[c] = xform(m, V3{p.v[k + c * 8], p.v[k + c * 8 + 1], p.v[k + c * 8 + 2]}, 1);
+                V3 n = cross(q[1] - q[0], q[2] - q[0]); if (len(n) < 1e-12f) continue;
+                const V3 says = xform(m, V3{p.v[k + 3], p.v[k + 4], p.v[k + 5]}, 0); if (dot(n, says) < 0) { std::swap(q[1], q[2]); n = n * -1.f; }      // (a mirrored part)
+                if (shellV.size() / 8 > 65000) break;
+                for (const V3& c : q) {
+                    const std::array<int, 3> key{(int)std::lround(c.x * 5000), (int)std::lround(c.y * 5000), (int)std::lround(c.z * 5000)};      // 0.2 mm
+                    auto [it, fresh] = at.emplace(key, uint16_t(shellV.size() / 8)); if (fresh) shellV.insert(shellV.end(), {c.x, c.y, c.z, 0, 0, 0, 1, 0});
+                    float* s = &shellV[it->second * 8 + 3]; s[0] += n.x; s[1] += n.y; s[2] += n.z; shellI.push_back(it->second);
+                }
+            }
+        }
+        for (size_t k = 0; k < shellV.size(); k += 8) { const V3 n = norm(V3{shellV[k + 3], shellV[k + 4], shellV[k + 5]}); shellV[k + 3] = n.x; shellV[k + 4] = n.y; shellV[k + 5] = n.z; }
+    }
+    if (shellI.empty()) return;
+    const bool fresh = shell.version != shellVersion || !r.alive(shell); r.uploadMesh(shell, shellV, shellVersion, 8); if (fresh) r.uploadIndices(shell, shellI);
+    r.drawMesh(shell, fromPose(Pose{pose.pos, pose.rot, 1}), vp, eye, V3{1, 1, 1}, 1.f);
 }
 
 void GltfModel::drawSkinned(Renderer& r, const M4& vp, V3 eye, const std::function<bool(const std::string&, Pose*)>& jointPose, V3 color, float alpha) {

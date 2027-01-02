@@ -13,7 +13,9 @@ plates, comparing presets, filaments from the AMS, filament grouping), B31 (slic
 (the printer's warnings in words, transferring compared settings, selecting with a frame) and B34 (spools matched to the
 project's filaments, Create Filament, frames that take out), B30 and B36
 (skipping an object of a running print; the camera video of X1, P2S and H2) and B37 (your own
-filaments listed, edited and deleted). No print was started from the
+filaments listed, edited and deleted).
+The feedback of 2027-01-02 followed: B39 to B45 (hands with a line around them, the bed tilts, the sliced view and the tools faster,
+hints, no accidental presses, what a hand is at lit). No print was started from the
 app on a real printer. Every merge to `dev` publishes the APK as `dev-build`.
 
 ## Next steps
@@ -34,14 +36,17 @@ app on a real printer. Every merge to `dev` publishes the APK as `dev-build`.
 
 - Files: whether the headset's own file window comes back to the app after "Allow a folder" (reports say it often does not),
   and whether a computer sees `Android/media/org.orcaslicerar.app/Models`. Both work in the emulator.
-- Speed. The engine's draw compiles its shaders on the first frame (0.1 s in the simulator).
+- Speed, above all of a large sliced print: `adb logcat -s orca-ar` says each second how many frames were missed, and how many lines, triangles and draws
+  the sliced view took; it gets coarser by itself while frames are missed.
+- Whether the line around the hands sits on the real hands, and is neither too thin nor in the way.
+- The engine's draw compiles its shaders on the first frame (0.1 s in the simulator).
 - Scrolling the wizard's printer list: it is a web page, and slow in the emulator.
 - Transparency and colours of the engine's drawing over real passthrough.
 - Refresh rate above 72 Hz and foveated rendering are left out until there are measurements.
 
 ## Known gaps
 
-- The grab thresholds (objects 8 mm, 5 %, 5 degrees, 12 mm reach; the bed 6 cm reach, 15 degrees, 8 %; a fist 0.2 s; the cut plane 4 mm, 4 degrees; the brush 15 mm; the layers 15 mm, 3 mm) are guesses until someone wears it.
+- The grab thresholds (objects 8 mm, 5 %, 5 degrees, 12 mm reach; the bed 6 cm reach, turned 15 degrees, tilted 20 degrees, level within 8, resized 8 %; a touch from 12 mm in front to 6 mm; a ray 0.05 s on a button; a fist 0.2 s; the cut plane 4 mm, 4 degrees; the brush 15 mm; the layers 15 mm, 3 mm) are guesses until someone wears it.
 - The app's own keyboard (`native/ar/keyboard.h`) has Latin letters only, and no paste.
 - Controllers without a grip button hold the bed with the trigger, only by its edge.
 - After one and a half to 2.5 hours the emulator's graphics or Android's own services can stall (scenarios then fail with "does not answer"):

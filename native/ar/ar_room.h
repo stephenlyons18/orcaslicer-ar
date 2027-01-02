@@ -15,6 +15,7 @@
 #include "../engine/orca_ar.h"
 #include "../xr/xr_session.h"
 #include "grab.h"
+#include "hints.h"
 #include "keyboard.h"
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "orca-ar", __VA_ARGS__)
@@ -36,7 +37,8 @@ constexpr double kPixelAngle = 0.0012;     // size of a gizmo "pixel" as seen fr
 std::mutex gStatusLock; std::string gStatus;       // what the app is busy with, shown over the plate
 struct Tool { std::string name; float x, y, w, h; };       // a button of the window's toolbar, px on the panel
 std::mutex gToolsLock; std::vector<Tool> gTools; std::atomic<int> gToolsSeen{0};
-std::atomic<int> gMulti{0}, gKeyboard{-1};    // gMulti: "Select multiple objects" is 0 off, 1 on, 2 on and takes out
+std::mutex gControlLock; float gControl[4] = {};              // the button or field of the window that is pointed at: left, top, width, height (px)
+std::atomic<int> gMulti{0}, gKeyboard{-1}, gHints{-1};    // gMulti: "Select multiple objects" is 0 off, 1 on, 2 on and takes out
 
 struct ArRoom {
     Interaction ia; Renderer renderer; Headset headset;
@@ -47,7 +49,7 @@ struct ArRoom {
     ar::ObjectGrab hold; int holder = -1, holdObj = -1, holdInst = 0; bool holdable = false, holding = false, felt = false, sized = false;
     V3 holdPoint, holdPivot; float holdHeight = 0, takeWait = 0, pressed_s = 0; double holdSize[3] = {}, holdScale = 1;
     OrcaArLift lift{}; bool lifting = false, tookFloating = false, wasUp = false; float pole = 0, poleHand = 0; V3 takenAt;   // off the bed: what the engine says of it; at the end of a ray: how far along it (m)
-    int airObj = -1, airInst = 0; bool hanging = false, knowsTwo = false;                                           // let go in the air: it stays there
+    int airObj = -1, airInst = 0; bool hanging = false;                                           // let go in the air: it stays there
     // a tool in the hand: what the press started
     enum Work { Nothing, Painting, Cutting, Layering, Scrubbing } work = Nothing; int workHand = 0; Pose cutHand;
     double brushAt[3] = {}, brushNormal[3] = {}, brushRadius = 0; bool brushShown = false;
@@ -56,7 +58,9 @@ struct ArRoom {
     ar::Keyboard keys; GLuint keysTex = 0; int keyLit[2] = {-1, -1}; bool keyDown[2] = {}; float keyHeld[2] = {}; bool keysStale = false; float frameTime = 0;
     // the ray's press on the scene
     bool pressed = false, dragging = false, selectSent = false, framing = false; V3 pressO, pressD, frameFrom, frameTo; std::string pressHit;
-    float engineMs = 0, engineLongest = 0; int frames = 0;
+    // what each hand would take: lit, framed, and named in its hint. Kept while it presses
+    OrcaArAim aimed[2] = {}; int aimedSaid[2] = {}; ar::Hints hints; ar::Spot hinted[2] = {};
+    float engineMs = 0, engineLongest = 0; int frames = 0; float detail = 1, calmFor = 0;      // of the sliced print: stats()
 
     enum Room { Tap = 0, Menu = 1, Moved = 2, Grab = 3, Framed = 4 };   // ArActivity.onRoom
     // ---- what each system does in its own way: the app's screens hear of it
@@ -167,8 +171,70 @@ struct ArRoom {
         for (int k = 0; k < 3; ++k) { m[4 * k] = c[k].x; m[4 * k + 1] = c[k].y; m[4 * k + 2] = c[k].z; m[4 * k + 3] = 0; }
         m[12] = p.x; m[13] = p.y; m[14] = p.z; m[15] = 1;
     }
+    /** How far along a hand's ray (plate frame, mm) the first thing is that it could take or work on; < 0: nothing. While it presses, what it pressed. */
+    double meetsThing(int i, V3 o, V3 d) {
+        if (ia.freeHands[i].pinch && (pressed || holdable || work != Nothing)) return aimed[i].kind ? aimed[i].distance : -1;
+        const int tool = orca_ar_tool(); double lo[3], hi[3];
+        if (tool == ORCA_AR_PREVIEW) { const double t = orca_ar_preview_box(lo, hi) ? meets(o, d, lo, hi) : 0; return t > 0 ? t : -1; }
+        const double oo[3] = {o.x, o.y, o.z}, dd[3] = {d.x, d.y, d.z}; OrcaArAim a;
+        if (!orca_ar_aim(oo, dd, eyeDistance, eyeDistance * kPixelAngle, &a)) { aimed[i] = {}; return -1; }
+        aimed[i] = a; return a.distance;
+    }
+    /** What each hand is at is lit, an object also framed by the corners of its box; and its hint. */
+    void feedback(float dt) {
+        if (const int want = gHints.exchange(-1); want >= 0) { ia.hintsOn = want; hints.set(want); }
+        if (hints.on != ia.hintsOn) { hints.set(ia.hintsOn); LOG("hints %s", ia.hintsOn ? "on" : "off"); }
+        for (int i = 0; i < 2; ++i) {
+            OrcaArAim& a = aimed[i]; const auto& f = ia.freeHands[i]; const bool busy = f.pinch || work != Nothing;
+            ia.thingHeld[i] = f.tracked && ((holdable && (i == holder || (holding && hold.hands() == 2 && f.pinch))) || (work != Nothing && i == workHand) || (dragging && i == std::max(0, ia.viewportHand())));
+            if (!f.tracked || ia.inWindow || ia.grabs(i)) a = {};
+            if (holdable && i == holder) { const double t = a.distance; a = {}; a.kind = ORCA_AR_AT_OBJECT; a.obj = holdObj; a.inst = holdInst; a.distance = t; double lo[3], hi[3]; if (!holding && orca_ar_selection_box(lo, hi)) { std::copy(lo, lo + 3, a.box); std::copy(hi, hi + 3, a.box + 3); } }
+            orca_ar_light(i, a.kind ? &a : nullptr);
+            if (a.kind == ORCA_AR_AT_OBJECT && !holding && a.box[3] > a.box[0] && (i == 0 || aimed[0].kind != a.kind || aimed[0].obj != a.obj || aimed[0].inst != a.inst)) corners(a.box, ia.thingHeld[i] ? V3{0.35f, 0.88f, 0.55f} : V3{0.30f, 0.70f, 1.f});
+            const int said = a.kind * 1000000 + (a.obj + 1) * 1000 + (a.kind == ORCA_AR_AT_OBJECT ? a.inst : a.part) + 1;
+            if (said != aimedSaid[i] && !busy) { aimedSaid[i] = said; static const char* const what[] = {"nothing", "object", "handle", "face", "tower"}; LOG("%s hand at %s %d", i ? "right" : "left", what[a.kind], a.kind == ORCA_AR_AT_OBJECT ? a.obj : a.part); }
+            // the button it points at in the window, or of the tools at the bed
+            int s; float px, py; ia.control[i] = {};
+            if (ia.pointsAt(i, &s, &px, &py)) {
+                const auto in = [&](float x, float y, float w, float h) { if (w > 0 && px >= x && py >= y && px < x + w && py < y + h) ia.control[i] = {x, y, w, h}; };
+                for (const Tool& t : tools) if (s >= 1 && t.name != "options" && t.name != "dialog") in(t.x, t.y, t.w, t.h);
+                if (ia.control[i].w <= 0) { std::lock_guard<std::mutex> l(gControlLock); in(gControl[0], gControl[1], gControl[2], gControl[3]); }
+            }
+            const ar::Spot spot = spotOf(i), now = hints.update(i, spot, ia.doing(i) == Interaction::Doing::Holding, dt);
+            if (now != hinted[i]) { hinted[i] = now; ia.handHint[i] = ar::hintText(now, f.bare, !f.noGrip, !f.noContext); if (!ia.handHint[i].empty()) LOG("hint %s: %s", i ? "right" : "left", ia.handHint[i].substr(0, ia.handHint[i].find('\n')).c_str()); }
+            if (!busy) a = {};                             // (found again with the next frame)
+        }
+    }
+    ar::Spot spotOf(int i) const {
+        using S = ar::Spot; using At = Interaction::At; const auto& f = ia.freeHands[i]; if (!f.tracked) return S::None;
+        if (ia.grabs(i)) return ia.grabs(1 - i) ? S::None : S::BedHeld;
+        if (holding && holdable && i == holder) return hold.hands() == 2 ? S::None : pole > 0 ? S::ObjectPole : S::ObjectHeld;
+        if (ia.thingHeld[i] && !holdable && work == Nothing) return S::None;
+        switch (ia.at(i)) {
+            case At::Window: case At::Badge: return S::Window;
+            case At::Bar: return S::Bar;
+            case At::Bed: return ia.level() ? S::Bed : S::BedTilted;
+            case At::Thing: break;
+            default: return S::None;
+        }
+        switch (orca_ar_tool()) { case ORCA_AR_BRUSH: return S::Brush; case ORCA_AR_LAYERS: return S::Layers; case ORCA_AR_PREVIEW: return S::Print; default: break; }
+        switch (aimed[i].kind) {
+            case ORCA_AR_AT_HANDLE: case ORCA_AR_AT_TOWER: return aimed[i].part == ORCA_AR_CUT_PLANE && f.near ? S::CutPlane : S::Handle;
+            case ORCA_AR_AT_FACE: return S::Face;
+            case ORCA_AR_AT_OBJECT: return orca_ar_tool() > ORCA_AR_PLACING ? S::None : f.near ? S::ObjectNear : S::ObjectFar;
+            default: return S::None;
+        }
+    }
+    void corners(const double b[6], V3 c) {
+        const float mm = 0.001f / ia.model.scale; float gap = 1.5f * mm;
+        for (int n = 0; n < 3; ++n, gap += 0.35f * mm) for (int k = 0; k < 8; ++k) {
+            const V3 s{k & 1 ? 1.f : -1.f, k & 2 ? 1.f : -1.f, k & 4 ? 1.f : -1.f}, p{(float)b[k & 1 ? 3 : 0] + s.x * gap, (float)b[k & 2 ? 4 : 1] + s.y * gap, (float)b[k & 4 ? 5 : 2] + s.z * gap};
+            const float w[3] = {float(b[3] - b[0]), float(b[4] - b[1]), float(b[5] - b[2])};
+            for (int a = 0; a < 3; ++a) { const float l = std::min(w[a] * 0.3f, 14 * mm); const V3 q = p - V3{a == 0 ? s.x * l : 0, a == 1 ? s.y * l : 0, a == 2 ? s.z * l : 0}; auto& v = ia.overlay.lines; v.insert(v.end(), {p.x, p.y, p.z, q.x, q.y, q.z, c.x, c.y, c.z}); }
+        }
+    }
     /** Is the hand at something it can work on? Then that goes before what its ray points at. */
-    bool nearWork(V3 at) {
+    bool nearWork(int i, V3 at) {
         if (ia.inWindow) return false;
         const V3 p = apply(inverse(ia.model), at); const double a[3] = {p.x, p.y, p.z}, mm = 0.001 / ia.model.scale; const int tool = orca_ar_tool();
         double lo[3], hi[3];
@@ -177,16 +243,29 @@ struct ArRoom {
             for (int k = 0; k < 3; ++k) if (a[k] < lo[k] - reach || a[k] > hi[k] + reach) return false;
             return true;
         };
+        // at it: within reach of its surface, by its shape and not its box. A hand that is there already may drift a little further
+        const double more = ia.freeHands[i].near ? 1.35 : 1;
+        const auto at_ = [&](double reach) { OrcaArAim n; if (!orca_ar_near(a, reach * more * mm, &n)) return false; aimed[i] = n; return true; };
+        // at a handle of the open tool: seen behind or in front of the fingers, and not much nearer or further away than they are
+        const auto handle = [&] {
+            const V3 eye = apply(inverse(ia.model), ia.headPose.pos), to = p - eye; const double o[3] = {eye.x, eye.y, eye.z}; const V3 w = norm(to); const double d[3] = {w.x, w.y, w.z}; OrcaArAim n;
+            if (!orca_ar_aim(o, d, eyeDistance, eyeDistance * kPixelAngle, &n) || (n.kind != ORCA_AR_AT_HANDLE && n.kind != ORCA_AR_AT_FACE) || std::fabs(n.distance - len(to)) > kToolReach * more * mm) return false;
+            aimed[i] = n; return true;
+        };
         switch (tool) {
-            case ORCA_AR_NO_TOOL: return hit(touched(at));
-            case ORCA_AR_PLACING: return hit(touched(at)) || around(kToolReach * mm);
-            case ORCA_AR_CUT:     return orca_ar_cut_near(a, kReach * mm) || around(kToolReach * mm);
+            case ORCA_AR_NO_TOOL: return at_(kReach);
+            case ORCA_AR_PLACING: return handle() || at_(kReach);
+            case ORCA_AR_CUT:     if (handle()) return true;
+                                  if (orca_ar_cut_near(a, kReach * more * mm)) { aimed[i] = {}; aimed[i].kind = ORCA_AR_AT_HANDLE; aimed[i].part = ORCA_AR_CUT_PLANE; return true; }
+                                  return at_(kReach);
             case ORCA_AR_PREVIEW: {
                 if (!orca_ar_preview_box(lo, hi)) return false;
                 for (int k = 0; k < 3; ++k) if (a[k] < lo[k] - kBrushReach * mm || a[k] > hi[k] + kBrushReach * mm) return false;
                 return true;
             }
-            case ORCA_AR_BRUSH: case ORCA_AR_LAYERS: case ORCA_AR_OTHER_TOOL: return around(kBrushReach * mm);
+            case ORCA_AR_BRUSH: return at_(kBrushReach);
+            case ORCA_AR_OTHER_TOOL: return handle() || at_(kBrushReach);
+            case ORCA_AR_LAYERS: return around(kBrushReach * mm);
             default: return false;
         }
     }
@@ -292,6 +371,7 @@ struct ArRoom {
         labelsAge = 0; const int n = ia.inWindow ? 0 : orca_ar_labels(); if (n < 0) return;
         ia.overlay.names.clear();
         for (int i = 0; i < n; ++i) { double at[3]; char t[128]; if (orca_ar_label(i, at, t, sizeof t) >= 0) ia.overlay.names.push_back({v3((float)at[0], (float)at[1], (float)at[2]), t}); }
+        if (!ia.inWindow && orca_ar_preview_busy()) ia.overlay.names.push_back({v3((plateMin.x + plateMax.x) / 2, (plateMin.y + plateMax.y) / 2, plateMax.z * 0.5f), "Preparing the sliced view ..."});
         { std::lock_guard<std::mutex> l(gStatusLock); if (!gStatus.empty() && !ia.inWindow) ia.overlay.names.push_back({v3((plateMin.x + plateMax.x) / 2, (plateMin.y + plateMax.y) / 2, plateMax.z * 0.5f), gStatus}); }
         std::string all; for (auto& [p, t] : ia.overlay.names) all += (all.empty() ? "" : ", ") + t;
         if (all != workLabel) { workLabel = all; LOG("labels: %s", all.c_str()); }
@@ -299,7 +379,7 @@ struct ArRoom {
     /** The window's toolbar once more, at the edge of the bed nearest to the viewer: the same buttons, large enough for a fingertip, the
      *  options of the open tool beside them, a question or message over them. A little lower than the bed, so a hand that reaches for the bed passes above them. */
     void bench(float dt) {
-        std::vector<Sheet>& sheets = ia.panel.sheets; ia.overlay.hints.clear();
+        std::vector<Sheet>& sheets = ia.panel.sheets; ia.overlay.hints.clear(); flatButton();
         if (gToolsSeen != toolsSeen) { std::lock_guard<std::mutex> l(gToolsLock); toolsSeen = gToolsSeen; tools = gTools; toolsStill = 0; }
         if (ia.inWindow || !havePlate || tools.empty()) { if (sheets.size() > 1 && ia.pointerSheetIndex() < 1) sheets.resize(1); return; }
         static const char* const first[] = {"Add", "Add plate", "Auto orient", "Arrange all objects", "Select multiple objects", "Add instance", "Remove instance", "Split to objects", "Split to parts", "Variable layer height"};
@@ -339,6 +419,15 @@ struct ArRoom {
             for (const Tool& t : tools) { V3 p; if (!place(t, &p)) continue; std::snprintf(b, sizeof b, "; %s at %.4f %.4f %.4f", t.name.c_str(), p.x, p.y, p.z); l += b; if (++n % 12 == 0) { LOG("tools %d%s", n / 12, l.c_str()); l.clear(); } }
             LOG("tools %d%s", 0, l.c_str());
         }
+    }
+    /** The bed is tilted: the button that lays it flat again floats beside its corner nearest to the viewer, upright and facing the viewer. */
+    void flatButton() {
+        ia.levelShown = havePlate && !ia.inWindow && !ia.level() && !ia.grabbing(); if (!ia.levelShown) return;
+        const V3 head = ia.headPose.pos; float best = 1e9f; V3 at;
+        for (int k = 0; k < 4; ++k) { const V3 c = apply(ia.model, V3{k & 1 ? plateMax.x : plateMin.x, k & 2 ? plateMax.y : plateMin.y, plateMin.z}); const float d = len(c - head) - 0.1f * oxr::dot(c - head, norm(cross(rotate(ia.headPose.rot, V3{0, 0, -1}), V3{0, 1, 0}))); if (d < best) { best = d; at = c; } }
+        const V3 mid = apply(ia.model, (plateMin + plateMax) * 0.5f); V3 away = at - mid; away = len(away) > 1e-3f ? norm(away) : V3{1, 0, 0}; at = at + away * 0.09f;
+        V3 z = head - at; z = norm(z); const V3 x = norm(cross(V3{0, 1, 0}, z)); ia.levelAt = Pose{at, fromBasis(x, cross(z, x), z), 1};
+        static V3 said; if (len(at - said) > 0.01f) { said = at; LOG("flat button at %.3f %.3f %.3f", at.x, at.y, at.z); }
     }
     std::vector<Tool> tools; int toolsSeen = 0, benchSide = 0; float toolsStill = 0;
 
@@ -383,11 +472,12 @@ struct ArRoom {
 
     /** A press on an object: it may become a hold. */
     void takeUp(int hand, bool holds) {
-        holdable = holds && hit(pressHit); holding = felt = sized = lifting = wasUp = false; pole = 0; if (hand >= 0) takenAt = ia.freeHands[hand].at; poleHand = hand >= 0 ? ia.freeHands[hand].aim.pos.y : 0; holder = hand; takeWait = 0; ia.objectHeld = holdable;
+        holdable = holds && hit(pressHit); holding = felt = sized = lifting = wasUp = false; pole = 0; if (hand >= 0) takenAt = ia.freeHands[hand].at; poleHand = hand >= 0 ? rise(ia.freeHands[hand].aim.pos) : 0; holder = hand; takeWait = 0; ia.objectHeld = holdable;
         holdObj = (int)number(pressHit, "obj"); holdInst = (int)number(pressHit, "inst"); holdHeight = (float)number(pressHit, "point", 2);
         holdPoint = v3((float)number(pressHit, "point", 0), (float)number(pressHit, "point", 1), holdHeight);
         tookFloating = holdable && orca_ar_floats(holdObj, holdInst);
     }
+    float rise(V3 p) const { return oxr::dot(p, rotate(ia.model.rot, V3{0, 0, 1})); }       // m off the bed, which may be tilted
     void letGo() { holdable = holding = false; holder = -1; ia.objectHeld = false; ia.overlay.labels.clear(); }
 
     /** The hold becomes real: the object is selected (first select it, then ask again), unless a tool's handle is in front of it. */
@@ -423,8 +513,7 @@ struct ArRoom {
         else if (!lift.over) std::snprintf(b + n, sizeof b - n, "not over the bed: it keeps its place there");
         else if (air) std::snprintf(b + n, sizeof b - n, "%.0f mm over the bed", lift.height);
         else std::snprintf(b + n, sizeof b - n, "on the bed");
-        if (orca_ar_selection_box(lo, hi)) { const V3 top = apply(hold.pose(holdPivot), v3((float)(lo[0] + hi[0]) / 2, (float)(lo[1] + hi[1]) / 2, (float)(lo[2] + hi[2]) / 2)); ia.overlay.labels = {{top + v3(0, 0, len(v3((float)(hi[0] - lo[0]), (float)(hi[1] - lo[1]), (float)(hi[2] - lo[2]))) * 0.5f * s + 5), b}};
-            if (hold.hands() == 2) knowsTwo = true; else if (!knowsTwo && up) ia.overlay.labels.push_back({top - v3(0, 0, len(v3((float)(hi[0] - lo[0]), (float)(hi[1] - lo[1]), (float)(hi[2] - lo[2]))) * 0.5f * s + 12), "hold it with the other hand too: resize, turn"}); }
+        if (orca_ar_selection_box(lo, hi)) { const V3 top = apply(hold.pose(holdPivot), v3((float)(lo[0] + hi[0]) / 2, (float)(lo[1] + hi[1]) / 2, (float)(lo[2] + hi[2]) / 2)); ia.overlay.labels = {{top + v3(0, 0, len(v3((float)(hi[0] - lo[0]), (float)(hi[1] - lo[1]), (float)(hi[2] - lo[2]))) * 0.5f * s + 5), b}}; }
         if (!done) return;
         const bool stays = air && orca_ar_tool() == ORCA_AR_NO_TOOL;          // a tool works on it where it stands
         LOG("object let go: %s, %.1f mm high, scaled %.3f", !lift.whole ? "moved" : stays ? "in the air" : "on the bed", lift.height, s);
@@ -480,7 +569,9 @@ struct ArRoom {
 
     /** Every frame, after pointer(). */
     void hands(float dt) {
-        frameTime = dt; moveWork(); showBrush(); showFrame(); showLayers(); settle(); stand(dt); bench(dt);
+        frameTime = dt; moveWork(); showBrush(); showFrame(); showLayers(); settle(); stand(dt); bench(dt); move(dt); feedback(dt);
+    }
+    void move(float dt) {
         const float view = ia.model.scale * 1000; const Pose inv = inverse(ia.model); ar::GrabHand g[2];
         for (int i = 0; i < 2; ++i) {
             const Interaction::FreeHand& f = ia.freeHands[i];
@@ -491,7 +582,7 @@ struct ArRoom {
             if (i != holder || !holdable || f.near) continue;
             if (!f.tracked) { g[i].ray = pole <= 0; g[i].pole = pole > 0; g[i].point = holdPoint * view; continue; }
             // from a distance: the stick brings it nearer or further away, and a hand that rises lifts it. Then it hangs on the ray like on a pole
-            if (pole <= 0 && g[i].pinch && orca_ar_tool() <= ORCA_AR_PLACING && (pushed(f.stick) || f.aim.pos.y - poleHand > kReelUp)) { pole = std::max(0.1f, len(apply(ia.model, holdPoint) - f.aim.pos)); LOG("held on a pole of %.2f m", pole); }
+            if (pole <= 0 && g[i].pinch && orca_ar_tool() <= ORCA_AR_PLACING && (pushed(f.stick) || rise(f.aim.pos) - poleHand > kReelUp)) { pole = std::max(0.1f, len(apply(ia.model, holdPoint) - f.aim.pos)); LOG("held on a pole of %.2f m", pole); }
             if (pole > 0) {
                 if (pushed(f.stick)) pole = std::clamp(pole * std::exp(f.stick * 1.6f * dt), 0.12f, 4.f);
                 g[i].pole = true; g[i].bed = apply(inv, f.aim.pos + rotate(f.aim.rot, V3{0, 0, -pole})) * view; g[i].rot = qnorm(inv.rot * f.aim.rot); continue;
@@ -556,7 +647,7 @@ struct ArRoom {
         glBindVertexArray(0); glUseProgram(0); glActiveTexture(GL_TEXTURE0);
         glDisable(GL_CULL_FACE); glDisable(GL_STENCIL_TEST); glDisable(GL_POLYGON_OFFSET_FILL); glDisable(GL_SCISSOR_TEST); glDisable(GL_BLEND);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); glDepthMask(GL_TRUE);
-        glClear(GL_DEPTH_BUFFER_BIT);                                  // (its depth range is not ours: near and far differ)
+        // (its depth stays for the hands, which are drawn with the same range; then Interaction clears it)
     }
 
     void hook() {
@@ -568,15 +659,18 @@ struct ArRoom {
             }
             *a = plateMin; *b = plateMax; return havePlate;
         };
-        // how long the ray is drawn: to the plate. (Exact picking walks every triangle: only on a press.)
-        ia.host.hit = [this](V3 o, V3 d) {
-            if (!havePlate || ia.inWindow || std::fabs(d.z) < 1e-6f) return -1.f;
+        // what the ray meets, and how long it is drawn: to the surface of an object or a tool's handle, else to the plate
+        ia.host.hit = [this](int hand, V3 o, V3 d, bool* thing) {
+            if (!havePlate || ia.inWindow) return -1.f;
+            if (const double t = meetsThing(hand, o, d); t >= 0) { *thing = true; return (float)t; }
+            if (std::fabs(d.z) < 1e-6f) return -1.f;
             const float t = -o.z / d.z; const V3 p = o + d * t;
             return t > 0 && p.x >= plateMin.x && p.x <= plateMax.x && p.y >= plateMin.y && p.y <= plateMax.y ? t : -1.f;
         };
         ia.host.draw = [this](const M4& v, const M4&, const EyeView& e, float, float) { drawScene(v, e); };
         ia.onViewport = [this](int action, V3 o, V3 d, float) { pointer(action, o, d); };
-        ia.onNear = [this](V3 at) { return nearWork(at); };
+        ia.onNear = [this](int hand, V3 at) { return nearWork(hand, at); };
+        ia.host.depthRange = [this](float* n, float* f) { double a, b; orca_ar_depth_range(eyeDistance, &a, &b); *n = (float)a; *f = (float)b; };
         ia.gripTakes = [] { const int t = orca_ar_tool(); return t == ORCA_AR_NO_TOOL || t == ORCA_AR_PLACING; };
         ia.onHands = [this](float dt) { hands(dt); };
         ia.onKeyboard = [this](int hand, int action, float u, float v) { keyboardTouch(hand, action, u, v, frameTime); };
@@ -604,7 +698,7 @@ struct ArRoom {
     void where() {
         static Pose said; const V3 c = apply(ia.model, v3((plateMin.x + plateMax.x) / 2, (plateMin.y + plateMax.y) / 2, 0)), x = rotate(ia.model.rot, {1, 0, 0}); const Pose now{c, ia.model.rot, ia.model.scale};
         if (!havePlate || headset.needsPlacement || ia.grabbing() || (len(now.pos - said.pos) < 5e-4f && std::fabs(now.scale / said.scale - 1) < 1e-3f && std::fabs(now.rot.x * said.rot.x + now.rot.y * said.rot.y + now.rot.z * said.rot.z + now.rot.w * said.rot.w) > 0.99999f)) return;
-        said = now; LOG("plate at %.3f %.3f %.3f, turned %.1f, scale %.4f", c.x, c.y, c.z, std::atan2(-x.z, x.x) * 57.29578f, ia.model.scale * 1000);
+        said = now; LOG("plate at %.3f %.3f %.3f, turned %.1f, scale %.4f tilted %.1f", c.x, c.y, c.z, std::atan2(-x.z, x.x) * 57.29578f, ia.model.scale * 1000, tiltOf(ia.model.rot) * 57.29578f);
     }
 
     // the selected objects' box once it changed and nobody holds them, for the log
@@ -620,6 +714,14 @@ struct ArRoom {
         const float s = std::chrono::duration<float>(std::chrono::steady_clock::now() - since).count();
         if (s < 1) return;
         LOG("fps %.0f, missed %d, engine %.1f ms a frame, longest eye %.0f", headset.framesDone / s, headset.framesLate, engineMs / std::max(1, headset.framesDone), engineLongest);
+        int lines, triangles, draws;
+        if (!ia.inWindow && orca_ar_preview_cost(&lines, &triangles, &draws)) {
+            // A headset that misses frames gets the sliced print coarser until it holds them, and finer again once it has time to spare
+            const bool late = headset.framesLate > headset.framesDone / 20, calm = headset.framesLate == 0; calmFor = calm ? calmFor + s : 0;
+            if (late && detail > 0.3f) { detail = std::max(0.3f, detail * 0.8f); calmFor = -10; orca_ar_preview_detail(detail); }
+            else if (calmFor > 6 && detail < 1) { detail = std::min(1.f, detail * 1.15f); calmFor = 0; orca_ar_preview_detail(detail); }
+            LOG("sliced view: %d lines, %d triangles, %d draws for both eyes, detail %.2f", lines, triangles, draws, detail);
+        }
         headset.framesDone = headset.framesLate = 0; engineMs = engineLongest = 0; since = std::chrono::steady_clock::now();
     }
 };

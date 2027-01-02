@@ -508,6 +508,10 @@ bool Headset::frame(Interaction& ia, Renderer& r) {
         ia.passthroughAvailable = room.available;
         for (int i = 0; i < 2; ++i) ia.touchModel[i] = touchModel[i];
         if (renderModelsOn && !ia.deviceModel) ia.deviceModel = [this](Renderer& rr, int hand, const M4& vp, V3 eye) { return renderModels.draw(rr, hand, vp, eye); };
+        if (renderModelsOn && !ia.hasDeviceModel) {
+            ia.hasDeviceModel = [this](int hand) { return renderModels.has(hand); };
+            ia.deviceShell = [this](Renderer& rr, int hand, const M4& vp, V3 eye) { renderModels.drawShell(rr, hand, vp, eye); };
+        }
         if (room.layer && ia.passthrough != passthroughOn) {          // the badge switched it: run the cameras only when shown
             if (ia.passthrough) ptStart(passthrough); else ptPause(passthrough);
             passthroughOn = ia.passthrough;
@@ -563,7 +567,7 @@ bool Headset::frame(Interaction& ia, Renderer& r) {
             }
             ia.pointersSeparate = overOk && ia.uiLayers;
             if (ia.pointersSeparate) {
-                // the hands' layer: transparent, the model's depth first so a hand behind the model is hidden by it
+                // the hands' layer: transparent, what of the hands is in front of (or at) the windows
                 bool st = r.seeThrough; r.seeThrough = true;
                 for (int e = 0; e < 2; ++e) {
                     Eye& eye = over[e]; uint32_t idx = 0;
@@ -583,11 +587,7 @@ bool Headset::frame(Interaction& ia, Renderer& r) {
                     M4 proj = projectionFov(views[e].fov.angleLeft, views[e].fov.angleRight, views[e].fov.angleUp, views[e].fov.angleDown, 0.02f, 50.f);
                     M4 vp = mul(proj, viewFrom(ep));
                     r.beginView(target, 0, 0, eye.w, eye.h, true);
-                    if (!ia.scene.empty()) {
-                        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-                        r.drawScene(ia.scene, ia.model, vp, ep.pos, ElemRef{}, {}, 1.f);
-                        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-                    }
+                    ia.eye.w = eye.w; ia.eye.h = eye.h;
                     ia.renderPointers(r, vp, ep.pos);
 #ifdef __ANDROID__
                     const GLenum discard[] = {GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT}; glInvalidateFramebuffer(GL_FRAMEBUFFER, 2, discard);

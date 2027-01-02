@@ -63,9 +63,12 @@ enum PanelAction { PanelDown = 0, PanelMove = 1, PanelUp = 2, PanelHover = 3, Pa
 struct HostScene {
     bool on = false;
     std::function<bool(V3* min, V3* max)> bounds;                                   // model mm
-    std::function<float(V3 o, V3 d)> hit;                                          // mm along a model ray, < 0: nothing
+    /** mm along a model ray, < 0: nothing. `thing`: it is at something to take or work on, not only over the bed. */
+    std::function<float(int hand, V3 o, V3 d, bool* thing)> hit;
+    /** The depth range (mm) of what `draw` left in the depth buffer: hands are drawn into the same one, so what is nearer hides them. */
+    std::function<void(float* nearMm, float* farMm)> depthRange;
     /** Draw it into the eye's image (EyeView::color / depth): view (rigid: eye from model, mm) and projection, near / far
-     *  in mm. It may use a GL context of its own (sharing ours): afterwards ours is current again, the eye's depth cleared. */
+     *  in mm. Afterwards our framebuffer is bound again, with the scene's depth in it. */
     std::function<void(const M4& view, const M4& proj, const struct EyeView& eye, float nearMm, float farMm)> draw;
 };
 
@@ -108,6 +111,7 @@ public:
     /** The model moves so that its point `to` is where `from` was. */
     void recentre(V3 from, V3 to) { model.pos = model.pos + apply(model, from) - apply(model, to); }
     bool grabbing() const { return bedHold.holding(); }
+    bool grabs(int hand) const { return bedHold.holding(hand); }
     /** May a grip at one of the app's objects take hold of it, as a pinch does? (Not while a tool would use the press.) */
     std::function<bool()> gripTakes;
     float floorY = 0;            // world height of the floor (0 in stage space)
@@ -117,16 +121,22 @@ public:
     /** The controller in this hand is the one our models show; any other is drawn as its ray and a dot. */
     bool touchModel[2] = {false, false};
     /** Draws the headset's own model of what this hand holds; false: it has none now. */
-    std::function<bool(Renderer&, int hand, const M4& vp, V3 eye)> deviceModel;
+    std::function<bool(Renderer&, int hand, const M4& vp, V3 eye)> deviceModel; std::function<bool(int hand)> hasDeviceModel; std::function<void(Renderer&, int hand, const M4& vp, V3 eye)> deviceShell;
     /** "1:1", or the size of the bed in the room in percent of the real one. */
     std::string scaleText() const;
     /** Shows how high the printer can print, as an outline over its bed; the badge's VOLUME button. */
     bool volume = true;
+    /** The bed stands level. levelBed brings it back there, smoothly; the button for it is on the badge and, where `levelAt` says, at the bed. */
+    bool level() const { return tiltOf(model.rot) < 0.01f; }
+    void levelBed() { levelling = !level(); }
+    Pose levelAt; bool levelShown = false; static constexpr float kLevelW = 0.10f, kLevelH = 0.032f;
+    /** Short hints beside the hands (native/ar/hints.h says which); the badge's HINTS button asks with onHints. */
+    bool hintsOn = true; std::function<void(bool)> onHints; std::string handHint[2];
     /** The app's view is edited in its window, as on a screen, instead of in the room: nothing stands there meanwhile. The
      *  badge asks with onEditInWindow; the app sets this. */
     bool inWindow = false; std::function<void(bool)> onEditInWindow;
     /** Centre of a badge button (world), for scripted tests: 0 REAL SIZE, 1 PASSTHROUGH, 2 VOLUME, 3 EDIT IN WINDOW / ROOM,
-     *  4 smaller, 5 larger. */
+     *  4 smaller, 5 larger, 6 FLAT (while the bed is tilted), 7 HINTS. */
     V3 badgeButton(int b = 0) const;
     // ---- the app's 3D view (see the top)
     std::function<void(int action, V3 o, V3 d, float depthMm)> onViewport;   // 0 press 1 drag 2 release 3 hover 4 leave 5 cancel; model mm
@@ -134,8 +144,9 @@ public:
     ElemRef hostHover;                       // the app's preselection
     /** Hands on the app's objects (host scenes). `near`: the hand is at one (onNear said so), which then goes before
      *  whatever its ray points at behind it. `pinch`: trigger or pinch, pressed off the windows. */
-    struct FreeHand { bool tracked = false, bare = false, pinch = false, near = false, noContext = false; float stick = 0, stickX = 0; Pose aim, grip; V3 at; } freeHands[2];
-    std::function<bool(V3 at)> onNear;                        // world: is something of the app's there to take hold of?
+    struct FreeHand { bool tracked = false, bare = false, pinch = false, near = false, noContext = false, noGrip = false; float stick = 0, stickX = 0; Pose aim, grip; V3 at; } freeHands[2];
+    std::function<bool(int hand, V3 at)> onNear;              // world: is something of the app's there to take hold of?
+    bool thingHeld[2] = {false, false};                       // set by the app: this hand holds or works on one of its things
     std::function<void(float dt)> onHands;                    // every frame, after onViewport
     int viewportHand() const { return viewHand; }             // the hand whose press onViewport reports
     bool objectHeld = false;                                  // set by the app: pinching and the stick are then the object's
@@ -168,9 +179,17 @@ public:
     /** The hands, controllers and their rays. Drawn by render() unless `pointersSeparate` (the headset then draws them in a
      *  layer of their own over the UI's windows, so a finger touching a window is seen in front of it). */
     void renderPointers(Renderer& r, const M4& viewProj, V3 eye);
+    /** What a hand is doing, for the line around it and for the hints: nothing near, at something it could take or press, holding or pressing it. */
+    enum class Doing { Free, At, Holding };
+    Doing doing(int hand) const { return hand_[hand].doing; }
+    /** What it is at, the nearest first. */
+    enum class At { Nothing, Window, Bar, Badge, Keys, Bed, Thing };
+    At at(int hand) const { return hand_[hand].at; }
+    /** The button or field of the window a hand points at or touches (its rectangle, px on the panel; w 0: none), lit by a frame. */
+    struct Control { float x = 0, y = 0, w = 0, h = 0; } control[2];
     bool pointersSeparate = false;
     bool showControllers = true;
-    /** The hand / controller models (assets/models: hand-left, hand-right, touch-plus-left, touch-plus-right .glb). */
+    /** The controller models (assets/models: touch-plus-left, touch-plus-right .glb). Hands are drawn from their joints (hand_shape.h). */
     bool setModel(const std::string& name, const std::vector<uint8_t>& glb);             // false in the phone preview: its "controller" is your finger at the eye
     Pose headPose{V3{0, 1.6f, 0}, Q{}, 1};   // the viewer's head (set by the session each frame): for hand rays
     /** Reads the panel image's alpha for hit testing (call when the image changed, at most a few times a second). */
@@ -196,13 +215,19 @@ public:
     float sceneRadius() const { return len(sceneMax() - sceneMin()) * 0.5f; }
 
 private:
+    struct HandState { Doing doing = Doing::Free; At at = At::Nothing; float still = 0; int where = 0; } hand_[2];     // still: how long it has been at the same surface (where)
+    void whatHandsDo(const HandInput hands[2], const bool trig[2], const bool squeeze[2], float dt);
+    /** The hands and controllers with a line around them: in the scene (its depth decides what hides them), or over the windows. */
+    void drawHands(Renderer& r, const M4& vp, V3 eye, bool windows); void drawRays(Renderer& r, const M4& vp, bool windows);
+    void windowsDepth(Renderer& r, const M4& vp);
+    GpuMesh handMesh[2]; std::vector<float> handTris[2]; unsigned handVersion[2] = {0, 0}; GLuint plainTex = 0;
     // hands: gestures, touching windows with the index finger, pinching with both hands to zoom; their meshes
     HandGestures gest[2];
-    bool pokeTouch[2] = {false, false}; float pokeDepth[2] = {1, 1};
+    Poke poke[2]; bool levelling = false;
     bool pokeAt(V3 tip, float* depth, Pose* aim) const;
     void handInput(HandInput hands[2], float dt);
     void feel(const HandInput hands[2], int hand, float strength) { if (onHaptic && !hands[hand].hand) onHaptic(hand, strength, 0.012f); }
-    GltfModel handModel[2], ctrlModel[2];
+    GltfModel ctrlModel[2];
     BedHold bedHold; WindowHold windowHold; SteadyAim steadyAim[2]; Button gripButton[2]; V3 pinchAt[2];
     bool atBed(V3 p, bool edgeOnly = false) const;      // world. edgeOnly: not over or under its middle (controllers whose trigger also works on the objects there)
     bool bedHot = false, barHot = false;      // a hand could take it now
@@ -226,14 +251,15 @@ private:
     std::map<std::string, std::pair<GLuint, std::pair<int, int>>> labelTex;
     void modelRay(const Pose& aim, V3* o, V3* d) const;
     float depthMm(int hand, const Pose& aim) const;
-    GLuint badgeTex = 0; std::string badgeDrawn;
+    GLuint badgeTex = 0, levelTex[2] = {0, 0}; std::string badgeDrawn; std::map<std::string, std::pair<GLuint, std::pair<int, int>>> hintTex; void drawHints(Renderer& r, const M4& vp, V3 eye);
     Pose badgePose() const;
-    struct Target { bool panel = false, badge = false, bar = false, keys = false; float ku = 0, kv = 0; float t = 1e30f; float px = 0, py = 0; int sheet = -1; ElemRef elem; V3 point; };
+    struct Target { bool panel = false, badge = false, bar = false, keys = false; float ku = 0, kv = 0; float t = 1e30f; float px = 0, py = 0; int sheet = -1; bool thing = false; ElemRef elem; V3 point; };
+    bool inView(const Target& t, const Pose& aim) const; static int surfaceOf(const Target& t) { return t.panel ? 1 + t.sheet : t.badge ? 100 : t.keys ? 101 : t.bar ? 102 : 0; }
     std::map<int, GLuint> plateTexs;         // plate textures by cell count
     Pose platePose() const;
     Target target[2];
     HandInput last[2];
-    Target aimAt(const Pose& aim) const;
+    Target aimAt(const Pose& aim, int hand = 0) const;
     bool panelRay(const Pose& aim, float* t, float* px, float* py, bool clamp, int* sheet = nullptr) const;
     bool keysDown[2] = {}, keysOver[2] = {}; float keysU[2] = {}, keysV[2] = {};
     int pointerSheet = -1;                    // the sheet a touch started on (drags stay on its plane)

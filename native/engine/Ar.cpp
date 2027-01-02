@@ -145,15 +145,24 @@ AR_API int orca_ar_draw_eye(const OrcaArEye *e, int first)
     return Viewport::get().draw_eye(c, first != 0);
 }
 
+AR_API int orca_ar_preview_cost(int *lines, int *triangles, int *draws)
+{
+    if (!started() || !Viewport::get().preview() || !Preview::get().has_data()) return 0;
+    const PrintView::Cost c = PrintView::cost();
+    *lines = c.lines; *triangles = c.triangles; *draws = c.draws;
+    return 1;
+}
+AR_API void orca_ar_preview_detail(float detail) { PrintView::set_detail(detail); }
+AR_API int orca_ar_preview_busy(void) { return started() && Viewport::get().preview() && Preview::get().busy(); }
+
 AR_API void orca_ar_show_volume(int on) { Viewport::get().show_volume(on != 0); }
 
-AR_API void orca_ar_set_ray(const double origin[3], const double dir[3], double distance, double mm_per_px)
+static bool ray_camera(const double origin[3], const double dir[3], double distance, double mm_per_px, Camera &c)
 {
     const Vec3d o(origin[0], origin[1], origin[2]), f = Vec3d(dir[0], dir[1], dir[2]).normalized();
-    if (!started() || !f.allFinite() || f.squaredNorm() < 0.5 || !o.allFinite()) return;
+    if (!started() || !f.allFinite() || f.squaredNorm() < 0.5 || !o.allFinite()) return false;
     const Vec3d up = std::abs(f.z()) > 0.99 ? Vec3d(0, 1, 0) : Vec3d(0, 0, 1);
     const Vec3d s = f.cross(up).normalized(), u = s.cross(f);
-    Camera c;
     c.width = c.height = int(2 * ORCA_AR_RAY_PX);   // the ray is the middle of a small square image
     c.xr_view.block<1, 3>(0, 0) = s.transpose();
     c.xr_view.block<1, 3>(1, 0) = u.transpose();
@@ -163,8 +172,40 @@ AR_API void orca_ar_set_ray(const double origin[3], const double dir[3], double 
     const double t = std::tan(c.fov * M_PI / 360);
     c.xr_tan = Eigen::Vector4d(-t, t, t, -t);
     c.target = o + c.distance * f;
-    Viewport::get().set_camera(c);                  // the view's own camera is not used for drawing in AR
+    return true;
 }
+
+AR_API void orca_ar_set_ray(const double origin[3], const double dir[3], double distance, double mm_per_px)
+{
+    Camera c;
+    if (ray_camera(origin, dir, distance, mm_per_px, c)) Viewport::get().set_camera(c);   // the view's own camera is not used for drawing in AR
+}
+
+static int aim_out(const Viewport::Aim &a, OrcaArAim *out)
+{
+    *out = {int(a.kind), a.obj, a.inst, a.part, a.t, {}};
+    box_out(a.box, out->box, out->box + 3);
+    return out->kind;
+}
+AR_API int orca_ar_aim(const double origin[3], const double dir[3], double distance, double mm_per_px, OrcaArAim *out)
+{
+    Camera c;
+    *out = {};
+    return ray_camera(origin, dir, distance, mm_per_px, c) ? aim_out(Viewport::get().aim(c, ORCA_AR_RAY_PX, ORCA_AR_RAY_PX), out) : 0;
+}
+AR_API int orca_ar_near(const double at[3], double reach, OrcaArAim *out)
+{
+    *out = {};
+    return started() ? aim_out(Viewport::get().near(Vec3d(at[0], at[1], at[2]), reach), out) : 0;
+}
+AR_API void orca_ar_light(int hand, const OrcaArAim *what)
+{
+    if (!started()) return;
+    Viewport::Aim a;
+    if (what) { a.kind = Viewport::Aim::Kind(what->kind); a.obj = what->obj; a.inst = what->inst; a.part = what->part; }
+    Viewport::get().light(hand, a);
+}
+AR_API void orca_ar_depth_range(double distance, double *near_mm, double *far_mm) { Viewport::depth_range(std::max(1.0, distance), *near_mm, *far_mm); }
 
 AR_API int  orca_ar_pick(char *json, int cap) { return copy_out(started() ? Viewport::get().pick(ORCA_AR_RAY_PX, ORCA_AR_RAY_PX) : nlohmann::json(), json, cap); }
 AR_API int  orca_ar_drag_start(void)

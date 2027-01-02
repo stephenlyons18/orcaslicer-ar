@@ -69,7 +69,9 @@ in the normal app: the ray or a fingertip is a finger, two hands are two fingers
 | Several colours, a prime tower, a printer with two nozzles | panel, and the brush on the object | sim: sliced and exported on A1, X1 Carbon and H2D; the H2D's G-code was not compared with the desktop |
 | Several plates: slice all, export each | panel; the plate by ray | sim, once by hand |
 | An opened G-code file | shown on the plate, exported again as it is; **missing:** sending it to a printer | sim |
-| G-code preview, layer slider | native: the print stands on the plate; hold it to put its top layer there, by ray or by hand, layer by layer with the stick; the window's slider follows | sim |
+| G-code preview, layer slider | native: the print stands on the plate; hold it to put its top layer there, by ray or by hand, layer by layer with the stick; the window's slider follows. Only lines that can be seen are drawn, coarser when they are far away or the headset misses frames | sim |
+| The line around hands and controllers, what they are at lit (objects, handles, faces to lie on, the cut plane, buttons) | native, no desktop counterpart; by the shape of things, not their boxes | sim |
+| Hints beside the hands, switched off and on with HINTS | native, no desktop counterpart | sim |
 | The headset's own models of its controllers, when no camera shows the real ones | native, where the headset offers them; else our Touch models, or a dot | sim |
 | Calibration prints | panel | sim: the temperature tower, up to the temperatures in the G-code; the others no |
 | Bambu printer in the local network: find it, connect, watch it (state, stage, layer, time left, temperatures, fans, humidity, spools) | panel, the Device tab, laid out as on the desktop | sim, with a simulated printer |

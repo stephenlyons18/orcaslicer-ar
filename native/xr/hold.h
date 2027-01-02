@@ -1,13 +1,49 @@
 // Taking hold of the bed and of the window, and steady pointing with a bare hand. No OpenXR, GL or engine here, so it runs in
 // the host tests (tests/hold_test.cpp).
 //
-//   the bed     moves only while a hand that closed AT it stays closed: one hand carries it (it stays level), two hands also
-//               turn and resize it. A closed hand that arrives, or comes back into view, takes nothing.
+//   the bed     moves only while a hand that closed AT it stays closed: one hand carries it, turns it, and tilts it once the wrist has
+//               clearly tilted; two hands also resize it. Nearly level it is level. A closed hand that arrives, or comes back into
+//               view, takes nothing.
 //   the window  moves only by the bar over its top edge, held by a ray or by the hand itself
 #pragma once
 #include "xmath.h"
 
 namespace oxr {
+
+/** A fingertip (or a controller's front) touching a surface. It presses only when it was seen in front of it, went in rather than along
+ *  it, and points at it: a hand that comes from behind or from the side, wipes across or reaches past presses nothing. */
+class Poke {
+public:
+    static constexpr float kIn = 0.006f, kOut = 0.012f;      // m in front: pressed; let go again
+    static constexpr float kFront = 0.012f;                  // it must have been this far in front first
+    static constexpr float kFacing = 0.35f;                  // how much the finger points at the surface (cosine): up to 70 degrees aside
+    bool touching = false;
+    /** at: it is at the surface, `d` m in front of it (negative: behind); n: the surface's normal, towards the viewer. */
+    bool update(bool at, bool free, float d, V3 tip, V3 n, V3 finger) {
+        if (!at || !free) { touching = armed = false; return false; }
+        if (touching) { if (d > kOut) { touching = false; armed = d > kFront; from = tip; } return touching; }
+        if (d > kFront) { if (!armed || d > 0.025f) from = tip; armed = true; return false; }
+        if (armed && d < kIn) {
+            const V3 way = tip - from; const float in = -dot(way, n), along = len(way + n * in);
+            touching = in > along * 0.6f && dot(finger, n) < -kFacing; armed = false;
+        }
+        return touching;
+    }
+private:
+    bool armed = false; V3 from;
+};
+
+/** How far something's up (+Z of a model that stands upright) is from straight up, rad. */
+inline float tiltOf(Q rot) { const V3 up = rotate(rot, V3{0, 0, 1}); return std::acos(std::min(1.f, std::max(-1.f, up.y))); }
+/** The same, standing level again: the shortest way, so it keeps facing where it did. */
+inline Q levelled(Q rot) {
+    const V3 up = rotate(rot, V3{0, 0, 1}), axis = cross(up, V3{0, 1, 0}); const float a = tiltOf(rot);
+    if (a < 1e-5f) return rot;
+    return qnorm(axisAngle(len(axis) > 1e-4f ? axis : rotate(rot, V3{1, 0, 0}), a) * rot);
+}
+/** A rotation as a turn about the vertical, and what is left: a tilt about a level axis (rot = tilt * turn). */
+inline float turnOf(Q r) { return std::hypot(r.y, r.w) < 1e-4f ? 0.f : 2 * std::atan2(r.w < 0 ? -r.y : r.y, std::fabs(r.w)); }
+inline Q slerpFrom(Q r, float k) { const V3 v{r.x, r.y, r.z}; const float s = len(v), a = 2 * std::atan2(s, r.w); return s < 1e-6f ? Q{} : axisAngle(v, a * k); }
 
 inline float wrapAngle(float a) { while (a > 3.14159265f) a -= 6.2831853f; while (a < -3.14159265f) a += 6.2831853f; return a; }
 /** How far something eased follows in dt. */
@@ -24,6 +60,8 @@ public:
     static constexpr float kMoveStart = 0.012f;    // m a hand travels before the bed follows
     static constexpr float kTurnStart = 0.26f;     // rad (15 degrees) one wrist turns before the bed does; two hands: 5 degrees
     static constexpr float kTurnStart2 = 0.09f;
+    static constexpr float kTiltStart = 0.35f;     // rad (20 degrees) the hand tilts before the bed does: carrying and turning leave it level
+    static constexpr float kLevel = 0.14f;         // rad (8 degrees) from level it is level
     static constexpr float kSizeStart = 0.08f;     // two hands: 8 % before the size changes, so carrying it does not
     static constexpr float kSnap = 0.05f;          // this close to real size it is real size
     static constexpr float kLostGrace = 0.3f;      // s a hand may be out of sight before it lets go
@@ -53,11 +91,15 @@ public:
         V3 way = hand - from;
         if (!moving && len(way) > kMoveStart) { moving = true; from = from + norm(way) * kMoveStart; way = hand - from; }
         if (!moving) way = {};
-        const float a = angle(h), start_ = both ? kTurnStart2 : kTurnStart;
-        if (known && a < 10) {
-            const float d = wrapAngle(a - ang0);
-            if (!turning && std::fabs(d) > start_) { turning = true; ang0 = wrapAngle(ang0 + (d > 0 ? start_ : -start_)); }
-            if (turning) turn = wrapAngle(a - ang0);
+        const Q by = rotation(h); const float start_ = both ? kTurnStart2 : kTurnStart;
+        const float d = turnOf(by); Q lean = qnorm(by * conj(axisAngle({0, 1, 0}, d))); if (lean.w < 0) lean = {-lean.x, -lean.y, -lean.z, -lean.w};
+        if (!turning && std::fabs(wrapAngle(d - ang0)) > start_) { turning = true; ang0 = wrapAngle(ang0 + (wrapAngle(d - ang0) > 0 ? start_ : -start_)); }
+        if (turning) turn = wrapAngle(d - ang0);
+        const float leant = 2 * std::acos(std::min(1.f, lean.w));
+        if (!tilting && leant > kTiltStart) { tilting = true; tilt0 = kTiltStart; }
+        if (tilting) {          // (a hand that turned back to where it began gets all of its next tilt)
+            tilt0 = std::min(tilt0, leant);
+            tilt = slerpFrom(lean, (leant - tilt0) / std::max(leant, 1e-4f));
         }
         float size = 1;
         if (both) {
@@ -69,8 +111,9 @@ public:
                 size /= first.scale;
             }
         }
-        const Q q = axisAngle({0, 1, 0}, turn); Pose want;
-        want.rot = qnorm(q * first.rot); want.scale = first.scale * size;
+        Q q = qnorm(tilt * axisAngle({0, 1, 0}, turn)); Pose want;
+        want.rot = qnorm(q * first.rot);
+        if (tiltOf(want.rot) < (level ? kLevel * 1.3f : kLevel)) { want.rot = levelled(want.rot); q = qnorm(want.rot * conj(first.rot)); level = true; } else level = false; want.scale = first.scale * size;
         want.pos = anchor + way + rotate(q, (first.pos - anchor) * size);
         // eased: position, turn and size together, about the hand
         const float k = follow(dt, kEase);
@@ -83,6 +126,8 @@ public:
     }
     bool holding(int i) const { return held[i]; }
     bool holding() const { return held[0] || held[1]; }
+    /** It stands level (or a hand just brought it there). */
+    bool isLevel() const { return level; }
     /** Something else moved or resized the bed: go on from there. */
     void again() { fresh = true; }
     void cancel() { held[0] = held[1] = armed[0] = armed[1] = false; }
@@ -91,19 +136,26 @@ private:
     bool held[2] = {false, false}, armed[2] = {false, false}, fresh = false;
     float lost[2] = {0, 0};
     Pose first; V3 from, anchor;                 // where bed and hands were when they took hold
-    bool moving = false, turning = false, sizing = false, known = false;
-    float ang0 = 0, turn = 0, span0 = 1, size0 = 1;
+    bool moving = false, turning = false, tilting = false, sizing = false, level = true;
+    float ang0 = 0, turn = 0, tilt0 = 0, span0 = 1, size0 = 1;
+    Q tilt, grip0[2]; V3 line0;                  // how the hands were turned then, and the line between them
 
     static float dot4(Q a, Q b) { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w; }
     V3 middle(const HoldHand h[2]) const { return held[0] && held[1] ? (h[0].grip.pos + h[1].grip.pos) * 0.5f : h[held[0] ? 0 : 1].grip.pos; }
-    /** The heading of the hands' line, or of one wrist; > 10: none (upright). */
-    float angle(const HoldHand h[2]) const {
-        const V3 x = held[0] && held[1] ? h[1].grip.pos - h[0].grip.pos : rotate(h[held[0] ? 0 : 1].grip.rot, V3{0, 0, -1}) * 0.1f;
-        return std::hypot(x.x, x.z) < 0.5f * len(x) || len(x) < 0.02f ? 99.f : std::atan2(-x.z, x.x);
+    /** How the hands have turned since: one wrist; or the line between both, and about that line both wrists together. */
+    Q rotation(const HoldHand h[2]) const {
+        const int one = held[0] ? 0 : 1;
+        if (!(held[0] && held[1])) return qnorm(h[one].grip.rot * conj(grip0[one]));
+        const V3 line = norm(h[1].grip.pos - h[0].grip.pos); if (len(h[1].grip.pos - h[0].grip.pos) < 0.02f || len(line0) < 0.5f) return {};
+        const V3 axis = cross(line0, line); const float s = len(axis), c = dot(line0, line); const Q swing = s > 1e-5f ? axisAngle(axis, std::atan2(s, c)) : Q{};
+        float twist = 0;
+        for (int i = 0; i < 2; ++i) { const Q r = qnorm(conj(swing) * (h[i].grip.rot * conj(grip0[i]))); twist += wrapAngle(2 * std::atan2(dot(V3{r.x, r.y, r.z}, line0), r.w)) / 2; }
+        return qnorm(swing * axisAngle(line0, twist));
     }
     void begin(const HoldHand h[2], const Pose& model) {
-        first = model; from = anchor = middle(h); moving = turning = sizing = false; turn = 0; size0 = 1;
-        const float a = angle(h); known = a < 10; ang0 = known ? a : 0;
+        first = model; from = anchor = middle(h); moving = turning = tilting = sizing = false; turn = ang0 = tilt0 = 0; tilt = {}; size0 = 1; level = tiltOf(model.rot) < kLevel;
+        for (int i = 0; i < 2; ++i) grip0[i] = h[i].grip.rot;
+        line0 = norm(h[1].grip.pos - h[0].grip.pos);
         span0 = std::max(len(h[1].grip.pos - h[0].grip.pos), 0.05f);
     }
 };

@@ -1,0 +1,1997 @@
+diff --git a/mobile/core/src/CenterOfMass.cpp b/mobile/core/src/CenterOfMass.cpp
+index ccc10e5..2c127a5 100644
+--- a/mobile/core/src/CenterOfMass.cpp
++++ b/mobile/core/src/CenterOfMass.cpp
+@@ -85,7 +85,7 @@ public:
+         if (!is_initialized()) return;
+         GLint prog = 0;
+         glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
+-        glUniform4f(glGetUniformLocation(GLuint(prog), "uniform_color"), m_color.r(), m_color.g(), m_color.b(), m_color.a());
++        glUniform4f(orca::gl::uniform(GLuint(prog), "uniform_color"), m_color.r(), m_color.g(), m_color.b(), m_color.a());
+         glBindVertexArray(m_vao);
+         glDrawElements(GL_TRIANGLES, m_count, GL_UNSIGNED_INT, nullptr);
+         glBindVertexArray(0);
+@@ -104,7 +104,7 @@ struct GLShaderProgram
+     GLuint prog;
+     void start_using() const { glUseProgram(prog); }
+     void stop_using() const {}
+-    GLint loc(const char *n) const { return glGetUniformLocation(prog, n); }
++    GLint loc(const char *n) const { return orca::gl::uniform(prog, n); }
+     void set_uniform(const char *n, const Transform3d &m) const { Eigen::Matrix4f f = m.matrix().cast<float>(); glUniformMatrix4fv(loc(n), 1, GL_FALSE, f.data()); }
+     void set_uniform(const char *n, const Matrix3d &m) const { Eigen::Matrix3f f = m.cast<float>(); glUniformMatrix3fv(loc(n), 1, GL_FALSE, f.data()); }
+     void set_uniform(const char *n, float v) const { glUniform1f(loc(n), v); }
+diff --git a/mobile/core/src/Gizmos.cpp b/mobile/core/src/Gizmos.cpp
+index c1d56c6..75be253 100644
+--- a/mobile/core/src/Gizmos.cpp
++++ b/mobile/core/src/Gizmos.cpp
+@@ -31,6 +31,8 @@ static const ColorRGBA CONSTRAINED_COLOR = {0.5f, 0.5f, 0.5f, 1.0f};   // GLGizm
+ static const ColorRGBA FLATTEN_COLOR = {0.96f, 0.93f, 0.93f, 0.5f};
+ static const ColorRGBA FLATTEN_HOVER_COLOR = {1.0f, 1.0f, 1.0f, 0.75f};
+ 
++static const ColorRGBA LIT_COLOR = {0.45f, 0.78f, 1.0f, 1.0f};   // AR: what a hand or a ray would take
++
+ static const double MOVE_SPACE = 20.;                 // GLGizmoMove3D::on_render: space_size = 20 * INV_ZOOM
+ static const double ROTATE_OFFSET = 5.;               // GLGizmoRotate::Offset
+ static const unsigned ROTATE_SCALE_STEPS = 72;        // ScaleStepsCount
+@@ -283,14 +285,13 @@ void Gizmos::render(const std::vector<RenderVolume> &vols, unsigned revision, co
+         glEnable(GL_DEPTH_TEST);
+         glEnable(GL_BLEND);
+         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+-        Eigen::Matrix4f mvp = dr.vp * m_planes_matrix.matrix().cast<float>();
+-        for (size_t i = 0; i < m_planes.size(); ++i) {
+-            std::vector<float> xyz;
+-            const auto &o = m_planes[i].outline;
+-            for (size_t k = 1; k + 1 < o.size(); ++k)
+-                for (const Vec3d *p : {&o[0], &o[k], &o[k + 1]}) xyz.insert(xyz.end(), {float(p->x()), float(p->y()), float(p->z())});
+-            gl_draw_flat(xyz, GL_TRIANGLES, mvp, int(i) == m_pressed_plane ? FLATTEN_HOVER_COLOR : FLATTEN_COLOR);
+-        }
++        const Eigen::Matrix4f mvp = dr.vp * m_planes_matrix.matrix().cast<float>();
++        // the pressed or pointed at ones first: the others leave them as they are (the depth test)
++        for (int i : {m_pressed_plane, m_lit_plane[0], m_lit_plane[1]})
++            if (i >= 0 && i + 1 < int(m_planes_first.size()))
++                gl_draw_kept(m_planes_vbo, m_planes_made, m_planes_version, m_planes_xyz, m_planes_first[i], m_planes_first[i + 1] - m_planes_first[i], mvp,
++                             i == m_pressed_plane ? FLATTEN_HOVER_COLOR : ColorRGBA(0.35f, 0.72f, 1.f, 0.9f));
++        gl_draw_kept(m_planes_vbo, m_planes_made, m_planes_version, m_planes_xyz, 0, int(m_planes_xyz.size() / 3), mvp, FLATTEN_COLOR);
+         glDisable(GL_BLEND);
+         return;
+     }
+@@ -310,7 +311,7 @@ void Gizmos::render(const std::vector<RenderVolume> &vols, unsigned revision, co
+         const double r = 1.5 * m_cut.radius;
+         if (!plate || plate_r != r) { plate = std::make_shared<const TriangleMesh>(its_make_frustum_dowel(r, 0.02 * 32 * iz, 4)); plate_r = r; }
+         // CUT_PLANE_DEF_COLOR, CUT_PLANE_ERR_COLOR when the groove is invalid
+-        const ColorRGBA cp_clr = m_cut.valid_groove ? ColorRGBA(0.9f, 0.9f, 0.9f, 0.5f) : ColorRGBA(1.0f, 0.8f, 0.8f, 0.5f);
++        const ColorRGBA cp_clr = lit(CUT_PLANE) && m_cut.valid_groove ? ColorRGBA(0.45f, 0.75f, 1.f, 0.6f) : m_cut.valid_groove ? ColorRGBA(0.9f, 0.9f, 0.9f, 0.5f) : ColorRGBA(1.0f, 0.8f, 0.8f, 0.5f);
+         // PartSelection::render: while editing connectors only the side facing away from the camera
+         if (!m_cut_parts.empty()) {
+             const Vec3d normal = (m_cut.rotation.linear() * Vec3d::UnitZ()).normalized();
+@@ -330,14 +331,8 @@ void Gizmos::render(const std::vector<RenderVolume> &vols, unsigned revision, co
+         if (m_cut_edit.editing) {
+             // ObjectClipper::render_cut: the section of the model parts, MeshClipper cap colour
+             {
+-                const Transform3d from_plane = m_cut_edit.to_plane.inverse();
+-                std::vector<Vec3d> tris;
+-                for (const Vec2f &v : triangulate_expolygons_2f(m_cut_edit.section, true))
+-                    tris.push_back(from_plane * Vec3d(v.x(), v.y(), 0.02));   // a hair above the plane
+-                std::vector<float> xyz;
+-                for (const Vec3d &v : tris) xyz.insert(xyz.end(), {float(v.x()), float(v.y()), float(v.z())});
+                 glDisable(GL_CULL_FACE);
+-                gl_draw_flat(xyz, GL_TRIANGLES, dr.vp, ColorRGBA(0.8f, 0.3f, 0.0f, 1.0f));
++                gl_draw_kept(m_section_vbo, m_section_made, m_section_version, m_cut_section, 0, int(m_cut_section.size() / 3), dr.vp, ColorRGBA(0.8f, 0.3f, 0.0f, 1.0f));
+             }
+             // GLGizmoCut3D::render_connectors: on the cut plane, plugs yellow, dowels dark yellow, selected gray
+             glEnable(GL_DEPTH_TEST);
+@@ -346,7 +341,9 @@ void Gizmos::render(const std::vector<RenderVolume> &vols, unsigned revision, co
+                 const bool sel = i < m_cut_edit.selected.size() && m_cut_edit.selected[i];
+                 ColorRGBA col = c.attribs.type == CutConnectorType::Dowel ? (sel ? ColorRGBA::DARK_GRAY() : ColorRGBA::DARK_YELLOW())
+                                                                           : (sel ? ColorRGBA::GRAY() : ColorRGBA::YELLOW());
+-                auto mesh = std::make_shared<const TriangleMesh>(cut_connector_mesh(c.attribs, m_cut_edit.snap_space, m_cut_edit.snap_bulge));
++                if (i >= m_cut_meshes.size()) break;
++                const std::shared_ptr<const TriangleMesh> &mesh = m_cut_meshes[i];
++                if (lit(4 + int(i))) col = ColorRGBA(0.45f, 0.75f, 1.f, 1.f);
+                 Vec3d pos = c.pos + m_cut_edit.offset;
+                 float height = c.height;
+                 if (c.attribs.type == CutConnectorType::Dowel && c.attribs.style == CutConnectorStyle::Prism) {
+@@ -372,16 +369,16 @@ void Gizmos::render(const std::vector<RenderVolume> &vols, unsigned revision, co
+             dr.lines({to_world(Vec3d::Zero()), to_world(len * Vec3d::UnitZ())}, ColorRGBA::YELLOW());
+             static std::shared_ptr<const TriangleMesh> sphere = std::make_shared<const TriangleMesh>(its_make_sphere(1.0, PI / 12.0));
+             dr.mesh(sphere, base * Geometry::translation_transform(len * Vec3d::UnitZ()) * Geometry::scale_transform(size),
+-                    g == 0 ? ColorRGBA::YELLOW() : ColorRGBA::GRAY());
++                    g == 0 ? ColorRGBA::YELLOW() : lit(0) ? LIT_COLOR : ColorRGBA::GRAY());
+         }
+         const Vec3d cone_scale(0.75 * size, 0.75 * size, 1.8 * size);
+         if (g < 0 || g == 1) {   // X: rotation around the plane's X axis
+-            dr.mesh(cone_mesh(), base * Geometry::translation_transform(Vec3d(0, 1.25 * size, len)) * Geometry::rotation_transform(-0.5 * PI * Vec3d::UnitX()) * Geometry::scale_transform(cone_scale), ColorRGBA::X());
+-            dr.mesh(cone_mesh(), base * Geometry::translation_transform(Vec3d(0, -1.25 * size, len)) * Geometry::rotation_transform(0.5 * PI * Vec3d::UnitX()) * Geometry::scale_transform(cone_scale), ColorRGBA::X());
++            dr.mesh(cone_mesh(), base * Geometry::translation_transform(Vec3d(0, 1.25 * size, len)) * Geometry::rotation_transform(-0.5 * PI * Vec3d::UnitX()) * Geometry::scale_transform(cone_scale), lit(1) ? LIT_COLOR : ColorRGBA::X());
++            dr.mesh(cone_mesh(), base * Geometry::translation_transform(Vec3d(0, -1.25 * size, len)) * Geometry::rotation_transform(0.5 * PI * Vec3d::UnitX()) * Geometry::scale_transform(cone_scale), lit(1) ? LIT_COLOR : ColorRGBA::X());
+         }
+         if (g < 0 || g == 2) {   // Y
+-            dr.mesh(cone_mesh(), base * Geometry::translation_transform(Vec3d(1.25 * size, 0, len)) * Geometry::rotation_transform(0.5 * PI * Vec3d::UnitY()) * Geometry::scale_transform(cone_scale), ColorRGBA::Y());
+-            dr.mesh(cone_mesh(), base * Geometry::translation_transform(Vec3d(-1.25 * size, 0, len)) * Geometry::rotation_transform(-0.5 * PI * Vec3d::UnitY()) * Geometry::scale_transform(cone_scale), ColorRGBA::Y());
++            dr.mesh(cone_mesh(), base * Geometry::translation_transform(Vec3d(1.25 * size, 0, len)) * Geometry::rotation_transform(0.5 * PI * Vec3d::UnitY()) * Geometry::scale_transform(cone_scale), lit(2) ? LIT_COLOR : ColorRGBA::Y());
++            dr.mesh(cone_mesh(), base * Geometry::translation_transform(Vec3d(-1.25 * size, 0, len)) * Geometry::rotation_transform(-0.5 * PI * Vec3d::UnitY()) * Geometry::scale_transform(cone_scale), lit(2) ? LIT_COLOR : ColorRGBA::Y());
+         }
+         if (g == 1 || g == 2) {
+             const ColorRGBA axis_clr = g == 1 ? ColorRGBA::X() : ColorRGBA::Y();
+@@ -435,7 +432,7 @@ void Gizmos::render(const std::vector<RenderVolume> &vols, unsigned revision, co
+             dr.lines({c, g}, AXES_COLOR[i]);
+             static const Vec3d angles[3] = {{0, 0.5 * PI, 0}, {-0.5 * PI, 0, 0}, {0, 0, 0}};
+             Transform3d m = Geometry::assemble_transform(g, angles[i], Vec3d(0.75 * ext, 0.75 * ext, 2.0 * ext));
+-            dr.mesh(cone_mesh(), m, dragging ? AXES_HOVER_COLOR[i] : AXES_COLOR[i]);
++            dr.mesh(cone_mesh(), lit(i) && !dragging ? m * Geometry::scale_transform(1.3) : m, dragging ? AXES_HOVER_COLOR[i] : lit(i) ? LIT_COLOR : AXES_COLOR[i]);
+         }
+     } else if (m_active == "rotate") {
+         // GLGizmoRotate3D::on_render: the three circles; while dragging only the dragged one, with its scale
+@@ -444,7 +441,7 @@ void Gizmos::render(const std::vector<RenderVolume> &vols, unsigned revision, co
+             if (dragging && m_drag.grabber != i) continue;
+             Vec3d u, v, n;
+             rotate_basis(i, u, v, n);
+-            render_rotate_ring(dr, box.center, u, v, n, R, AXES_COLOR[i], AXES_HOVER_COLOR[i], dragging, 0, m_drag.value, grabber, ext);
++            render_rotate_ring(dr, box.center, u, v, n, R, lit(i) && !dragging ? LIT_COLOR : AXES_COLOR[i], AXES_HOVER_COLOR[i], dragging, 0, m_drag.value, grabber, ext);
+         }
+     } else if (m_active == "scale") {
+         // GLGizmoScale3D::update_grabbers_data / on_render: the bottom rectangle, axis and corner grabbers
+@@ -460,7 +457,8 @@ void Gizmos::render(const std::vector<RenderVolume> &vols, unsigned revision, co
+             bool hover = dragging && m_drag.grabber == i;
+             ColorRGBA col = i < 6 ? (hover ? AXES_HOVER_COLOR[i / 2] : AXES_COLOR[i / 2]) : (hover ? GRABBER_UNIFORM_HOVER_COL : GRABBER_UNIFORM_COL);
+             if (i == constrained) col = CONSTRAINED_COLOR;
+-            dr.mesh(cube_mesh(), Geometry::translation_transform(pts[i]) * Geometry::scale_transform(grabber), col);
++            const bool on = lit(i) && !dragging;
++            dr.mesh(cube_mesh(), Geometry::translation_transform(pts[i]) * Geometry::scale_transform(on ? 1.3 * grabber : grabber), on ? LIT_COLOR : col);
+         }
+     }
+ }
+@@ -521,6 +519,27 @@ static double ray_along(const Camera &cam, const Vec3d &o, const Vec3d &d, const
+ bool Gizmos::drag_start(const std::vector<RenderVolume> &vols, unsigned revision, const Camera &cam, double px, double py)
+ {
+     std::lock_guard<std::mutex> l(m_mutex);
++    return take_grabber(vols, revision, cam, px, py);
++}
++
++int Gizmos::grabber_at(const std::vector<RenderVolume> &vols, unsigned revision, const Camera &cam, double px, double py, Vec3d &at)
++{
++    std::lock_guard<std::mutex> l(m_mutex);
++    if (m_active.empty() || m_active == "flatten" || m_cut_line_mode || m_drag.grabber >= 0) return -1;
++    const Drag keep = m_drag;
++    const std::vector<bool> selected = m_cut_edit.selected;
++    int g = -1;
++    if (take_grabber(vols, revision, cam, px, py)) {
++        g  = m_drag.grabber == 4 && m_active == "cut" ? 4 + int(m_drag.value) : m_drag.grabber;   // (a connector: 4 and its number)
++        at = m_drag.grabber == 4 && m_active == "cut" ? Vec3d(m_drag.start_pos + m_cut_edit.offset) : m_drag.start_pos;
++    }
++    m_drag = keep;
++    m_cut_edit.selected = selected;
++    return g;
++}
++
++bool Gizmos::take_grabber(const std::vector<RenderVolume> &vols, unsigned revision, const Camera &cam, double px, double py)
++{
+     if (m_active == "cut" && m_cut.valid && m_cut_edit.editing) {
+         // GLGizmoCut3D: a connector under the finger is dragged over the cut plane (on_dragging, m_connectors_group_id)
+         int hit = -1;
+@@ -835,8 +854,25 @@ void Gizmos::set_cut_groove(bool groove, std::shared_ptr<const TriangleMesh> mes
+ 
+ void Gizmos::set_cut_edit(CutEdit e)
+ {
++    // what is drawn of it in every frame: made here, once
++    std::vector<std::shared_ptr<const TriangleMesh>> meshes;
++    for (size_t i = 0; i < e.connectors.size(); ++i) {
++        const CutConnectorAttributes &a = e.connectors[i].attribs;
++        size_t same = 0;
++        while (same < i && !(e.connectors[same].attribs.type == a.type && e.connectors[same].attribs.style == a.style && e.connectors[same].attribs.shape == a.shape)) ++same;
++        meshes.push_back(same < i ? meshes[same] : std::make_shared<const TriangleMesh>(cut_connector_mesh(a, e.snap_space, e.snap_bulge)));
++    }
++    std::vector<float> section;
++    const Transform3d from_plane = e.to_plane.inverse();
++    for (const Vec2f &v : triangulate_expolygons_2f(e.section, true)) {
++        const Vec3d p = from_plane * Vec3d(v.x(), v.y(), 0.02);   // a hair above the plane
++        section.insert(section.end(), {float(p.x()), float(p.y()), float(p.z())});
++    }
+     std::lock_guard<std::mutex> l(m_mutex);
+-    m_cut_edit = std::move(e);
++    m_cut_edit    = std::move(e);
++    m_cut_meshes  = std::move(meshes);
++    m_cut_section = std::move(section);
++    ++m_section_version;
+ }
+ 
+ void Gizmos::set_cut_parts(int obj, std::vector<CutPart> parts)
+@@ -965,7 +1001,7 @@ bool Gizmos::color_clip(int obj, float plane[4])
+ 
+ void Gizmos::update_planes()
+ {
+-    std::lock_guard<std::mutex> l(m_mutex);
++    std::unique_lock<std::mutex> l(m_mutex);
+     if (m_active == "cut") {
+         // GLGizmoCut3D::update_bb: a new selection or a changed box puts the plane through the box centre
+         Plater &p = Plater::get();
+@@ -987,18 +1023,17 @@ void Gizmos::update_planes()
+         return;
+     }
+     if (m_active != "flatten") return;
++    l.unlock();   // (finding them takes a while for a large model: the frames go on drawing what is there)
+     Plater &p = Plater::get();
+     // GLGizmoFlatten::on_is_activable: a single full instance
+     int obj = -1, inst = 0;
+     if (p.selection.size() == 1 && p.selection.begin()->vol < 0) { obj = p.selection.begin()->obj; inst = std::max(0, p.selection.begin()->inst); }
+     const Model &m = p.model();
+-    if (obj < 0 || obj >= int(m.objects.size()) || inst >= int(m.objects[obj]->instances.size())) { m_planes.clear(); m_planes_obj = -1; return; }
++    if (obj < 0 || obj >= int(m.objects.size()) || inst >= int(m.objects[obj]->instances.size())) { l.lock(); m_planes.clear(); m_planes_xyz.clear(); m_planes_first.clear(); ++m_planes_version; m_planes_obj = -1; return; }
+     const ModelObject *mo = m.objects[obj];
+     const Transform3d inst_matrix = mo->instances[inst]->get_matrix_no_offset();
+-    m_planes_obj = obj;
+-    m_planes_inst = inst;
+-    m_planes_matrix = mo->instances[inst]->get_matrix();
+-    m_planes.clear();
++    const Transform3d matrix = mo->instances[inst]->get_matrix();
++    std::vector<Plane> found;
+     // GLGizmoFlatten::update_planes
+     std::vector<LayOnFacePlane> planes = lay_on_face_planes(*mo, inst_matrix);
+     planes.resize(std::min((int) planes.size(), 254));
+@@ -1037,8 +1072,24 @@ void Gizmos::update_planes()
+         pl.normal = plane.normal;
+         Transform3d back = inst_matrix.inverse() * plane.to_plane_frame.inverse();
+         for (const Vec3d &pt : polygon) pl.outline.push_back(back * pt);
+-        m_planes.push_back(std::move(pl));
++        found.push_back(std::move(pl));
++    }
++    std::vector<float> xyz;
++    std::vector<int>   first{0};
++    for (const Plane &pl : found) {
++        const auto &o = pl.outline;
++        for (size_t k = 1; k + 1 < o.size(); ++k)
++            for (const Vec3d *v : {&o[0], &o[k], &o[k + 1]}) xyz.insert(xyz.end(), {float(v->x()), float(v->y()), float(v->z())});
++        first.push_back(int(xyz.size() / 3));
+     }
++    l.lock();
++    m_planes_obj    = obj;
++    m_planes_inst   = inst;
++    m_planes_matrix = matrix;
++    m_planes        = std::move(found);
++    m_planes_xyz    = std::move(xyz);
++    m_planes_first  = std::move(first);
++    ++m_planes_version;
+     m_pressed_plane = -1;
+ }
+ 
+@@ -1058,21 +1109,38 @@ static bool ray_tri(const Vec3d &o, const Vec3d &d, const Vec3d &a, const Vec3d
+     return t > 0;
+ }
+ 
+-nlohmann::json Gizmos::pick_plane(const Camera &cam, double px, double py)
++int Gizmos::plane_at(const Camera &cam, double px, double py, double &dist)
+ {
+     std::lock_guard<std::mutex> l(m_mutex);
+-    if (m_active != "flatten" || m_planes.empty()) return nullptr;
++    if (m_active != "flatten" || m_planes.empty()) return -1;
+     Vec3d o, d;
+     cam.ray(px, py, o, d);
++    // in the planes' own coordinates; each is flat, so it is met once
++    const Transform3d inv = m_planes_matrix.inverse();
++    const Vec3d lo = inv * o, ld = inv.linear() * d;
+     double best = 1e30;
+     int hit = -1;
+     for (size_t i = 0; i < m_planes.size(); ++i) {
+         const auto &ol = m_planes[i].outline;
++        if (ol.size() < 3) continue;
++        const Vec3d n = (ol[ol.size() / 3] - ol[0]).cross(ol[2 * ol.size() / 3] - ol[0]);
++        const double den = ld.dot(n), far = den == 0 ? -1 : (ol[0] - lo).dot(n) / den;
++        if (std::abs(den) < 1e-9 * n.norm() || far <= 0 || far > best * (1 + 1e-9) + 1e-3) continue;
+         for (size_t k = 1; k + 1 < ol.size(); ++k) {
+             double t;
+-            if (ray_tri(o, d, m_planes_matrix * ol[0], m_planes_matrix * ol[k], m_planes_matrix * ol[k + 1], t) && t < best) { best = t; hit = int(i); }
++            if (ray_tri(lo, ld, ol[0], ol[k], ol[k + 1], t) && t < best) { best = t; hit = int(i); break; }
+         }
+     }
++    if (hit >= 0) dist = best;
++    return hit;
++}
++
++nlohmann::json Gizmos::pick_plane(const Camera &cam, double px, double py)
++{
++    double t;
++    const int hit = plane_at(cam, px, py, t);
++    std::lock_guard<std::mutex> l(m_mutex);
++    if (hit >= int(m_planes.size())) return nullptr;
+     if (hit < 0) return nullptr;
+     m_pressed_plane = hit;
+     const Vec3d &n = m_planes[hit].normal;
+diff --git a/mobile/core/src/Gizmos.hpp b/mobile/core/src/Gizmos.hpp
+index bc1f741..205a50f 100644
+--- a/mobile/core/src/Gizmos.hpp
++++ b/mobile/core/src/Gizmos.hpp
+@@ -98,6 +98,12 @@ public:
+     // the flatten planes of the selected instance, under the core lock (Viewport::snapshot)
+     void update_planes();
+ 
++    // AR, each frame: the handle a press would take (-1: none) and where it is; the plane of "Lay on face" a ray meets, and how far along it
++    int            grabber_at(const std::vector<RenderVolume> &vols, unsigned revision, const Camera &cam, double px, double py, Slic3r::Vec3d &at);
++    int            plane_at(const Camera &cam, double px, double py, double &t);
++    void           light(int hand, int grabber, int plane) { std::lock_guard<std::mutex> l(m_mutex); m_lit[hand] = grabber; m_lit_plane[hand] = plane; }
++    static constexpr int CUT_PLANE = 100;    // as a grabber to light: a hand at the cut plane itself
++
+     // UI thread
+     bool           drag_start(const std::vector<RenderVolume> &vols, unsigned revision, const Camera &cam, double px, double py);
+     void           drag_move(const Camera &cam, double px, double py);
+@@ -117,6 +123,13 @@ private:
+         Slic3r::Vec3d          center;
+         double                 sphere{0};    // Selection::get_bounding_sphere radius
+     };
++    bool   take_grabber(const std::vector<RenderVolume> &vols, unsigned revision, const Camera &cam, double px, double py);   // drag_start, with m_mutex
++    bool   lit(int grabber) const { return m_lit[0] == grabber || m_lit[1] == grabber; }
++    int    m_lit[2]{-1, -1}, m_lit_plane[2]{-1, -1};
++    std::vector<std::shared_ptr<const Slic3r::TriangleMesh>> m_cut_meshes;   // m_cut_edit's connectors and section, made when they change
++    std::vector<float> m_cut_section, m_planes_xyz;                          // and the triangles of m_planes, from m_planes_first
++    std::vector<int>   m_planes_first;
++    unsigned           m_planes_version{1}, m_planes_made{0}, m_planes_vbo{0}, m_section_version{1}, m_section_made{0}, m_section_vbo{0};
+     SelBox selection_box(const std::vector<RenderVolume> &vols, unsigned revision);
+     Slic3r::Transform3d transform_locked() const;
+ 
+diff --git a/mobile/core/src/LayersEditing.cpp b/mobile/core/src/LayersEditing.cpp
+index 7b68b40..16de611 100644
+--- a/mobile/core/src/LayersEditing.cpp
++++ b/mobile/core/src/LayersEditing.cpp
+@@ -328,7 +328,7 @@ unsigned LayersEditing::begin_volumes(const Eigen::Matrix4f &proj)
+         m_layers_texture.uploaded = true;
+     }
+     glUseProgram(prog);
+-    auto U = [prog](const char *n) { return glGetUniformLocation(prog, n); };
++    auto U = [prog](const char *n) { return orca::gl::uniform(prog, n); };
+     glUniform1f(U("z_to_texture_row"), float(m_layers_texture.cells - 1) / (float(m_layers_texture.width) * m_object_max_z));
+     glUniform1f(U("z_texture_row_to_normalized"), 1.0f / float(m_layers_texture.height));
+     glUniform1f(U("z_cursor"), m_object_max_z * cursor_z_relative());
+@@ -352,7 +352,7 @@ void LayersEditing::render_overlay()
+     GLuint prog = gl::orca_program("variable_layer_height");
+     if (!prog) return;
+     glUseProgram(prog);
+-    auto U = [prog](const char *n) { return glGetUniformLocation(prog, n); };
++    auto U = [prog](const char *n) { return orca::gl::uniform(prog, n); };
+     glUniform1f(U("z_to_texture_row"), float(m_layers_texture.cells - 1) / (float(m_layers_texture.width) * m_object_max_z));
+     glUniform1f(U("z_texture_row_to_normalized"), 1.0f / float(m_layers_texture.height));
+     glUniform1f(U("z_cursor"), m_object_max_z * cursor_z_relative());
+diff --git a/mobile/core/src/Painter.cpp b/mobile/core/src/Painter.cpp
+index 7141c05..d1ddbbc 100644
+--- a/mobile/core/src/Painter.cpp
++++ b/mobile/core/src/Painter.cpp
+@@ -635,7 +635,7 @@ void Painter::draw_shader_mesh(const std::string &key, const Eigen::Matrix4f &vi
+     }
+     glUseProgram(prog);
+     for (const auto &[name, u] : m.uniforms) {
+-        const GLint loc = glGetUniformLocation(prog, name.c_str());
++        const GLint loc = orca::gl::uniform(prog, name.c_str());
+         if (loc < 0) continue;
+         switch (u.type) {
+         case 0: glUniform1i(loc, u.i.empty() ? 0 : u.i[0]); break;
+@@ -651,13 +651,13 @@ void Painter::draw_shader_mesh(const std::string &key, const Eigen::Matrix4f &vi
+     const Eigen::Matrix4f model = part.matrix().cast<float>();
+     const Eigen::Matrix4f vm = view * model;
+     const Eigen::Matrix3f vn = view.block<3, 3>(0, 0);
+-    glUniformMatrix4fv(glGetUniformLocation(prog, "view_model_matrix"), 1, GL_FALSE, vm.data());
+-    glUniformMatrix4fv(glGetUniformLocation(prog, "projection_matrix"), 1, GL_FALSE, proj.data());
+-    glUniformMatrix3fv(glGetUniformLocation(prog, "view_normal_matrix"), 1, GL_FALSE, vn.data());
++    glUniformMatrix4fv(orca::gl::uniform(prog, "view_model_matrix"), 1, GL_FALSE, vm.data());
++    glUniformMatrix4fv(orca::gl::uniform(prog, "projection_matrix"), 1, GL_FALSE, proj.data());
++    glUniformMatrix3fv(orca::gl::uniform(prog, "view_normal_matrix"), 1, GL_FALSE, vn.data());
+     if (auto ta = m.uniforms.find("tex_anchor"); ta != m.uniforms.end()) {
+         const Eigen::Matrix4f inv = view.inverse();
+         const Vec3f eye(inv(0, 3), inv(1, 3), inv(2, 3));
+-        glUniform3f(glGetUniformLocation(prog, "eye_model_pos"), eye.x() - ta->second.f[0], eye.y() - ta->second.f[1], eye.z() - ta->second.f[2]);
++        glUniform3f(orca::gl::uniform(prog, "eye_model_pos"), eye.x() - ta->second.f[0], eye.y() - ta->second.f[1], eye.z() - ta->second.f[2]);
+     }
+     for (const auto &[unit, id] : m.textures) {
+         auto t = m_textures.find(id);
+@@ -770,7 +770,7 @@ void Painter::render(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj)
+     GLuint prog = gl::orca_program("mm_gouraud");
+     if (!prog) return;
+     glUseProgram(prog);
+-    auto U = [prog](const char *n) { return glGetUniformLocation(prog, n); };
++    auto U = [prog](const char *n) { return orca::gl::uniform(prog, n); };
+     glUniformMatrix4fv(U("projection_matrix"), 1, GL_FALSE, proj.data());
+     glUniform2f(U("z_range"), -FLT_MAX, FLT_MAX);
+     // GLGizmoPainterBase::get_clipping_plane_data: the object clipper the section view moves
+@@ -903,8 +903,8 @@ void Painter::render(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj)
+         if (GLuint flat = gl::orca_program("flat")) {
+             glUseProgram(flat);
+             const Eigen::Matrix4f vm = view * m_parts.front().matrix.matrix().cast<float>();
+-            glUniformMatrix4fv(glGetUniformLocation(flat, "view_model_matrix"), 1, GL_FALSE, vm.data());
+-            glUniformMatrix4fv(glGetUniformLocation(flat, "projection_matrix"), 1, GL_FALSE, proj.data());
++            glUniformMatrix4fv(orca::gl::uniform(flat, "view_model_matrix"), 1, GL_FALSE, vm.data());
++            glUniformMatrix4fv(orca::gl::uniform(flat, "projection_matrix"), 1, GL_FALSE, proj.data());
+             for (auto &[key, ls] : m_lines) {
+                 if (ls.dirty) {
+                     if (!ls.vao) { glGenVertexArrays(1, &ls.vao); glGenBuffers(1, &ls.vbo); }
+@@ -919,7 +919,7 @@ void Painter::render(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj)
+                 if (ls.lines.empty()) continue;
+                 const ColorRGBA c = key == "seams" ? ColorRGBA(1.0f, 0.15f, 0.15f, 1.0f) : key == "seam_hover" ? ColorRGBA(1.0f, 0.9f, 0.15f, 1.0f)
+                                   : key == "seam_anchor" ? ColorRGBA(0.2f, 1.0f, 0.4f, 1.0f) : ColorRGBA(0.2f, 0.9f, 1.0f, 0.7f);
+-                glUniform4f(glGetUniformLocation(flat, "uniform_color"), c.r(), c.g(), c.b(), c.a());
++                glUniform4f(orca::gl::uniform(flat, "uniform_color"), c.r(), c.g(), c.b(), c.a());
+                 const bool on_top = key == "seam_hover" || key == "seam_anchor" || (key == "seams" && m_seams_on_top);
+                 if (on_top) glDisable(GL_DEPTH_TEST); else glDepthFunc(GL_LEQUAL);
+                 glBindVertexArray(ls.vao);
+@@ -933,8 +933,8 @@ void Painter::render(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj)
+         if (GLuint flat = gl::orca_program("flat")) {
+             if (!m_overlay_vao) { glGenVertexArrays(1, &m_overlay_vao); glGenBuffers(1, &m_overlay_vbo); }
+             glUseProgram(flat);
+-            glUniformMatrix4fv(glGetUniformLocation(flat, "view_model_matrix"), 1, GL_FALSE, view.data());
+-            glUniformMatrix4fv(glGetUniformLocation(flat, "projection_matrix"), 1, GL_FALSE, proj.data());
++            glUniformMatrix4fv(orca::gl::uniform(flat, "view_model_matrix"), 1, GL_FALSE, view.data());
++            glUniformMatrix4fv(orca::gl::uniform(flat, "projection_matrix"), 1, GL_FALSE, proj.data());
+             glDisable(GL_DEPTH_TEST);
+             glDisable(GL_CULL_FACE);
+             glBindVertexArray(m_overlay_vao);
+@@ -943,7 +943,7 @@ void Painter::render(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj)
+             for (const OverlayPrim &p : m_overlay) {
+                 glBufferData(GL_ARRAY_BUFFER, p.points.size() * sizeof(Vec3f), p.points.data(), GL_STREAM_DRAW);
+                 glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 12, (void *) 0);
+-                glUniform4f(glGetUniformLocation(flat, "uniform_color"), p.color.r(), p.color.g(), p.color.b(), p.color.a());
++                glUniform4f(orca::gl::uniform(flat, "uniform_color"), p.color.r(), p.color.g(), p.color.b(), p.color.a());
+                 glDrawArrays(p.lines ? GL_LINES : GL_TRIANGLES, 0, GLsizei(p.points.size()));
+             }
+             glBindVertexArray(0);
+diff --git a/mobile/core/src/Preview.cpp b/mobile/core/src/Preview.cpp
+index 6f5e10b..4922da7 100644
+--- a/mobile/core/src/Preview.cpp
++++ b/mobile/core/src/Preview.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <GLES3/gl3.h>
+ #include <android/log.h>
++#include <chrono>
+ #include <cstring>
+ 
+ #include "Core.hpp"
+@@ -18,6 +19,8 @@
+ #include <boost/filesystem.hpp>
+ #include <boost/log/trivial.hpp>
+ #include <fstream>
++#include <sys/resource.h>
++#include <thread>
+ 
+ using namespace Slic3r;
+ using json = nlohmann::json;
+@@ -32,17 +35,33 @@ Preview &Preview::get()
+ 
+ void Preview::gl_created()
+ {
+-    std::lock_guard<std::mutex> l(m_mutex);
+-    m_viewer = std::make_unique<libvgcode::Viewer>();
+-    try {
+-        m_viewer->init(reinterpret_cast<const char *>(glGetString(GL_VERSION)));
+-    } catch (const std::exception &ex) {
+-        __android_log_print(ANDROID_LOG_ERROR, "orcacore", "libvgcode init: %s", ex.what());
++    m_view.gl_created();
++    std::lock_guard<std::recursive_mutex> l(m_mutex);
++    if (!m_viewer) {
++        m_viewer = std::make_unique<libvgcode::Viewer>();
++        try {
++            m_viewer->init(reinterpret_cast<const char *>(glGetString(GL_VERSION)));
++        } catch (const std::exception &ex) {
++            __android_log_print(ANDROID_LOG_ERROR, "orcacore", "libvgcode init: %s", ex.what());
++        }
++    }
++    m_reload = m_pending = true;
++}
++
++static int option_type(libvgcode::EMoveType type)   // move_type_to_option in libvgcode's Utils.hpp, without travels and wipes
++{
++    using M = libvgcode::EMoveType;
++    using O = libvgcode::EOptionType;
++    switch (type) {
++    case M::Retract: return int(O::Retractions);
++    case M::Unretract: return int(O::Unretractions);
++    case M::Seam: return int(O::Seams);
++    case M::ToolChange: return int(O::ToolChanges);
++    case M::ColorChange: return int(O::ColorChanges);
++    case M::PausePrint: return int(O::PausePrints);
++    case M::CustomGCode: return int(O::CustomGCodes);
++    default: return -1;
+     }
+-    m_loaded_id = ~0u;
+-    m_loaded_plate = -1;
+-    m_has_data = false;
+-    m_pending = true;
+ }
+ 
+ // GCodeViewer::load's m_paths_bounding_box (the extrusions of the editor)
+@@ -60,35 +79,45 @@ static BoundingBoxf3 extrusions_box(const libvgcode::Viewer &viewer)
+     return bb;
+ }
+ 
+-// GCodeViewer::load: tool colors from the filaments, color print colors, then the converted result
+-void Preview::load()
++// GCodeViewer::load: tool colors from the filaments, color print colors, then the converted result. The worker, with the engine's lock
++void Preview::load(std::unique_lock<std::recursive_mutex> &core_lock)
+ {
+     int plate = m_plate;
+     PlateSlice *ps = Slicer::get().slice(plate);
+     std::unique_lock<std::mutex> rl(Slicer::get().result_mutex, std::try_to_lock);
+-    if (!rl) m_pending = true;   // the slicer is writing a result: looked at again before the next frame, which does not wait
++    if (!rl) m_pending = true;   // the slicer is writing a result: looked at again
++    if (m_reload.exchange(false)) { m_loaded_id = ~0u; m_loaded_plate = -1; }
+     if (!rl || !ps || !ps->valid) {
+-        const bool had = m_has_data;
+-        if (m_has_data) m_viewer->reset();
+-        m_has_data = false;
+-        m_loaded_plate = plate;
+-        if (had) Host::event("preview", info());   // the legend goes with the toolpaths (GCodeViewer::reset)
++        bool had;
++        {
++            std::lock_guard<std::recursive_mutex> l(m_mutex);
++            had = m_has_data;
++            if (m_has_data) m_viewer->reset();
++            m_has_data = false;
++            m_loaded_plate = plate;
++            ++m_load;
++            ++m_version;
++        }
++        m_view.clear();
++        m_built.clear();
++        m_found.clear();
++        m_shell = ar::Shell{};
++        if (had) tell(1);   // the legend goes with the toolpaths (GCodeViewer::reset)
+         return;
+     }
+     if (m_loaded_plate == plate && m_loaded_id == ps->result_id && m_has_data) return;
++    LegendData legend;
+     std::vector<std::string> tool_colors;
+     {
+-        std::unique_lock<std::recursive_mutex> lock(Core::get().mutex);
+         if (auto *fc = Core::get().full_config().option<ConfigOptionStrings>("filament_colour")) tool_colors = fc->values;
+         // GCodeViewer::load: what the legend needs besides the viewer
+-        LegendData &d = m_legend;
+-        d.custom_gcodes.clear();
++        LegendData &d = legend;
+         auto &pcg = Plater::get().model().plates_custom_gcodes;
+         if (auto it = pcg.find(plate); it != pcg.end()) d.custom_gcodes = it->second.gcodes;   // get_curr_plate_custom_gcodes
+         d.nozzles = int(Core::get().full_config().option<ConfigOptionFloats>("nozzle_diameter")->size());
+     }
+     {
+-        LegendData &d = m_legend;
++        LegendData &d = legend;
+         const GCodeProcessorResult &r = ps->result;
+         d.stats = r.print_statistics;
+         d.diameters = r.filament_diameters;
+@@ -118,46 +147,275 @@ void Preview::load()
+     }
+     if (tool_colors.empty()) tool_colors.push_back("#FFFFFF");
+     libvgcode::GCodeInputData data = libvgcode::convert(ps->result, tool_colors, {}, *m_viewer);
++    const float z_offset = ps->result.z_offset;
++    const unsigned id = ps->result_id;
++    rl.unlock();
++    core_lock.unlock();
++    {   // nobody else touches the viewer while there is no data
++        std::lock_guard<std::recursive_mutex> l(m_mutex);
++        m_has_data = false;
++        ++m_load;
++        ++m_version;
++    }
++    m_view.clear();
++    m_built.clear();
++    m_found.clear();
++    m_shell = ar::Shell{};
+     m_viewer->reset_default_extrusion_roles_colors();
+     m_viewer->load(std::move(data));
+-    m_show_marker = false;
+-    m_z_offset = ps->result.z_offset;
+-    m_loaded_id = ps->result_id;
+-    m_loaded_plate = plate;
+-    m_has_data = true;
+-    m_print_box = extrusions_box(*m_viewer);
+     // all layers visible, like a fresh preview
+     m_viewer->set_layers_view_range(0, std::max<size_t>(1, m_viewer->get_layers_count()) - 1);
+-    Host::event("preview", info());
++    settle();
++    {
++        std::lock_guard<std::recursive_mutex> l(m_mutex);
++        m_legend = std::move(legend);
++        m_show_marker = false;
++        m_want_top = -1;
++        m_z_offset = z_offset;
++        m_loaded_id = id;
++        m_loaded_plate = plate;
++        m_print_box = extrusions_box(*m_viewer);
++        m_has_data = true;
++        ++m_load;
++        ++m_version;
++    }
++    tell(1);
++}
++
++// libvgcode works its changes off when it draws. Here, without a GL context, that only leaves the ranges and colours.
++void Preview::settle()
++{
++    const libvgcode::Mat4x4 one{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
++    m_viewer->render(one, one);
++}
++
++// One move as PrintView has it (extract_pos_and_or_hwa in libvgcode's ViewerImpl.cpp). With m_mutex held
++bool Preview::point(size_t i, ar::PrintPoint &p) const
++{
++    using namespace libvgcode;
++    const PathVertex &v = m_viewer->get_vertex_at(i);
++    p = {};
++    for (int k = 0; k < 3; ++k) p.p[k] = v.position[k];
++    p.layer = uint16_t(std::min<uint32_t>(v.layer_id, 65535));
++    const Color c = m_viewer->get_vertex_color(v);
++    p.color = uint32_t(c[0]) << 16 | uint32_t(c[1]) << 8 | c[2];
++    p.height = v.height;
++    p.width  = v.width;
++    if (v.is_option()) return true;
++    if (v.is_travel()) { p.kind = ar::PrintPoint::Thin; p.role = 254; p.height = p.width = m_viewer->get_travels_radius(); p.shown = m_viewer->is_option_visible(EOptionType::Travels); }
++    else if (v.is_wipe()) { p.kind = ar::PrintPoint::Thin; p.role = 255; p.height = p.width = m_viewer->get_wipes_radius(); p.shown = m_viewer->is_option_visible(EOptionType::Wipes); }
++    else if (v.is_extrusion()) { p.kind = ar::PrintPoint::Solid; p.role = uint8_t(v.role); p.shown = m_viewer->is_extrusion_role_visible(v.role); }
++    else return false;
++    if (v.type == libvgcode::EMoveType::Extrude) p.p[2] -= 0.5f * v.height;
++    if (i + 1 < m_viewer->get_vertices_count()) {
++        const PathVertex &n = m_viewer->get_vertex_at(i + 1);
++        p.line = n.position != v.position && n.type == v.type;
++    }
++    return false;
++}
++
++void Preview::rebuild()
++{
++    using namespace libvgcode;
++    std::string shown, colors;
++    size_t count;
++    auto state = [&] {
++        shown = std::to_string(m_loaded_id) + "/" + std::to_string(m_loaded_plate) + " ";
++        for (size_t i = 0; i < GCODE_EXTRUSION_ROLES_COUNT; ++i) shown += m_viewer->is_extrusion_role_visible(EGCodeExtrusionRole(i)) ? '1' : '0';
++        for (size_t i = 0; i < size_t(EOptionType::COUNT); ++i) shown += m_viewer->is_option_visible(EOptionType(i)) ? '1' : '0';
++        colors = shown + " " + std::to_string(int(m_viewer->get_view_type())) + " " + std::to_string(int(m_viewer->get_time_mode()));
++        count = m_viewer->get_vertices_count();
++    };
++    {
++        std::lock_guard<std::recursive_mutex> l(m_mutex);
++        if (!m_viewer || !m_has_data) return;
++        state();
++        if (colors == m_built) return;
++    }
++    const auto t0 = std::chrono::steady_clock::now();
++    // (only this thread changes what is read here; the slider's ranges are not)
++    std::vector<ar::PrintPoint> points(count);
++    std::vector<PrintView::Marker> markers;
++    for (size_t i = 0; i < count; ++i) {
++        ar::PrintPoint &p = points[i];
++        if (!point(i, p)) continue;
++        const PathVertex &v = m_viewer->get_vertex_at(i);
++        for (EOptionType o : m_viewer->get_options())
++            if (option_type(v.type) == int(o) && m_viewer->is_option_visible(o))
++                markers.push_back({{p.p[0], p.p[1], p.p[2]}, v.height, v.width, {uint8_t(p.color >> 16), uint8_t(p.color >> 8), uint8_t(p.color), 255}, uint32_t(i), p.layer, 0});
++    }
++    if (m_pending) return;
++    if (shown != m_found) {
++        m_shell.find(points);
++        m_marker_seen.clear();
++        for (const PrintView::Marker &m : markers) {
++            ar::PrintPoint p;
++            std::copy(m.p, m.p + 3, p.p);
++            p.p[2] -= 0.5f * m.height;
++            p.height = m.height;
++            p.width  = 0.7f;
++            m_marker_seen.push_back(m_shell.visible(p));
++        }
++        m_shell.thin();
++        m_found = shown;
++    }
++    if (m_pending) return;
++    auto print = std::make_shared<PrintView::Print>();
++    for (size_t i = 0; i < markers.size(); ++i) (m_marker_seen[i] ? print->seen : print->inside).push_back(markers[i]);
++    m_shell.build(points);
++    print->shell = m_shell.take();
++    __android_log_print(ANDROID_LOG_INFO, "orcacore", "sliced view: %zu lines, %zu can be seen, ready in %ld ms", m_shell.lines, m_shell.seen,
++                        long(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()));
++    m_built = colors;
++    m_view.give(print);
++}
++
++void Preview::tell(int how)
++{
++    json j;
++    {
++        std::lock_guard<std::recursive_mutex> l(m_mutex);
++        j = info();
++    }
++    if (how == 2) j["room"] = true;
++    Host::event("preview", j);
++}
++
++void Preview::wake()
++{
++    if (!m_started) { m_started = true; std::thread([this] { work(); }).detach(); }   // it stays for as long as the app runs
++    m_busy = true;
++    { std::lock_guard<std::mutex> l(m_wake_mutex); m_work = true; }
++    m_wake.notify_one();
++}
++
++void Preview::work()
++{
++    setpriority(PRIO_PROCESS, 0, 8);   // after the headset's frames and the app's screens
++    for (;;) {
++        {
++            std::unique_lock<std::mutex> l(m_wake_mutex);
++            m_wake.wait(l, [this] { return m_work; });
++            m_work = false;
++            m_busy = true;
++        }
++        for (bool more = true; more;) {
++            try {
++                // Commands hold the engine's lock while they take this preview's lock (preview.gcode_lines) or the result lock, so the engine's
++                // comes first here too. A busy engine is not waited for: the sliders go on working meanwhile.
++                if (m_pending) {
++                    std::unique_lock<std::recursive_mutex> core_lock(Core::get().mutex, std::try_to_lock);
++                    if (core_lock) {
++                        struct Loading { std::atomic<bool> &on; ~Loading() { on = false; } } loading{m_loading};
++                        m_loading = true;   // before m_pending is taken back: the frames never see an old print as the current one
++                        m_pending = false;
++                        load(core_lock);
++                    }
++                    else std::this_thread::sleep_for(std::chrono::milliseconds(10));
++                }
++                json list;
++                {
++                    std::lock_guard<std::mutex> l(m_set_mutex);
++                    list = std::move(m_pending_set);
++                    m_pending_set = json::array();
++                }
++                if (list.is_array() && !list.empty()) {
++                    std::lock_guard<std::recursive_mutex> l(m_mutex);
++                    for (auto &a : list) apply(a);
++                    if (m_viewer && m_has_data) settle();
++                    ++m_version;
++                    m_tell = std::max(1, m_tell.load());
++                }
++                if (const int how = m_tell.exchange(0)) tell(how);
++                if (!m_pending) rebuild();
++            } catch (const std::exception &ex) { __android_log_print(ANDROID_LOG_ERROR, "orcacore", "preview: %s", ex.what()); }
++            std::lock_guard<std::mutex> l(m_set_mutex);
++            more = m_pending || m_tell || (m_pending_set.is_array() && !m_pending_set.empty());
++            if (!more) m_busy = false;
++        }
++    }
+ }
+ 
+ bool Preview::update()
+ {
+-    // load() reads the config under the core lock. Commands hold the core lock while they take this preview's lock
+-    // (preview.gcode_lines) or the result lock, so the core lock comes first here too, or the two threads deadlock.
+-    // Like Viewport::snapshot, the GL thread does not wait for a busy engine: the load is retried on the next frame.
+-    std::unique_lock<std::recursive_mutex> core_lock(Core::get().mutex, std::defer_lock);
+-    const bool load_now = m_pending && core_lock.try_lock();
+-    std::lock_guard<std::mutex> l(m_mutex);
+-    if (!m_viewer) return true;
+-    if (m_pending && !load_now) return false;
+-    if (load_now && m_pending.exchange(false)) {
+-        try { load(); } catch (const std::exception &ex) { __android_log_print(ANDROID_LOG_ERROR, "orcacore", "preview load: %s", ex.what()); }
+-    }
+-    if (m_pending_set.is_array() && !m_pending_set.empty()) {
+-        json list = std::move(m_pending_set);
+-        m_pending_set = json::array();
+-        for (auto &a : list) apply(a);
+-        Host::event("preview", info());
++    bool heavy = false;
++    {
++        std::unique_lock<std::recursive_mutex> l(m_mutex, std::try_to_lock);
++        if (l) {
++            if (!m_viewer) return true;
++            {   // the layer slider alone: at once
++                std::lock_guard<std::mutex> s(m_set_mutex);
++                const bool some = m_pending_set.is_array() && !m_pending_set.empty();
++                bool light = some && m_has_data;
++                if (light) for (auto &a : m_pending_set) light = light && a.size() == 1 && a.contains("layer_range");
++                if (light) {
++                    for (auto &a : m_pending_set) apply(a);
++                    m_pending_set = json::array();
++                    ++m_version;
++                    m_tell = std::max(1, m_tell.load());
++                }
++                heavy = some && !light;
++            }
++            if (const int top = m_want_top.exchange(-1); top >= 0) apply_top(size_t(top));
++            if (m_version != m_shown.version) refresh();
++        } else heavy = true;
+     }
+-    return true;
++    if ((heavy || m_pending || m_tell) && !m_busy) wake();
++    return !(m_busy || m_view.waiting());
++}
++
++// What the frames need of the viewer. GL thread, with m_mutex held
++void Preview::refresh()
++{
++    Shown s;
++    s.version = m_version;
++    s.load = m_load;
++    s.data = m_viewer && m_has_data;
++    if (!s.data) { m_shown = std::move(s); return; }
++    const libvgcode::Interval layers = m_viewer->get_layers_view_range(), visible = m_viewer->get_view_visible_range(), full = m_viewer->get_view_full_range();
++    s.zs = m_viewer->get_layers_zs();
++    s.lo = layers[0];
++    s.hi = layers[1];
++    s.vertices = m_viewer->get_vertices_count();
++    s.box = m_print_box;
++    m_show_marker = m_show_marker || visible[1] != full[1];
++    s.marker = m_show_marker;
++    s.z_offset = m_z_offset;
++    s.by_filament = m_viewer->get_view_type() == libvgcode::EViewType::ColorPrint;
++    const auto &at = m_viewer->get_current_vertex().position;
++    s.at = Vec3f(at[0], at[1], at[2]);
++    // ViewerImpl::update_enabled_entities: the moves that are shown
++    size_t from = visible[0], to = visible[1];
++    const bool top_only = m_viewer->is_top_layer_only_view_range();
++    if (top_only) from = full[0];
++    if (to + 1 < s.vertices && m_viewer->get_vertex_at(to).is_option()) ++to;
++    if (m_viewer->is_spiral_vase_mode() && s.lo > 0 && s.lo == s.hi && from > 0) --from;
++    PrintView::Look &k = s.look;
++    const bool low = s.lo > 0, high = s.hi + 1 < s.zs.size() || visible[1] != full[1];
++    k.whole = !low && !high;
++    k.from = uint32_t(k.whole ? 0 : from);
++    k.to = uint32_t(k.whole ? s.vertices : to);
++    if (high && s.hi < s.zs.size()) k.cut_top = s.zs[s.hi];
++    if (low && s.lo <= s.zs.size()) k.cut_low = s.zs[s.lo - 1];
++    // ViewerImpl::set_layer_colors
++    const bool color_top_only = full[1] != visible[1];
++    const bool in_top = s.hi + 1 < s.zs.size() || color_top_only, dim = m_viewer->is_dim_previous_layers() && top_only && !s.zs.empty() && (in_top || low);
++    k.lit[0] = dim && low ? int(s.lo) : -1;
++    k.lit[1] = dim && in_top ? int(s.hi) : -1;
++    k.grey_below = color_top_only && top_only ? int(s.hi) : 0;
++    k.dim = dim ? m_viewer->get_dim_previous_layers_brightness() : -1.f;
++    if (!k.whole) {
++        k.tail_first = uint32_t(to > 100 ? to - 100 : 0);
++        for (size_t i = k.tail_first; i <= to + 1 && i < s.vertices; ++i) { k.tail.emplace_back(); point(i, k.tail.back()); }
++    }
++    m_shown = std::move(s);
+ }
+ 
+ // GLCanvas3D::_render_shadows' toolpath casters: the paths' box cut at the top shown layer, and
+ // GCodeViewer::shadow_casters_signature
+ bool Preview::shadow_casters(BoundingBoxf3 &bb, size_t &signature)
+ {
+-    std::lock_guard<std::mutex> l(m_mutex);
++    std::lock_guard<std::recursive_mutex> l(m_mutex);
+     if (!m_viewer || !m_has_data) return false;
+     bb = m_print_box;
+     const Vec3d mn = bb.min, mx = bb.max;
+@@ -182,69 +440,52 @@ bool Preview::shadow_casters(BoundingBoxf3 &bb, size_t &signature)
+ 
+ bool Preview::tool_marker(Vec3f &pos, float &z_offset, bool &color_by_filament)
+ {
+-    std::lock_guard<std::mutex> l(m_mutex);
+-    if (!m_viewer || !m_has_data || !m_show_marker) return false;
+-    const auto &p = m_viewer->get_current_vertex().position;
+-    pos = Vec3f(p[0], p[1], p[2]);
+-    z_offset = m_z_offset;
+-    color_by_filament = m_viewer->get_view_type() == libvgcode::EViewType::ColorPrint;
++    if (!m_shown.data || !m_shown.marker) return false;
++    pos = m_shown.at;
++    z_offset = m_shown.z_offset;
++    color_by_filament = m_shown.by_filament;
+     return true;
+ }
+ 
+-void Preview::set_clipping_plane(const std::array<float, 4> &plane)
+-{
+-    std::lock_guard<std::mutex> l(m_mutex);
+-    if (m_viewer) m_viewer->set_clipping_plane(plane);
+-}
++void Preview::set_clipping_plane(const std::array<float, 4> &plane) { m_clip = plane; }
+ 
+-void Preview::render_shadow_casters(const Eigen::Matrix4f &light_view, const Eigen::Matrix4f &light_proj, const Vec3d &eye)
++void Preview::render_shadow_casters(const Eigen::Matrix4f &light_view, const Eigen::Matrix4f &light_proj, const Vec3d &)
+ {
+-    std::lock_guard<std::mutex> l(m_mutex);
+-    if (!m_viewer || !m_has_data) return;
+-    libvgcode::Mat4x4 v, p;
+-    std::memcpy(v.data(), light_view.data(), 64);
+-    std::memcpy(p.data(), light_proj.data(), 64);
+-    m_viewer->render_shadow_casters(v, p, {float(eye.x()), float(eye.y()), float(eye.z())});
++    if (!m_shown.data) return;
++    std::copy(m_clip.begin(), m_clip.end(), m_shown.look.clip);
++    m_view.draw_casters(light_view, light_proj, m_shown.look);
+ }
+ 
+-bool Preview::render(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj)
++bool Preview::render(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj, int width, bool first)
+ {
+-    update();
+-    std::lock_guard<std::mutex> l(m_mutex);
+-    if (!m_viewer || !m_has_data) return false;
++    if (!m_shown.data) return false;
++    PrintView::Look &look = m_shown.look;
++    std::copy(m_clip.begin(), m_clip.end(), look.clip);
+     // GLCanvas3D::_render_gcode: the toolpaths receive the shadow map they were drawn into, and the tone
+     Realistic &rv = Realistic::get();
+-    libvgcode::Mat4x4 lvp;
+-    std::memcpy(lvp.data(), rv.light_vp().data(), 64);
+     const bool receive = rv.shadow_valid() && rv.texture() != 0;
++    look.shadow = receive ? 0.35f : 0.f;
+     if (receive) {
+         glActiveTexture(GL_TEXTURE4);
+         glBindTexture(GL_TEXTURE_2D, rv.texture());
+         glActiveTexture(GL_TEXTURE0);
+-        m_viewer->set_shadow_map(4, lvp, 0.35f, rv.texel());
+-    } else {
+-        libvgcode::Mat4x4 id;
+-        const Eigen::Matrix4f e = Eigen::Matrix4f::Identity();
+-        std::memcpy(id.data(), e.data(), 64);
+-        m_viewer->set_shadow_map(4, id, 0.f, 0.f);
++        std::memcpy(look.shadow_vp, rv.light_vp().data(), 64);
++        look.shadow_texel = rv.texel();
+     }
+     // the lighting term leaves the print duller than the legend: saturation always, brightness with a lossy pass
+     const bool lossy = rv.enabled(true) && (rv.shadow_mode(true) != 0 || rv.ssao(true));
+-    m_viewer->set_tone(lossy ? 1.1f : 1.0f, 1.15f);
++    look.exposure = lossy ? 1.1f : 1.0f;
++    look.saturation = 1.15f;
+     Vec3f light(-0.4574957f, 0.4574957f, 0.7624929f);
+     rv.static_light_eye(true, view, light);
+-    m_viewer->set_light_top_dir({light.x(), light.y(), light.z()});
+-    libvgcode::Mat4x4 v, p;
+-    std::memcpy(v.data(), view.data(), 64);
+-    std::memcpy(p.data(), proj.data(), 64);
+-    m_viewer->render(v, p);
+-    m_show_marker = m_show_marker || m_viewer->get_view_visible_range()[1] != m_viewer->get_view_full_range()[1];
++    for (int k = 0; k < 3; ++k) look.light_top[k] = light[k];
++    m_view.draw(view, proj, width, look, first);
+     if (receive) {
+         glActiveTexture(GL_TEXTURE4);
+         glBindTexture(GL_TEXTURE_2D, 0);
+         glActiveTexture(GL_TEXTURE0);
+     }
+-    return false;
++    return m_view.waiting();
+ }
+ 
+ static json position_window(const libvgcode::Viewer &viewer);
+@@ -797,7 +1038,7 @@ json Preview::legend()
+ // GCodeWindow::render's lines: `count` lines centred on the current move's G-code line
+ json Preview::gcode_lines(int count)
+ {
+-    std::lock_guard<std::mutex> l(m_mutex);
++    std::lock_guard<std::recursive_mutex> l(m_mutex);
+     const LegendData &d = m_legend;
+     if (!m_viewer || !m_has_data || d.lines_ends.empty() || count <= 0) return nullptr;
+     const uint64_t curr_line_id = m_viewer->get_current_vertex().gcode_id;
+@@ -835,12 +1076,13 @@ json Preview::gcode_lines(int count)
+ 
+ void Preview::set(const json &a)
+ {
+-    std::lock_guard<std::mutex> l(m_mutex);
++    std::lock_guard<std::mutex> l(m_set_mutex);
+     if (!m_pending_set.is_array()) m_pending_set = json::array();
+     m_pending_set.push_back(a);
+ }
+ 
+-// layer range / move range / view type / role and option visibility (the legend and the sliders); GL thread
++// layer range / move range / view type / role and option visibility (the legend and the sliders). With m_mutex held; all but the layer
++// range on the worker
+ void Preview::apply(const json &a)
+ {
+     if (!m_viewer || !m_has_data) return;
+@@ -931,7 +1173,7 @@ const float ToolpathsObjExporter::Cap_Rounding_Factor = 0.25f;
+ 
+ bool Preview::export_toolpaths_to_obj(const std::string &path)
+ {
+-    std::lock_guard<std::mutex> l(m_mutex);
++    std::lock_guard<std::recursive_mutex> l(m_mutex);
+     if (!m_viewer || !m_has_data) return false;
+     ToolpathsObjExporter exporter(*m_viewer);
+     exporter.export_to(path);
+@@ -945,65 +1187,60 @@ static Commands reg_export({
+     }},
+ });
+ 
+-size_t Preview::layers_count() const { return m_viewer && m_has_data ? m_viewer->get_layers_count() : 0; }
+-size_t Preview::vertices_count() const { return m_viewer && m_has_data ? m_viewer->get_vertices_count() : 0; }
++size_t Preview::layers_count() const { return m_shown.data ? m_shown.zs.size() : 0; }
++size_t Preview::vertices_count() const { return m_shown.data ? m_shown.vertices : 0; }
+ void Preview::set_top_layer(size_t top)
+ {
++    std::lock_guard<std::recursive_mutex> l(m_mutex);
+     if (!m_viewer || !m_has_data) return;
+     m_viewer->set_layers_view_range(m_viewer->get_layers_view_range()[0], top);
++    ++m_version;
+ }
+-void Preview::notify()
+-{
+-    if (m_viewer && m_has_data) Host::event("preview", info());
+-}
++void Preview::notify() { if (m_shown.data) m_tell = std::max(1, m_tell.load()); }
+ 
+-bool Preview::print_box(BoundingBoxf3 &bb) const { bb = m_print_box; return m_viewer && m_has_data && !m_pending && bb.defined; }
++bool Preview::print_box(BoundingBoxf3 &bb) const { bb = m_shown.box; return current() && bb.defined; }
+ 
+ Preview::Top Preview::top() const
+ {
+-    if (!m_viewer || !m_has_data || m_pending) return {};
+-    const std::vector<float> zs = m_viewer->get_layers_zs();
+-    if (zs.empty()) return {};
+-    const size_t i = std::min<size_t>(m_viewer->get_layers_view_range()[1], zs.size() - 1);
+-    return {int(i), int(zs.size()), double(zs[i])};
++    if (!current() || m_shown.zs.empty()) return {};
++    const size_t i = std::min<size_t>(m_shown.hi, m_shown.zs.size() - 1);
++    return {int(i), int(m_shown.zs.size()), double(m_shown.zs[i])};
+ }
+ 
+-void Preview::put_top(double z)
++// With m_mutex held
++void Preview::apply_top(size_t i)
+ {
+-    std::lock_guard<std::mutex> l(m_mutex);
+-    if (!m_viewer || !m_has_data) return;
+-    const std::vector<float> zs = m_viewer->get_layers_zs();
+-    if (zs.empty()) return;
+-    // the layer this height lies in: a layer's z is its top
+-    const size_t i = std::min<size_t>(std::lower_bound(zs.begin(), zs.end(), float(z) - 1e-4f) - zs.begin(), zs.size() - 1);
++    if (!m_viewer || !m_has_data || m_viewer->get_layers_count() == 0) return;
++    i = std::min(i, m_viewer->get_layers_count() - 1);
+     const size_t lo = m_viewer->get_layers_view_range()[0], hi = m_viewer->get_layers_view_range()[1];
+     if (i == hi) return;
+     // IMSlider's one layer mode keeps both ends together
+     if (lo == hi && hi > 0) m_viewer->set_layers_view_range(i, i);
+     else m_viewer->set_layers_view_range(lo, std::max(lo, i));
++    ++m_version;
++}
++
++void Preview::put_top(double z)
++{
++    const std::vector<float> &zs = m_shown.zs;
++    if (!m_shown.data || zs.empty()) return;
++    // the layer this height lies in: a layer's z is its top
++    const size_t i = std::min<size_t>(std::lower_bound(zs.begin(), zs.end(), float(z) - 1e-4f) - zs.begin(), zs.size() - 1);
++    std::unique_lock<std::recursive_mutex> l(m_mutex, std::try_to_lock);
++    if (!l) { m_want_top = int(i); return; }   // (the worker has it: with the next frame)
++    apply_top(i);
++    if (m_version != m_shown.version) refresh();
+ }
+ 
+ void Preview::step_top(int layers)
+ {
+     const Top t = top();
+     if (!t.count) return;
+-    const std::vector<float> zs = m_viewer->get_layers_zs();
+-    put_top(zs[size_t(std::clamp(t.layer + layers, 0, t.count - 1))]);
++    put_top(m_shown.zs[size_t(std::clamp(t.layer + layers, 0, t.count - 1))]);
+ }
+ 
+-void Preview::notify_room()
+-{
+-    if (!m_viewer || !m_has_data) return;
+-    json j = info();
+-    j["room"] = true;
+-    Host::event("preview", j);
+-}
++void Preview::notify_room() { if (m_shown.data) m_tell = 2; }
+ 
+-std::array<size_t, 2> Preview::layers_view_range() const
+-{
+-    if (!m_viewer || !m_has_data) return {0, 0};
+-    const auto &r = m_viewer->get_layers_view_range();
+-    return {size_t(r[0]), size_t(r[1])};
+-}
++std::array<size_t, 2> Preview::layers_view_range() const { return m_shown.data ? std::array<size_t, 2>{m_shown.lo, m_shown.hi} : std::array<size_t, 2>{0, 0}; }
+ 
+ } // namespace orca
+diff --git a/mobile/core/src/Preview.hpp b/mobile/core/src/Preview.hpp
+index f9b8eca..bbb8a02 100644
+--- a/mobile/core/src/Preview.hpp
++++ b/mobile/core/src/Preview.hpp
+@@ -2,8 +2,11 @@
+ #pragma once
+ #include <array>
+ #include <atomic>
++#include <condition_variable>
+ #include <memory>
+ #include <mutex>
++#include <string>
++#include <vector>
+ 
+ #include <Eigen/Geometry>
+ #include <nlohmann/json.hpp>
+@@ -11,6 +14,7 @@
+ #include "libslic3r/BoundingBox.hpp"
+ #include "libslic3r/CustomGCode.hpp"
+ #include "libslic3r/GCode/GCodeProcessor.hpp"
++#include "PrintView.hpp"
+ 
+ namespace libvgcode { class Viewer; }
+ 
+@@ -21,10 +25,12 @@ class Preview
+ public:
+     static Preview &get();
+     void gl_created();
+-    // GL thread: (re)load when the result changed, then draw. true: needs another frame
+-    bool render(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj);
+-    // GL thread: the pending result / changes, loaded before the frame draws anything
+-    bool update();   // false: a pending load waits for the engine, draw another frame
++    // GL thread: draw what is ready (PrintView). width: of the picture, pixels; first: not the second eye of a frame
++    bool render(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj, int width, bool first);
++    // GL thread, before the frame draws anything: wakes the worker for a pending result or change and takes over what it finished.
++    // It never waits: reading a large result, colouring it and sorting out what can be seen takes seconds. false: draw another frame
++    bool update();
++    bool busy() const { return m_busy; }   // a result is being made ready
+     // Realistic View: the toolpaths as shadow casters (their box up to the top shown layer, and what changes them)
+     bool shadow_casters(Slic3r::BoundingBoxf3 &bb, size_t &signature);
+     // SequentialView::Marker: where the tool is once the moves slider has left the end (m_show_marker, kept until the
+@@ -47,7 +53,7 @@ public:
+     // the G-code window's lines around the current move (GCodeViewer::SequentialView::GCodeWindow)
+     nlohmann::json gcode_lines(int count);
+     // the 3D scene benchmark (GL thread): what is loaded, and the top of the shown layers as the layer slider moves it
+-    bool   has_data() const { return m_has_data; }
++    bool   has_data() const { return m_shown.data; }
+     size_t layers_count() const;
+     size_t vertices_count() const;
+     void   set_top_layer(size_t top);
+@@ -83,10 +89,47 @@ private:
+     };
+     nlohmann::json legend();
+     LegendData m_legend;
+-    void load();
++    // The worker. libvgcode's viewer keeps the moves, ranges and colours, and never draws: on the worker there is no GL context, where
++    // its GL calls do nothing.
++    void work();
++    void wake();
++    void load(std::unique_lock<std::recursive_mutex> &core_lock);
++    void settle();     // the viewer's pending changes: colour ranges, what is switched on
++    void rebuild();    // the lists PrintView draws, when what they depend on changed
++    void tell(int how);
++    bool point(size_t i, ar::PrintPoint &p) const;
+     void apply(const nlohmann::json &a);
++    void apply_top(size_t layer);
++    void refresh();    // m_shown, with m_mutex held
++    std::condition_variable m_wake;
++    std::mutex              m_wake_mutex, m_set_mutex;   // m_set_mutex: m_pending_set
++    bool                    m_work{false}, m_started{false};
++    std::atomic<bool>       m_busy{false}, m_reload{false};
++    std::atomic<int>        m_tell{0}, m_want_top{-1};   // m_tell: a "preview" event is due, 2: from the room
++    std::atomic<unsigned>   m_version{1};                // counts the viewer's changes
++    std::atomic<unsigned>   m_load{1};                   // counts the prints that came and went: what is shown of an older one is out of date
++    std::atomic<bool>       m_loading{false};
++    bool current() const { return m_shown.data && !m_pending && !m_loading && m_shown.load == m_load; }   // GL thread
++    PrintView               m_view;
++    ar::Shell               m_shell;                     // the worker's: the grid of the loaded print
++    std::vector<bool>       m_marker_seen;
++    std::string             m_built, m_found;            // what the lists, and what can be seen, were made for
++    // what a frame needs to know of the viewer, taken over in update(): the worker may hold m_mutex for a while
++    struct Shown
++    {
++        bool data{false};
++        unsigned version{0}, load{0};
++        std::vector<float> zs;
++        size_t lo{0}, hi{0}, vertices{0};
++        Slic3r::BoundingBoxf3 box;
++        bool marker{false}, by_filament{false};
++        Slic3r::Vec3f at{0.f, 0.f, 0.f};
++        float z_offset{0.f};
++        PrintView::Look look;
++    } m_shown;
++    std::array<float, 4> m_clip{0.f, 0.f, 0.f, 1.f};
+     std::unique_ptr<libvgcode::Viewer> m_viewer;
+-    std::mutex                         m_mutex;
++    mutable std::recursive_mutex       m_mutex;
+     std::atomic<bool>                  m_pending{false};
+     std::atomic<int>                   m_plate{0};
+     unsigned                           m_loaded_id{~0u};
+diff --git a/mobile/core/src/Realistic.cpp b/mobile/core/src/Realistic.cpp
+index 4c6cf97..339d0f3 100644
+--- a/mobile/core/src/Realistic.cpp
++++ b/mobile/core/src/Realistic.cpp
+@@ -180,7 +180,7 @@ void Realistic::build_shadow_map(bool preview, const BoundingBoxf3 &obj_bb, cons
+ 
+ void Realistic::set_object_uniforms(unsigned prog, bool preview, const Eigen::Matrix4f &view)
+ {
+-    auto U = [prog](const char *n) { return glGetUniformLocation(prog, n); };
++    auto U = [prog](const char *n) { return orca::gl::uniform(prog, n); };
+     glUniform1i(U("enable_ssao"), m_ssao ? 1 : 0);
+     glUniform1i(U("lighting_model"), 0);
+     if (m_valid && m_tex != 0) {
+@@ -218,7 +218,7 @@ void Realistic::draw_plate_shadow(const std::vector<float> &mask, const Eigen::M
+     glBindTexture(GL_TEXTURE_2D, m_tex);
+     glActiveTexture(GL_TEXTURE0);
+     glUseProgram(prog);
+-    auto U = [prog](const char *n) { return glGetUniformLocation(prog, n); };
++    auto U = [prog](const char *n) { return orca::gl::uniform(prog, n); };
+     glUniformMatrix4fv(U("view_model_matrix"), 1, GL_FALSE, view.data());
+     glUniformMatrix4fv(U("projection_matrix"), 1, GL_FALSE, proj.data());
+     glUniform1i(U("shadow_map"), 4);
+@@ -316,7 +316,7 @@ void Realistic::end_scene(const Eigen::Matrix4f &view, const Eigen::Matrix4f &pr
+     glDisable(GL_DEPTH_TEST);
+     glDisable(GL_BLEND);
+     glUseProgram(prog);
+-    auto U = [prog](const char *n) { return glGetUniformLocation(prog, n); };
++    auto U = [prog](const char *n) { return orca::gl::uniform(prog, n); };
+     const Eigen::Matrix4f id = Eigen::Matrix4f::Identity();
+     glUniformMatrix4fv(U("view_model_matrix"), 1, GL_FALSE, id.data());
+     glUniformMatrix4fv(U("projection_matrix"), 1, GL_FALSE, id.data());
+diff --git a/mobile/core/src/SectionView.cpp b/mobile/core/src/SectionView.cpp
+index 6a12234..a6c6b81 100644
+--- a/mobile/core/src/SectionView.cpp
++++ b/mobile/core/src/SectionView.cpp
+@@ -1,6 +1,7 @@
+ // The canvas toolbar's section view (GLCanvas3D::set_section_view_ratio / toggle_section_view /
+ // align_section_view_to_camera / _get_section_view_plane / _render_section_view_caps), shared by Prepare and Preview,
+ // and the painters' object clipper it drives (GLGizmosManager::update_section_view).
++#include <thread>
+ #include "Viewport.hpp"
+ 
+ #include <GLES3/gl3.h>
+@@ -132,37 +133,52 @@ void Viewport::draw_section_caps(const std::vector<RenderVolume> &vols, unsigned
+         d = m_clp_d;
+         section = m_clp_on && m_clp_section;
+     }
+-    if (!section) { m_caps.clear(); m_caps_key.clear(); return; }
++    if (!section) { m_caps.clear(); m_caps_key.clear(); m_caps_waiting = false; return; }
+     // the plane frame: z along the normal, through the plane
+     const Transform3d to_world = Transform3d(Eigen::Quaterniond::FromTwoVectors(Vec3d::UnitZ(), n)).pretranslate(n * d);
+     const Transform3d to_plane = to_world.inverse();
+     std::string key = std::to_string(revision);
+-    std::vector<std::pair<const RenderVolume *, Transform3d>> cut;
++    std::vector<std::pair<std::shared_ptr<const TriangleMesh>, Transform3d>> cut;
+     for (const RenderVolume &r : vols) {
+         if (!r.model_part || r.wipe_tower) continue;
+         const Transform3d m = drawn_matrix(r, revision, gizmo);
+         const BoundingBoxf3 box = r.bbox.transformed(m * r.matrix.inverse());
+         // Skip volumes the plane misses.
+         if (std::abs(n.dot(box.center()) - d) > 0.5 * box.size().dot(n.cwiseAbs())) continue;
+-        cut.emplace_back(&r, m);
++        cut.emplace_back(r.mesh, m);
+         for (int k = 0; k < 16; ++k) key += "," + std::to_string(m.matrix().data()[k]);
+     }
+     key += "|" + std::to_string(n.x()) + "," + std::to_string(n.y()) + "," + std::to_string(n.z()) + "," + std::to_string(d);
+-    if (key != m_caps_key) {
+-        m_caps_key = key;
+-        m_caps.clear();
+-        for (auto &[r, m] : cut) {
+-            MeshSlicingParams params;
+-            params.trafo = to_plane * m;
+-            const ExPolygons section = union_ex(slice_mesh(r->mesh->its, 0.f, params));
+-            const std::vector<Vec2f> tris = triangulate_expolygons_2f(section, true);
+-            for (size_t k = 0; k + 2 < tris.size(); k += 3) {
+-                Vec3d w[3];
+-                for (int j = 0; j < 3; ++j) w[j] = to_world * Vec3d(tris[k + j].x(), tris[k + j].y(), 0.);
+-                if (w[0].z() + w[1].z() + w[2].z() < 3. * SINKING_Z_THRESHOLD) continue;   // set_limiting_plane: none below the plate
+-                for (const Vec3d &v : w) m_caps.insert(m_caps.end(), {float(v.x()), float(v.y()), float(v.z())});
+-            }
++    // A large model takes longer to cut than a frame: what was cut last is shown until the next is ready
++    {
++        std::lock_guard<std::mutex> l(m_caps_work->mutex);
++        if (m_caps_work->ready) { m_caps = std::move(m_caps_work->made); m_caps_work->ready = false; }
++        if (key != m_caps_key && !m_caps_work->busy) {
++            m_caps_key = key;
++            m_caps_work->busy = true;
++            std::thread([work = m_caps_work, cut, to_plane, to_world] {
++                std::vector<float> caps;
++                try {
++                    for (const auto &[mesh, m] : cut) {
++                        MeshSlicingParams params;
++                        params.trafo = to_plane * m;
++                        const ExPolygons section = union_ex(slice_mesh(mesh->its, 0.f, params));
++                        const std::vector<Vec2f> tris = triangulate_expolygons_2f(section, true);
++                        for (size_t k = 0; k + 2 < tris.size(); k += 3) {
++                            Vec3d w[3];
++                            for (int j = 0; j < 3; ++j) w[j] = to_world * Vec3d(tris[k + j].x(), tris[k + j].y(), 0.);
++                            if (w[0].z() + w[1].z() + w[2].z() < 3. * SINKING_Z_THRESHOLD) continue;   // set_limiting_plane: none below the plate
++                            for (const Vec3d &v : w) caps.insert(caps.end(), {float(v.x()), float(v.y()), float(v.z())});
++                        }
++                    }
++                } catch (const std::exception &) {}
++                std::lock_guard<std::mutex> l(work->mutex);
++                work->made = std::move(caps);
++                work->ready = true;
++                work->busy = false;
++            }).detach();
+         }
++        m_caps_waiting = m_caps_work->busy || m_caps_work->ready || key != m_caps_key;
+     }
+     if (m_caps.empty()) return;
+     glDisable(GL_CULL_FACE);
+diff --git a/mobile/core/src/Shaders.cpp b/mobile/core/src/Shaders.cpp
+index ca721d1..63c09fd 100644
+--- a/mobile/core/src/Shaders.cpp
++++ b/mobile/core/src/Shaders.cpp
+@@ -6,6 +6,7 @@
+ #include <map>
+ #include <mutex>
+ #include <sstream>
++#include <string_view>
+ 
+ #include "libslic3r/Utils.hpp"
+ 
+@@ -24,9 +25,24 @@ GLuint compile(GLenum type, const char *src)
+     return s;
+ }
+ 
++// programs belong to a context, and a context to the thread it is current on
++static std::map<std::string, GLint, std::less<>> &uniforms_of(GLuint p)
++{
++    static thread_local std::map<GLuint, std::map<std::string, GLint, std::less<>>> all;
++    return all[p];
++}
++
++GLint uniform(GLuint p, const char *name)
++{
++    auto &known = uniforms_of(p);
++    if (auto it = known.find(std::string_view(name)); it != known.end()) return it->second;
++    return known.emplace(name, glGetUniformLocation(p, name)).first->second;
++}
++
+ GLuint program(const char *vs, const char *fs)
+ {
+     GLuint p = glCreateProgram();
++    uniforms_of(p).clear();       // the number may have been another one's
+     glAttachShader(p, compile(GL_VERTEX_SHADER, vs));
+     glAttachShader(p, compile(GL_FRAGMENT_SHADER, fs));
+     glBindAttribLocation(p, 0, "v_position");
+diff --git a/mobile/core/src/Shaders.hpp b/mobile/core/src/Shaders.hpp
+index 21af68a..b7e181c 100644
+--- a/mobile/core/src/Shaders.hpp
++++ b/mobile/core/src/Shaders.hpp
+@@ -9,6 +9,8 @@ GLuint compile(GLenum type, const char *src);
+ GLuint program(const char *vs, const char *fs);   // binds v_position = 0, v_normal = 1
+ // one of Orca's own shaders, resources/shaders/ES/<name>.vs/.fs (GLShadersManager), built once per EGL context
+ GLuint orca_program(const std::string &name);
++// glGetUniformLocation, asked once for each program: the driver's answer is waited for, and a frame sets some hundred of them
++GLint uniform(GLuint program, const char *name);
+ // the current context was (re)created: its cached programs are gone
+ void forget_programs();
+ 
+diff --git a/mobile/core/src/Viewport.cpp b/mobile/core/src/Viewport.cpp
+index d94daff..af72cd1 100644
+--- a/mobile/core/src/Viewport.cpp
++++ b/mobile/core/src/Viewport.cpp
+@@ -1,4 +1,11 @@
+ #include "Viewport.hpp"
++#include "MeshTree.hpp"
++
++#include <android/log.h>
++#include <condition_variable>
++#include <cstring>
++#include <sys/resource.h>
++#include <thread>
+ #include <atomic>
+ #include "ImexPlate.hpp"
+ #include "libslic3r/IMEXHelpers.hpp"
+@@ -135,6 +142,7 @@ struct GpuMesh
+     std::weak_ptr<const TriangleMesh> owner;
+     GLuint vao{0}, vbo{0};
+     GLsizei count{0};
++    bool    ready{true};   // false: on its way (Viewport::follow)
+ };
+ 
+ GLuint g_lit = 0, g_flat = 0, g_tex = 0;
+@@ -142,35 +150,48 @@ GLuint g_lines_vao = 0, g_lines_vbo = 0;
+ std::map<const TriangleMesh *, GpuMesh> g_meshes;
+ std::map<std::string, GLuint> g_icon_textures;
+ 
+-void upload_mesh(const std::shared_ptr<const TriangleMesh> &mesh)
++// x y z and the normal, packed, for each corner of each triangle
++std::vector<uint32_t> mesh_data(const indexed_triangle_set &its)
+ {
+-    auto it = g_meshes.find(mesh.get());
+-    if (it != g_meshes.end() && !it->second.owner.expired()) return;
+-    if (it != g_meshes.end()) { glDeleteBuffers(1, &it->second.vbo); glDeleteVertexArrays(1, &it->second.vao); g_meshes.erase(it); }
+-    const indexed_triangle_set &its = mesh->its;
+-    std::vector<float> data;
+-    data.reserve(its.indices.size() * 18);
++    std::vector<uint32_t> data(its.indices.size() * 12);
++    uint32_t *out = data.data();
+     for (const Vec3i32 &f : its.indices) {
+         const Vec3f &a = its.vertices[f[0]], &b = its.vertices[f[1]], &c = its.vertices[f[2]];
+         Vec3f n = (b - a).cross(c - a);
+-        float l = n.norm();
++        const float l = n.norm();
+         if (l > 0) n /= l;
+-        for (const Vec3f *v : {&a, &b, &c}) { data.insert(data.end(), {v->x(), v->y(), v->z(), n.x(), n.y(), n.z()}); }
++        const auto part = [](float v) { return uint32_t(int(std::lround(v * 511.f))) & 1023u; };
++        const uint32_t packed = part(n.x()) | part(n.y()) << 10 | part(n.z()) << 20;
++        for (const Vec3f *v : {&a, &b, &c}) { std::memcpy(out, v->data(), 12); out[3] = packed; out += 4; }
+     }
++    return data;
++}
++
++GpuMesh new_mesh(const std::shared_ptr<const TriangleMesh> &mesh, size_t bytes, const void *data)
++{
+     GpuMesh g;
+     g.owner = mesh;
+     glGenVertexArrays(1, &g.vao);
+     glBindVertexArray(g.vao);
+     glGenBuffers(1, &g.vbo);
+     glBindBuffer(GL_ARRAY_BUFFER, g.vbo);
+-    glBufferData(GL_ARRAY_BUFFER, data.size() * sizeof(float), data.data(), GL_STATIC_DRAW);
++    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(bytes), data, GL_STATIC_DRAW);
+     glEnableVertexAttribArray(0);
+-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 24, (void *) 0);
++    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 16, (void *) 0);
+     glEnableVertexAttribArray(1);
+-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 24, (void *) 12);
++    glVertexAttribPointer(1, 4, GL_INT_2_10_10_10_REV, GL_TRUE, 16, (void *) 12);
+     glBindVertexArray(0);
+-    g.count = GLsizei(data.size() / 6);
+-    g_meshes[mesh.get()] = g;
++    g.count = GLsizei(bytes / 16);
++    return g;
++}
++
++void upload_mesh(const std::shared_ptr<const TriangleMesh> &mesh)
++{
++    auto it = g_meshes.find(mesh.get());
++    if (it != g_meshes.end() && !it->second.owner.expired() && it->second.ready) return;
++    if (it != g_meshes.end()) { glDeleteBuffers(1, &it->second.vbo); glDeleteVertexArrays(1, &it->second.vao); g_meshes.erase(it); }
++    const std::vector<uint32_t> data = mesh_data(mesh->its);
++    g_meshes[mesh.get()] = new_mesh(mesh, data.size() * 4, data.data());
+ }
+ 
+ void purge_meshes()
+@@ -190,8 +211,8 @@ void draw_flat(const std::vector<float> &xyz, GLenum mode, const Eigen::Matrix4f
+ {
+     if (xyz.empty()) return;
+     glUseProgram(g_flat);
+-    glUniformMatrix4fv(glGetUniformLocation(g_flat, "mvp"), 1, GL_FALSE, mvp.data());
+-    glUniform4f(glGetUniformLocation(g_flat, "uniform_color"), c.r(), c.g(), c.b(), c.a());
++    glUniformMatrix4fv(orca::gl::uniform(g_flat, "mvp"), 1, GL_FALSE, mvp.data());
++    glUniform4f(orca::gl::uniform(g_flat, "uniform_color"), c.r(), c.g(), c.b(), c.a());
+     glBindVertexArray(g_lines_vao);
+     glBindBuffer(GL_ARRAY_BUFFER, g_lines_vbo);
+     glBufferData(GL_ARRAY_BUFFER, xyz.size() * sizeof(float), xyz.data(), GL_STREAM_DRAW);
+@@ -209,6 +230,29 @@ void gl_draw_flat(const std::vector<float> &xyz, unsigned mode, const Eigen::Mat
+     draw_flat(xyz, GLenum(mode), mvp, c, width);
+ }
+ 
++void gl_draw_kept(unsigned &vbo, unsigned &made, unsigned version, const std::vector<float> &xyz, int first, int count, const Eigen::Matrix4f &mvp, const ColorRGBA &c)
++{
++    static unsigned vao = 0, context = ~0u;
++    const unsigned now = Viewport::gl_generation();
++    if (context != now) { context = now; glGenVertexArrays(1, &vao); }
++    if (made != version || !vbo || !glIsBuffer(vbo)) {
++        if (!vbo || !glIsBuffer(vbo)) glGenBuffers(1, &vbo);
++        glBindBuffer(GL_ARRAY_BUFFER, vbo);
++        glBufferData(GL_ARRAY_BUFFER, xyz.size() * sizeof(float), xyz.data(), GL_STATIC_DRAW);
++        made = version;
++    }
++    if (count <= 0) return;
++    glUseProgram(g_flat);
++    glUniformMatrix4fv(orca::gl::uniform(g_flat, "mvp"), 1, GL_FALSE, mvp.data());
++    glUniform4f(orca::gl::uniform(g_flat, "uniform_color"), c.r(), c.g(), c.b(), c.a());
++    glBindVertexArray(vao);
++    glBindBuffer(GL_ARRAY_BUFFER, vbo);
++    glEnableVertexAttribArray(0);
++    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 12, (void *) 0);
++    glDrawArrays(GL_TRIANGLES, first, count);
++    glBindVertexArray(0);
++}
++
+ namespace {
+ 
+ bool dark_mode() { return Core::get().app_config && Core::get().app_config->get("dark_color_mode") == "1"; }
+@@ -267,18 +311,99 @@ void render_mesh_boolean(const Eigen::Matrix4f &view, const Eigen::Matrix4f &pro
+ // copy what the frame needs out of the model, under the core lock (skipped while the engine is busy)
+ void Viewport::snapshot()
+ {
+-    Core &core = Core::get();
+-    std::unique_lock<std::recursive_mutex> lock(core.mutex, std::try_to_lock);
++    std::unique_lock<std::recursive_mutex> lock(Core::get().mutex, std::try_to_lock);
+     if (!lock.owns_lock()) return;
++    std::unique_ptr<Scene> s = read_scene();
++    std::lock_guard<std::mutex> l(m_scene_mutex);
++    m_next.reset();
++    publish(*s);
++}
++
++void Viewport::scene_work()
++{
++    setpriority(PRIO_PROCESS, 0, 6);   // after the headset's frames
++    std::map<const TriangleMesh *, std::weak_ptr<const TriangleMesh>> known;
++    for (;;) {
++        {
++            std::unique_lock<std::mutex> l(m_scene_mutex);
++            m_scene_wake.wait(l, [this] { return m_scene_busy.load(); });
++        }
++        std::set<std::shared_ptr<const TriangleMesh>> meshes;
++        try {
++            std::unique_ptr<Scene> s;
++            {
++                std::lock_guard<std::recursive_mutex> lock(Core::get().mutex);
++                s = read_scene();
++            }
++            std::vector<std::shared_ptr<Prepared>> fresh;
++            for (auto it = known.begin(); it != known.end();) if (it->second.expired()) it = known.erase(it); else ++it;
++            for (const RenderVolume &r : s->volumes) {
++                if (!r.mesh || !meshes.insert(r.mesh).second || known.count(r.mesh.get())) continue;
++                known[r.mesh.get()] = r.mesh;
++                auto q = std::make_shared<Prepared>();
++                q->mesh = r.mesh;
++                q->who  = r.mesh.get();
++                q->data = mesh_data(r.mesh->its);
++                fresh.push_back(std::move(q));
++            }
++            std::lock_guard<std::mutex> l(m_scene_mutex);
++            m_next = std::move(s);
++            m_uploads.insert(m_uploads.end(), fresh.begin(), fresh.end());
++        } catch (const std::exception &ex) { __android_log_print(ANDROID_LOG_ERROR, "orcacore", "scene: %s", ex.what()); }
++        m_scene_busy = false;
++        m_dirty = true;
++        for (const auto &m : meshes) MeshTree::prepare(m);
++    }
++}
++
++void Viewport::follow()
++{
++    Plater &p = Plater::get();
++    {
++        std::unique_lock<std::recursive_mutex> lock(Core::get().mutex, std::try_to_lock);
++        if (lock.owns_lock()) {   // the Text / SVG gizmo's rotation ring follows its volume (also when the gizmo opens on an unchanged model)
++            Transform3d frame;
++            double radius = 0;
++            const bool ring = text_gizmo_ring(frame, radius) || svg_gizmo_ring(frame, radius);
++            Gizmos::get().set_emboss_ring(ring, frame, radius);
++        }
++    }
++    std::unique_lock<std::mutex> l(m_scene_mutex);
++    if (p.revision != m_revision && !m_scene_busy && !m_next) {
++        m_scene_busy = true;
++        if (!m_scene_thread) { m_scene_thread = true; std::thread([this] { scene_work(); }).detach(); }   // for as long as the app runs
++        m_scene_wake.notify_one();
++    }
++    size_t left = 6 << 20;
++    while (!m_uploads.empty() && left) {
++        Prepared &q = *m_uploads.front();
++        const std::shared_ptr<const TriangleMesh> mesh = q.mesh.lock();
++        auto it = g_meshes.find(q.who);
++        if (!mesh || (it != g_meshes.end() && it->second.ready && !it->second.owner.expired())) { m_uploads.pop_front(); continue; }
++        if (it == g_meshes.end() || q.sent == 0) {
++            if (it != g_meshes.end()) { glDeleteBuffers(1, &it->second.vbo); glDeleteVertexArrays(1, &it->second.vao); g_meshes.erase(it); }
++            q.sent = 0;
++            it = g_meshes.emplace(q.who, new_mesh(mesh, q.data.size() * 4, nullptr)).first;
++            it->second.ready = false;
++        }
++        const size_t n = std::min(left, q.data.size() * 4 - q.sent);
++        glBindBuffer(GL_ARRAY_BUFFER, it->second.vbo);
++        glBufferSubData(GL_ARRAY_BUFFER, GLintptr(q.sent), GLsizeiptr(n), reinterpret_cast<const char *>(q.data.data()) + q.sent);
++        glBindBuffer(GL_ARRAY_BUFFER, 0);
++        q.sent += n;
++        left -= n;
++        if (q.sent < q.data.size() * 4) break;
++        it->second.ready = true;
++        m_uploads.pop_front();
++    }
++    if (m_next && m_uploads.empty()) { publish(*m_next); m_next.reset(); }
++}
++
++std::unique_ptr<Viewport::Scene> Viewport::read_scene()
++{
++    Core &core = Core::get();
+     Plater &p = Plater::get();
+-    {   // the Text / SVG gizmo's rotation ring follows its volume (also when the gizmo opens on an unchanged model)
+-        Transform3d frame;
+-        double radius = 0;
+-        const bool ring = text_gizmo_ring(frame, radius) || svg_gizmo_ring(frame, radius);
+-        Gizmos::get().set_emboss_ring(ring, frame, radius);
+-    }
+-    if (p.revision == m_revision) return;
+-    m_revision = p.revision.load();
++    const unsigned revision = m_revision = p.revision.load();
+     const Model &m = p.model();
+     std::vector<ColorRGBA> colors;
+     if (auto *fc = core.full_config().option<ConfigOptionStrings>("filament_colour"))
+@@ -351,14 +476,22 @@ void Viewport::snapshot()
+             out.push_back(std::move(r));
+         }
+     Gizmos::get().update_planes();
+-    std::lock_guard<std::mutex> l(m_scene_mutex);
+-    m_volumes = std::move(out);
+-    m_volumes_revision = m_revision;
++    auto s = std::make_unique<Scene>();
++    s->volumes  = std::move(out);
++    s->revision = revision;
++    s->assemble = assemble;
++    return s;
++}
++
++void Viewport::publish(Scene &s)
++{
++    m_volumes = std::move(s.volumes);
++    m_volumes_revision = s.revision;
+     if (!m_aloft_who.empty()) {   // only what is selected hangs in the air, and only as long as nothing else joins it
+         std::set<std::pair<int, int>> now;
+         for (const RenderVolume &r : m_volumes) if (r.selected) now.insert({r.obj, r.inst});
+         const Vec3d by = m_aloft_next;
+-        if (assemble || std::set<std::pair<int, int>>(m_aloft_who.begin(), m_aloft_who.end()) != now) { m_aloft_who.clear(); m_aloft = m_aloft_next = Vec3d::Zero(); }
++        if (s.assemble || std::set<std::pair<int, int>>(m_aloft_who.begin(), m_aloft_who.end()) != now) { m_aloft_who.clear(); m_aloft = m_aloft_next = Vec3d::Zero(); }
+         else { m_aloft = Vec3d::Zero(); hang(by); if (by.isZero()) m_aloft_who.clear(); }
+     }
+ }
+@@ -446,12 +579,12 @@ static void draw_lit_mesh(const std::shared_ptr<const TriangleMesh> &mesh, const
+     glUseProgram(g_lit);
+     Eigen::Matrix4f vm = view * model;
+     Eigen::Matrix3f nm = vm.block<3, 3>(0, 0).inverse().transpose();
+-    glUniformMatrix4fv(glGetUniformLocation(g_lit, "projection_matrix"), 1, GL_FALSE, proj.data());
+-    glUniformMatrix4fv(glGetUniformLocation(g_lit, "view_model_matrix"), 1, GL_FALSE, vm.data());
+-    glUniformMatrix4fv(glGetUniformLocation(g_lit, "model_matrix"), 1, GL_FALSE, model.data());
+-    glUniformMatrix3fv(glGetUniformLocation(g_lit, "view_normal_matrix"), 1, GL_FALSE, nm.data());
+-    glUniform1f(glGetUniformLocation(g_lit, "sinking_z"), -1e9f);
+-    glUniform4fv(glGetUniformLocation(g_lit, "uniform_color"), 1, color);
++    glUniformMatrix4fv(orca::gl::uniform(g_lit, "projection_matrix"), 1, GL_FALSE, proj.data());
++    glUniformMatrix4fv(orca::gl::uniform(g_lit, "view_model_matrix"), 1, GL_FALSE, vm.data());
++    glUniformMatrix4fv(orca::gl::uniform(g_lit, "model_matrix"), 1, GL_FALSE, model.data());
++    glUniformMatrix3fv(orca::gl::uniform(g_lit, "view_normal_matrix"), 1, GL_FALSE, nm.data());
++    glUniform1f(orca::gl::uniform(g_lit, "sinking_z"), -1e9f);
++    glUniform4fv(orca::gl::uniform(g_lit, "uniform_color"), 1, color);
+     glBindVertexArray(it->second.vao);
+     glDrawArrays(GL_TRIANGLES, 0, it->second.count);
+     glBindVertexArray(0);
+@@ -674,10 +807,10 @@ static void draw_textured_quad(GLuint tex, float x0, float y0, float x1, float y
+     if (!tex) return;
+     float q[] = {x0, y0, z, 0, 1, 0, x1, y0, z, 1, 1, 0, x1, y1, z, 1, 0, 0, x0, y0, z, 0, 1, 0, x1, y1, z, 1, 0, 0, x0, y1, z, 0, 0, 0};
+     glUseProgram(g_tex);
+-    glUniformMatrix4fv(glGetUniformLocation(g_tex, "mvp"), 1, GL_FALSE, vp.data());
++    glUniformMatrix4fv(orca::gl::uniform(g_tex, "mvp"), 1, GL_FALSE, vp.data());
+     glActiveTexture(GL_TEXTURE0);
+     glBindTexture(GL_TEXTURE_2D, tex);
+-    glUniform1i(glGetUniformLocation(g_tex, "tex"), 0);
++    glUniform1i(orca::gl::uniform(g_tex, "tex"), 0);
+     glBindVertexArray(g_lines_vao);
+     glBindBuffer(GL_ARRAY_BUFFER, g_lines_vbo);
+     glBufferData(GL_ARRAY_BUFFER, sizeof q, q, GL_STREAM_DRAW);
+@@ -878,10 +1011,10 @@ void Viewport::draw_bed(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj
+             float q[] = {x0, y0, -0.02f, 0, 1, 0, x1, y0, -0.02f, 1, 1, 0, x1, y1, -0.02f, 1, 0, 0,
+                          x0, y0, -0.02f, 0, 1, 0, x1, y1, -0.02f, 1, 0, 0, x0, y1, -0.02f, 0, 0, 0};
+             glUseProgram(g_tex);
+-            glUniformMatrix4fv(glGetUniformLocation(g_tex, "mvp"), 1, GL_FALSE, vp.data());
++            glUniformMatrix4fv(orca::gl::uniform(g_tex, "mvp"), 1, GL_FALSE, vp.data());
+             glActiveTexture(GL_TEXTURE0);
+             glBindTexture(GL_TEXTURE_2D, m_bed_texture);
+-            glUniform1i(glGetUniformLocation(g_tex, "tex"), 0);
++            glUniform1i(orca::gl::uniform(g_tex, "tex"), 0);
+             glBindVertexArray(g_lines_vao);
+             glBindBuffer(GL_ARRAY_BUFFER, g_lines_vbo);
+             glBufferData(GL_ARRAY_BUFFER, sizeof q, q, GL_STREAM_DRAW);
+@@ -1039,7 +1172,7 @@ void Viewport::draw_shadows(const Eigen::Matrix4f &view, const Eigen::Matrix4f &
+         rv.build_shadow_map(false, casters, m_plates_box, view, key,
+                             [&](const Eigen::Matrix4f &lv, const Eigen::Matrix4f &lp, const Vec3d &) {
+                                 glUseProgram(g_flat);
+-                                const GLint u_mvp = glGetUniformLocation(g_flat, "mvp");
++                                const GLint u_mvp = orca::gl::uniform(g_flat, "mvp");
+                                 for (auto &[r, m] : list) {
+                                     upload_mesh(r->mesh);
+                                     auto it = g_meshes.find(r->mesh.get());
+@@ -1117,9 +1250,12 @@ void Viewport::draw_volumes(const Eigen::Matrix4f &view, const Eigen::Matrix4f &
+ {
+     std::vector<RenderVolume> vols;
+     unsigned revision;
++    Aim lit[2];
+     {
+         std::lock_guard<std::mutex> l(m_scene_mutex);
+         vols = m_volumes;
++        lit[0] = m_lit[0];
++        lit[1] = m_lit[1];
+         revision = m_volumes_revision;
+     }
+     const Transform3d gizmo = m_gizmo_drag ? Gizmos::get().drag_transform() : Transform3d::Identity();
+@@ -1130,7 +1266,7 @@ void Viewport::draw_volumes(const Eigen::Matrix4f &view, const Eigen::Matrix4f &
+     if (!prog) prog = orca_program("gouraud");
+     if (!prog) return;
+     glUseProgram(prog);
+-    auto U = [prog](const char *n) { return glGetUniformLocation(prog, n); };
++    auto U = [prog](const char *n) { return orca::gl::uniform(prog, n); };
+     const Camera cam = camera();
+     glUniformMatrix4fv(U("projection_matrix"), 1, GL_FALSE, proj.data());
+     glUniform1f(U("z_far"), float(cam.distance * 4 + 2000));
+@@ -1192,8 +1328,13 @@ void Viewport::draw_volumes(const Eigen::Matrix4f &view, const Eigen::Matrix4f &
+             if (Gizmos::get().cut_parts_hide(r.obj)) continue;           // the cut's part selection replaces it
+             if (r.obj == layers_obj && r.model_part) continue;           // drawn with the layer height texture below
+             if (hidden_by_focus(r)) continue;
+-            const ColorRGBA c = render_color(r);
++            ColorRGBA c = render_color(r);
+             if ((c.a() < 1.f) != (pass == 1)) continue;
++            for (const Aim &a : lit)   // a hand would take it
++                if ((a.kind == Aim::Object && !r.wipe_tower && a.obj == r.obj && a.inst == r.inst) || (a.kind == Aim::Tower && r.wipe_tower && a.obj == r.obj)) {
++                    c = ColorRGBA(c.r() * 0.68f + 0.11f, c.g() * 0.68f + 0.23f, c.b() * 0.68f + 0.32f, c.a());
++                    break;
++                }
+             glUniform1i(u_slope, m_show_overhang && r.model_part && !r.wipe_tower ? 1 : 0);
+             upload_mesh(r.mesh);
+             auto it = g_meshes.find(r.mesh.get());
+@@ -1302,7 +1443,7 @@ void Viewport::draw_volumes(const Eigen::Matrix4f &view, const Eigen::Matrix4f &
+     if (xray)
+         if (GLuint xp = orca_program("xray")) {
+             glUseProgram(xp);
+-            auto X = [xp](const char *n) { return glGetUniformLocation(xp, n); };
++            auto X = [xp](const char *n) { return orca::gl::uniform(xp, n); };
+             glUniformMatrix4fv(X("projection_matrix"), 1, GL_FALSE, proj.data());
+             glUniform2f(X("z_range"), -FLT_MAX, FLT_MAX);
+             if (cut_on) glUniform4f(X("clipping_plane"), float(-cut_n.x()), float(-cut_n.y()), float(-cut_n.z()), float(cut_d));
+@@ -1335,7 +1476,7 @@ void Viewport::draw_volumes(const Eigen::Matrix4f &view, const Eigen::Matrix4f &
+     if (m_show_wireframe)
+         if (GLuint wp = orca_program("wireframe")) {
+             glUseProgram(wp);
+-            auto W = [wp](const char *n) { return glGetUniformLocation(wp, n); };
++            auto W = [wp](const char *n) { return orca::gl::uniform(wp, n); };
+             glUniformMatrix4fv(W("projection_matrix"), 1, GL_FALSE, proj.data());
+             glUniform1f(W("offset"), 0.00001f);
+             glEnable(GL_DEPTH_TEST);
+@@ -1359,7 +1500,7 @@ void Viewport::draw_volumes(const Eigen::Matrix4f &view, const Eigen::Matrix4f &
+     // LayersEditing::render_volumes: the edited object's parts with the layer height stripes
+     if (const int lobj = LayersEditing::get().object(); lobj >= 0)
+         if (GLuint vprog = LayersEditing::get().begin_volumes(proj)) {
+-            auto V = [vprog](const char *n) { return glGetUniformLocation(vprog, n); };
++            auto V = [vprog](const char *n) { return orca::gl::uniform(vprog, n); };
+             for (const RenderVolume &r : vols) {
+                 if (r.obj != lobj || !r.model_part) continue;
+                 upload_mesh(r.mesh);
+@@ -1426,7 +1567,7 @@ bool Viewport::draw_scene(bool take_snapshot)
+     const bool zoom_to_bed = m_zoom_to_bed.exchange(false);
+     m_bed_stale = false;
+     if (zoom_to_bed) zoom_to("plate");
+-    if (take_snapshot) snapshot();
++    if (take_snapshot) follow();
+     const bool benchmark = Benchmark::get().frame();   // SceneBenchmarkDialog::on_idle: the camera / layers of this frame
+     Camera cam = camera();
+     const bool dark = dark_mode();
+@@ -1439,8 +1580,9 @@ bool Viewport::draw_scene(bool take_snapshot)
+     if (cam.xr) glGetIntegerv(GL_FRAMEBUFFER_BINDING, &now);
+     // AR: the caller cleared the colour of its own framebuffer (to the room, or to a background without passthrough)
+     glClear((cam.xr && now == target ? 0 : GL_COLOR_BUFFER_BIT) | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+-    double far_z = cam.distance * 4 + 2000;
+-    Eigen::Matrix4f view = cam.view().cast<float>(), proj = cam.projection(std::max(1.0, cam.distance * 0.01), far_z).cast<float>();
++    double near_z, far_z;
++    depth_range(cam.distance, near_z, far_z);
++    Eigen::Matrix4f view = cam.view().cast<float>(), proj = cam.projection(near_z, far_z).cast<float>();
+     Eigen::Matrix4f vp = proj * view;
+     glEnable(GL_DEPTH_TEST);
+     const bool preview_waits = m_preview && !Preview::get().update();
+@@ -1456,7 +1598,7 @@ bool Viewport::draw_scene(bool take_snapshot)
+     draw_shadows(view, proj);
+     bool animate = false;
+     if (m_preview) {
+-        animate = Preview::get().render(view, proj);
++        animate = Preview::get().render(view, proj, cam.width, take_snapshot);
+         draw_tool_markers(view, proj);
+     }
+     else {
+@@ -1486,7 +1628,9 @@ bool Viewport::draw_scene(bool take_snapshot)
+     }
+     purge_meshes();
+     m_dirty = false;
+-    return animate || benchmark || zoom_to_bed || m_zoom_to_bed || m_bed_stale || preview_waits || !s_icons_loading.empty();
++    bool scene_waits;   // being read, or read since this frame began: the next one shows it
++    { std::lock_guard<std::mutex> l(m_scene_mutex); scene_waits = m_scene_busy || m_next || !m_uploads.empty(); }
++    return animate || benchmark || zoom_to_bed || m_zoom_to_bed || m_bed_stale || preview_waits || scene_waits || m_caps_waiting || Plater::get().revision != m_revision || !s_icons_loading.empty();
+ }
+ 
+ // Plater::priv::set_current_panel(assemble_view): the Assembly view keeps its own camera; the first visit zooms to the volumes
+@@ -1637,26 +1781,113 @@ BoundingBoxf3 Viewport::selection_box()
+     return box;
+ }
+ 
+-nlohmann::json Viewport::touch(const Vec3d &at, double reach)
++// How far the surface of a volume is from a point, mm in the room; 0 within it. Its box where its tree is still being made
++static double away(const RenderVolume &r, const Vec3d &at, double reach)
+ {
++    const Vec3d          p = r.matrix.inverse() * at;
++    const BoundingBoxf3  b = r.mesh->bounding_box();                 // in the mesh's own box: exact for a turned object too
++    const Eigen::Matrix3d a = r.matrix.linear();
++    for (int k = 0; k < 3; ++k) {
++        const double m = reach / std::max(1e-9, a.col(k).norm());
++        if (p[k] < b.min[k] - m || p[k] > b.max[k] + m) return 1e9;
++    }
++    const std::shared_ptr<const MeshTree> tree = MeshTree::of(r.mesh.get());
++    if (!tree || tree->inside(p)) return 0;
++    return (r.matrix * tree->nearest(p) - at).norm();
++}
++
++Viewport::Aim Viewport::near(const Vec3d &at, double reach)
++{
++    Aim out;
++    if (m_preview) return out;
+     std::lock_guard<std::mutex> l(m_scene_mutex);
+     const RenderVolume *best = nullptr;
+-    double              size = 0;
++    double              dist = reach, size = 0;
+     for (const RenderVolume &r : m_volumes) {
+         if (r.wipe_tower || !r.model_part || !r.mesh) continue;
+-        const Vec3d          p = r.matrix.inverse() * at;             // in the mesh's own box: exact for a turned object too
+-        const BoundingBoxf3  b = r.mesh->bounding_box();
+-        const Eigen::Matrix3d a = r.matrix.linear();
+-        bool in = true;
+-        for (int k = 0; k < 3; ++k) {
+-            const double m = reach / std::max(1e-9, a.col(k).norm());
+-            in = in && p[k] > b.min[k] - m && p[k] < b.max[k] + m;
+-        }
+-        const double v = r.bbox.size().prod();
+-        if (in && (!best || v < size)) { best = &r; size = v; }       // the smallest one there: a part inside a larger object's box
++        const double d = away(r, at, reach), v = r.bbox.size().prod();
++        if (d > reach || (best && (d > dist || (d == dist && v >= size)))) continue;      // the nearest; within several: the smallest
++        best = &r; dist = d; size = v;
++    }
++    if (!best) return out;
++    out.kind = Aim::Object; out.obj = best->obj; out.inst = best->inst; out.part = best->vol; out.t = 0;
++    for (const RenderVolume &r : m_volumes) if (r.obj == best->obj && r.inst == best->inst && r.model_part) out.box.merge(r.bbox);
++    return out;
++}
++
++nlohmann::json Viewport::touch(const Vec3d &at, double reach)
++{
++    const Aim a = near(at, reach);
++    if (a.kind != Aim::Object) return {{"hit", false}};
++    return {{"hit", true}, {"obj", a.obj}, {"inst", a.inst}, {"vol", a.part}, {"plate", -1}, {"point", {at.x(), at.y(), at.z()}}};
++}
++
++static bool ray_triangle(const Vec3d &o, const Vec3d &d, const Vec3d &a, const Vec3d &b, const Vec3d &c, double &t);
++static bool ray_box(const Vec3d &o, const Vec3d &d, const BoundingBoxf3 &b);
++
++// How far along a ray a volume is; < 0: it is not met. walk: also when its tree is still being made, by all its triangles
++static double met(const RenderVolume &r, const Vec3d &o, const Vec3d &d, const Vec3d *cut_n, double cut_d, bool walk)
++{
++    if (!ray_box(o, d, r.bbox)) return -1;
++    // ray in mesh coordinates
++    const Transform3d inv = r.matrix.inverse();
++    Vec3d lo = inv * o, ld = inv.linear() * d;
++    const double scale = ld.norm();
++    ld /= scale;
++    struct Cut { Transform3d m; Vec3d n; double d; } cut{r.matrix, cut_n ? *cut_n : Vec3d(Vec3d::Zero()), cut_d};
++    const auto keep = [](const Vec3d &p, const void *with) { const Cut &c = *static_cast<const Cut *>(with); return c.n.dot(c.m * p) <= c.d; };
++    if (const std::shared_ptr<const MeshTree> tree = MeshTree::of(r.mesh.get())) {
++        const double t = tree->ray(lo, ld, cut_n ? +keep : nullptr, &cut);
++        return t < 0 ? -1 : t / scale;
++    }
++    if (!walk) return -1;
++    double best = -1;
++    const indexed_triangle_set &its = r.mesh->its;
++    for (const Vec3i32 &f : its.indices) {
++        double t;
++        if (ray_triangle(lo, ld, its.vertices[f[0]].cast<double>(), its.vertices[f[1]].cast<double>(), its.vertices[f[2]].cast<double>(), t) &&
++            (best < 0 || t < best) && (!cut_n || keep(lo + ld * t, &cut))) best = t;
+     }
+-    if (!best) return {{"hit", false}};
+-    return {{"hit", true}, {"obj", best->obj}, {"inst", best->inst}, {"vol", best->vol}, {"plate", -1}, {"point", {at.x(), at.y(), at.z()}}};
++    return best < 0 ? -1 : best / scale;
++}
++
++Viewport::Aim Viewport::aim(const Camera &cam, double px, double py)
++{
++    Aim out;
++    if (m_preview) return out;
++    Vec3d o, d;
++    cam.ray(px, py, o, d);
++    std::vector<RenderVolume> vols;
++    unsigned revision;
++    {
++        std::lock_guard<std::mutex> l(m_scene_mutex);
++        vols = m_volumes;
++        revision = m_volumes_revision;
++    }
++    Vec3d at;
++    // what the open tool draws over the objects goes first, as it does for a press
++    if (const int g = Gizmos::get().grabber_at(vols, revision, cam, px, py, at); g >= 0) { out.kind = Aim::Handle; out.part = g; out.t = (at - o).norm(); return out; }
++    if (const int f = Gizmos::get().plane_at(cam, px, py, out.t); f >= 0) { out.kind = Aim::Face; out.part = f; return out; }
++    Vec3d cut_n;
++    double cut_d;
++    const bool cut_on = clipping_plane(cut_n, cut_d);
++    const RenderVolume *hit = nullptr;
++    for (const RenderVolume &r : vols) {
++        const double t = met(r, o, d, cut_on ? &cut_n : nullptr, cut_d, false);
++        if (t >= 0 && (!hit || t < out.t) && (r.model_part || !hit || !hit->model_part)) { hit = &r; out.t = t; }
++    }
++    if (!hit) return out;
++    out.kind = hit->wipe_tower ? Aim::Tower : Aim::Object; out.obj = hit->obj; out.inst = hit->inst; out.part = hit->vol;
++    for (const RenderVolume &r : vols) if (r.obj == hit->obj && r.inst == hit->inst && (r.model_part || r.wipe_tower)) out.box.merge(r.bbox);
++    return out;
++}
++
++void Viewport::light(int hand, const Aim &what)
++{
++    if (hand < 0 || hand > 1) return;
++    Gizmos::get().light(hand, what.kind == Aim::Handle ? what.part : -1, what.kind == Aim::Face ? what.part : -1);
++    std::lock_guard<std::mutex> l(m_scene_mutex);
++    m_lit[hand] = what;
+ }
+ 
+ bool Viewport::selected(int obj, int inst)
+@@ -1837,21 +2068,8 @@ nlohmann::json Viewport::pick(double px, double py)
+     double cut_d;
+     const bool cut_on = clipping_plane(cut_n, cut_d);   // get_raycaster_clipping_plane: the cut away part is not hit
+     for (const RenderVolume &r : vols) {
+-        if (!ray_box(o, d, r.bbox)) continue;
+-        // ray in mesh coordinates
+-        Transform3d inv = r.matrix.inverse();
+-        Vec3d lo = inv * o, ld = (inv.linear() * d);
+-        double scale = ld.norm();
+-        ld /= scale;
+-        const indexed_triangle_set &its = r.mesh->its;
+-        for (const Vec3i32 &f : its.indices) {
+-            double t;
+-            if (ray_triangle(lo, ld, its.vertices[f[0]].cast<double>(), its.vertices[f[1]].cast<double>(), its.vertices[f[2]].cast<double>(), t)) {
+-                double tw = t / scale;
+-                if (cut_on && cut_n.dot(o + d * tw) > cut_d) continue;
+-                if (tw < best && (r.model_part || !hit || !hit->model_part)) { best = tw; hit = &r; hit_point = o + d * tw; }
+-            }
+-        }
++        const double tw = met(r, o, d, cut_on ? &cut_n : nullptr, cut_d, true);
++        if (tw >= 0 && tw < best && (r.model_part || !hit || !hit->model_part)) { best = tw; hit = &r; hit_point = o + d * tw; }
+     }
+     // the plate under the finger (PartPlateList picking)
+     int plate = -1;
+diff --git a/mobile/core/src/Viewport.hpp b/mobile/core/src/Viewport.hpp
+index 18c966a..e163d7a 100644
+--- a/mobile/core/src/Viewport.hpp
++++ b/mobile/core/src/Viewport.hpp
+@@ -4,6 +4,9 @@
+ #include "ImexPlate.hpp"
+ #include <atomic>
+ #include <memory>
++#include <condition_variable>
++#include <deque>
++#include <memory>
+ #include <mutex>
+ #include <set>
+ #include <string>
+@@ -62,6 +65,8 @@ struct RenderVolume
+ // resources/images/<name>.svg as a GL texture (GL thread, kept for the context)
+ unsigned gl_icon_texture(const std::string &name);
+ void gl_draw_flat(const std::vector<float> &xyz, unsigned mode, const Eigen::Matrix4f &mvp, const Slic3r::ColorRGBA &c, float width = 1.f);
++// triangles that seldom change, in a buffer of their own (`vbo` and `made` are the caller's, 0 at first), filled again when `version` is another
++void gl_draw_kept(unsigned &vbo, unsigned &made, unsigned version, const std::vector<float> &xyz, int first, int count, const Eigen::Matrix4f &mvp, const Slic3r::ColorRGBA &c);
+ void gl_draw_lit(const std::shared_ptr<const Slic3r::TriangleMesh> &mesh, const Eigen::Matrix4f &model, const float color[4],
+                  const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj);
+ 
+@@ -78,6 +83,7 @@ public:
+     // AR: draws the scene into the bound framebuffer, transparent where nothing is. first: takes this frame's snapshot
+     // of the model, so both eyes show the same state
+     bool draw_eye(const Camera &eye, bool first);
++    static void depth_range(double distance, double &n, double &f) { n = std::max(1.0, distance * 0.01); f = distance * 4 + 2000; }
+     // AR: while alive, camera() is this one on this thread (each eye and each hand ray has its own)
+     struct CameraScope
+     {
+@@ -107,6 +113,11 @@ public:
+     bool preview() const { return m_preview; }
+     bool dragging_selection() const { return m_dragging && m_tower_drag < 0; }   // plain objects, not a tool's handle
+     /** The object a hand at this place (world, mm) touches, as pick()'s JSON: within `reach` of its own box. */
++    // What a ray, or a hand, is at right now, without changing anything: cheap enough for every frame. t: along the ray (touch: 0)
++    struct Aim { enum Kind { Nothing, Object, Handle, Face, Tower } kind{Nothing}; int obj{-1}, inst{-1}, part{-1}; double t{-1}; Slic3r::BoundingBoxf3 box; };
++    Aim  aim(const Camera &cam, double px, double py);
++    Aim  near(const Slic3r::Vec3d &at, double reach);
++    void light(int hand, const Aim &what);        // drawn as what this hand would take (kind Nothing: none)
+     nlohmann::json touch(const Slic3r::Vec3d &at, double reach);
+     bool selected(int obj, int inst);
+     // the canvas menu / View menu toggles (GLCanvas3D, Plater::priv: overhang slope, labels, wireframe, X-Ray; the rest
+@@ -155,7 +166,20 @@ private:
+     std::atomic<bool> m_zoom_to_bed{false};   // the bed's shape changed: the next frame zooms to it
+     bool              m_bed_stale{false};
+     bool              m_bed_model_bbl{false};  // a Bambu bed model (bbl-3dp-*.stl): offset as Bed3D does     // the frame could not read the bed (engine busy)
+-    void snapshot();
++    // The scene to draw, made from the model. Its boxes and search trees take a while for a large one, so that is done on a thread of its
++    // own and its meshes go to the GPU a part with each frame; until then the scene is drawn as it was.
++    struct Prepared { std::weak_ptr<const Slic3r::TriangleMesh> mesh; const Slic3r::TriangleMesh *who; std::vector<uint32_t> data; size_t sent{0}; };
++    struct Scene { std::vector<RenderVolume> volumes; unsigned revision{0}; bool assemble{false}; };
++    std::unique_ptr<Scene> read_scene();          // with the engine's lock
++    void publish(Scene &s);                       // with m_scene_mutex
++    void snapshot();                              // at once
++    void follow();                                // GL thread, each frame
++    void scene_work();
++    std::unique_ptr<Scene>    m_next;             // with m_scene_mutex, as m_uploads
++    std::deque<std::shared_ptr<Prepared>> m_uploads;
++    std::atomic<bool>         m_scene_busy{false};
++    std::condition_variable   m_scene_wake;
++    bool                      m_scene_thread{false};
+     void upload();
+     void draw_bed(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj);
+     void update_bed_assets();
+@@ -183,6 +207,9 @@ private:
+     Slic3r::Vec3d             m_clp_n{0, 0, 1};
+     double                    m_clp_d{0};
+     std::string               m_caps_key;
++    struct Caps { std::mutex mutex; std::vector<float> made; bool ready{false}, busy{false}; };
++    bool                      m_caps_waiting{false};                   // one more frame is needed
++    std::shared_ptr<Caps>     m_caps_work{std::make_shared<Caps>()};   // the next ones, cut on a thread of their own
+     std::vector<float>        m_caps;   // the section view's cut faces (MeshClipper::render_cut), world triangles
+     Slic3r::Transform3d drawn_matrix(const RenderVolume &r, unsigned revision, const Slic3r::Transform3d &gizmo) const;
+     std::vector<float>        m_plate_mask;   // the shown plates' triangles at z = 0 (the plate shadow)
+@@ -193,6 +220,7 @@ private:
+     std::optional<Camera> m_tap_cam, m_eye_cam;   // AR, with m_cam_mutex
+     std::mutex                m_scene_mutex;
+     std::vector<RenderVolume> m_volumes;
++    Aim                       m_lit[2];           // with m_scene_mutex
+     unsigned                  m_volumes_revision{0};
+     std::atomic<unsigned>     m_revision{~0u};
+     bool                      m_dirty{true};

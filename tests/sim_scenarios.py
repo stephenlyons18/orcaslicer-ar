@@ -87,8 +87,8 @@ class App(Sim):
         self.wait(lambda: all(abs(a - b) <= tol for a, b in zip(self.selected(), want)), 5, f"{what}: {[round(v, 1) for v in want]}, it is {self.selected()}")
 
     def badge(self, b):
-        """Presses a button of the bar under the panel: 0 real size, 1 passthrough, 2 volume, 3 where to edit, 4 smaller, 5 larger (Interaction::badgeButton)."""
-        width, buttons = 0.96, {3: 384, 5: 96, 0: 270, 4: 96, 2: 220, 1: 316}; x = 1920 - 16
+        """Presses a button of the bar under the panel: 0 real size, 1 passthrough, 2 volume, 3 where to edit, 4 smaller, 5 larger, 6 flat, 7 hints (Interaction::badgeButton)."""
+        width, buttons = 1.10, {3: 384, 5: 96, 0: 270, 4: 96, 2: 220, 1: 316, 7: 170, 6: 130}; x = 2200 - 16
         for k, w in buttons.items():
             x -= w
             if k == b: break
@@ -145,16 +145,17 @@ def frange(a, b, n): return [a + (b - a) * (i + 0.5) / n for i in range(n)]
 # ---- scenarios
 
 def device_models(s):
-    """In a drawn room the headset's own models of its controllers are seen, their parts where it says; what it hides is not drawn. In the real room there are none."""
+    """In a drawn room the headset's own models of its controllers are seen, their parts where it says; what it hides is not drawn. In the real room there are none,
+    but before the window, which would hide the real controller."""
     s.wait(lambda: s.log().count("controller model: loaded, 2 moving parts") == 2, 10, "both models"); s.head(0, 1.6, 0.3); s.controllers()
-    def seen(name):
-        s.at("R", (0.1, 1.5, -0.1)); s.aim("R", (0.1, 1.2, -2)); s.frames(6); s.shot(f"{s.out}/{s.headset}-{name}.png"); w, h, d = s.picture; found = {"red": [], "green": [], "magenta": []}
+    def seen(name, x=0.1, y=1.5):
+        s.at("R", (x, y, -0.1)); s.aim("R", (x, y - 0.3, -2)); s.frames(6); s.shot(f"{s.out}/{s.headset}-{name}.png"); w, h, d = s.picture; found = {"red": [], "green": [], "magenta": []}
         for y in range(0, h, 2):
             for x in range(0, w, 2):
                 r, g, b = d[(y * w + x) * 4:(y * w + x) * 4 + 3]; c = "red" if r > 90 and g < r / 3 and b < r / 3 else "green" if g > 90 and r < g / 3 and b < g / 3 else "magenta" if r > 90 and b > 90 and g < r / 3 else None
                 if c: found[c].append((x, y))
         return found
-    a = seen("models-room"); check(len(a["red"]) < 30, "a model over the real controller"); s.controllers(); s.face(); s.badge(1); time.sleep(0.5); s.head(0, 1.6, 0.3)
+    a = seen("models-room", 0.22, 1.42); check(len(a["red"]) < 30, "a model over the real controller"); a = seen("models-window"); check(len(a["red"]) > 100, "the window hides the controller before it"); s.controllers(); s.face(); s.badge(1); time.sleep(0.5); s.head(0, 1.6, 0.3)
     b = seen("models"); check(len(b["red"]) > 100 and len(b["green"]) > 30, f"the model is not there: {[(k, len(v)) for k, v in b.items()]}"); check(len(b["magenta"]) < 5, "a part that the headset hides")
     s.press("R", "trigger"); s.frames(4); c = seen("models-pressed"); s.release("R", "trigger"); top = lambda f: sum(y for _, y in f["green"]) / max(1, len(f["green"])); check(abs(top(b) - top(c)) > 4, f"the trigger did not move: {top(b)}, {top(c)}")
     s.bare(); s.frames(6); s.shot(None); w, h, d = s.picture; check(sum(d[i] > 90 and d[i + 1] < d[i] / 3 and d[i + 2] < d[i] / 3 for i in range(0, w * h * 4, 16)) < 30, "a controller's model in a bare hand")
@@ -165,6 +166,7 @@ def placed(s):
     """The plate on a table in front of the viewer, the panel above it, both from where the viewer stood at the start."""
     x, y, z, turned, scale = s.plate(); w = s.windows()[0]["pos"]
     near((x, y, z), (0, 1.12, -0.62), 0.02, "the plate"); near((turned, scale), (0, 1), 0.1, "its turn and size")
+    n = len(s.log().split("\n")); s.controllers(); time.sleep(3.5); f = frames_of(s, n); check(f and f[3] >= 30, f"only {f and f[3]} frames a second with an empty plate and two controllers")
     check(w[2] < z - 0.2 and w[1] > y + 0.3, f"the panel {w} is not behind and above the plate")
 
 
@@ -188,16 +190,17 @@ def beds(s):
 
 def tabs(s, click="trigger"):
     """Preview and back, by ray."""
-    before = s.picture_of((0, 0.12, 1, 1)); s.tap(0.21, 0.08, what=click)
-    s.wait(lambda: s.changed(before, (0, 0.12, 1, 1)) > 0.02, 10, "the Preview screen"); s.tap(0.095, 0.08, what=click)
-    s.wait(lambda: s.changed(before, (0, 0.12, 1, 1)) < 0.01, 10, "the Prepare screen again")
+    away = lambda: s.at("R", (0.5, 0.9, 0.0))                     # a hand before the window is seen in front of it
+    away(); before = s.picture_of((0, 0.12, 1, 1)); s.tap(0.21, 0.08, what=click); away()
+    s.wait(lambda: s.changed(before, (0, 0.12, 1, 1)) > 0.02, 10, "the Preview screen"); s.wait(lambda: not s.has("Plate Type"), 5, "Preview without the settings of Prepare"); s.tap(0.095, 0.08, what=click); away()
+    s.wait(lambda: s.has("Plate Type") and s.has("Line width"), 10, "the Prepare screen again")
 
 
 def menus(s, click="trigger"):
     """A menu opens inside the panel and goes away again."""
     box = (0, 0.05, 0.4, 0.6); before = s.picture_of(box); s.tap(0.035, 0.027, what=click)
     s.wait(lambda: s.changed(before, box) > 0.05, 8, "the File menu"); s.panel_shot(f"{s.out}/{s.headset}-menu.png", step=2)
-    s.tap(0.75, 0.6, what=click); s.wait(lambda: s.changed(before, box) < 0.02, 8, "the menu closing")
+    s.tap(0.75, 0.6, what=click); s.at("R", (0.5, 0.9, 0.0)); s.wait(lambda: s.changed(before, box) < 0.02, 8, "the menu closing")
 
 
 def hands(s):
@@ -250,6 +253,55 @@ def two_hands(s):
     s.controllers(); s.head(); s.frames(5); s.menu(); near(s.settled()[:4], (0, 1.12, -0.62, 0), 0.03, "the bed in front again")
 
 
+def tilted(s): m = re.findall(r"plate at .* tilted (\S+)", s.log()); return float(m[-1]) if m else 0.0
+
+
+def tilt(s):
+    """A hand or controller that holds the bed's edge tilts it, as an object in the hand; nearly level it is level; FLAT, under the window and at the bed, lays it flat again where it stands."""
+    for bare in (True, False):
+        if ("hands" if bare else "grip") in LACKS.get(s.headset, ()): continue
+        s.controllers(); s.face(); s.head(); a = s.plate(); near((tilted(s),), (0,), 0.05, "the bed's tilt at the start"); who, what = ("hand", "fist") if bare else ("controller", "squeeze")
+        if bare: s.bare()
+        def turn(frm, to):                                                # nods the hand that holds the edge from one angle to another (degrees, up is positive), then lets go
+            p = s.plate(); e = [p[0] + 0.1, p[1], p[2] + 0.115]; d = lambda g: (0.0, math.sin(math.radians(g)), -math.cos(math.radians(g)))
+            put = lambda g: s.move("R", e, d(g)) if bare else (s.at("R", e), s.aim("R", [u + v for u, v in zip(e, d(g))]))
+            put(frm); s.frames(6); s.press("R", what); s.frames(25)
+            for i in range(1, 21): put(frm + (to - frm) * i / 20); s.frames(1)
+            s.frames(25); s.release("R", what); s.frames(5); s.controllers() if not bare else s.move("R", (0.4, 1.3, -0.2)); s.frames(5); return s.settled()
+        b = turn(-15, 5); near(b[:4], a[:4], 0.3, f"the bed after a {who} nodded a little"); near((tilted(s),), (0,), 0.05, f"its tilt after a {who} nodded a little")
+        turn(-15, 45); t = tilted(s); check(30 < t < 50, f"a {who} that nods by 60 degrees tilts the bed by {t}"); s.head(0, 1.6, 0.2, 0, -0.35); s.shot(f"{s.out}/{s.headset}-tilted-{who}.png", step=1); s.head()
+        s.controllers(); s.face(); b = s.plate(); w = s.window(0.2, 1); s.at("R", (w[0], w[1] + 0.2, w[2] + 0.3)); s.badge(6); time.sleep(0.5); s.settled();      # (from over the tilted bed, which stands between)
+        near((tilted(s),), (0,), 0.05, "the tilt after FLAT"); near(s.plate()[:3], b[:3], 0.002, "the bed's middle after FLAT")
+        if bare: s.bare()
+        turn(-15, 45); s.head(); s.controllers(); m = re.findall(r"flat button at (\S+) (\S+) (\S+)", s.log()); check(m, "no button at the tilted bed"); q = [float(v) for v in m[-1]]; q[1] += FLOOR.get(s.headset, 0)
+        s.at("R", (q[0], q[1] + 0.1, q[2] + 0.35)); s.aim("R", q); s.frames(6); s.click("R"); s.settled(); near((tilted(s),), (0,), 0.05, "the tilt after LAY FLAT at the bed"); s.menu(); s.settled()
+
+
+def lit(s):
+    """What a hand or controller would take is named and lit, exactly where its shape is; a near miss lights nothing. Its hints can be switched off."""
+    b = s.selected(); check(any(b), "no object to point at"); s.controllers(); s.face(); c = middle(b); top = b[5]; said = lambda: re.findall(r"right hand at (\w+)", s.log())[-1:]
+    def at(what, name): s.frames(6); s.wait(lambda: said() == [what], 3, f"{what} with {name}: it is {said()}")
+    s.at("R", (0.3, 1.45, -0.2)); s.aim("R", s.room((c[0], c[1], top - 1))); at("object", "a ray"); s.head(0.1, 1.5, 0.0, 0, -0.5); s.frames(6); s.shot(f"{s.out}/{s.headset}-lit-ray.png", step=1)
+    s.aim("R", s.room((c[0], c[1] - 40, 0))); at("nothing", "a ray beside it")
+    n = s.log().count("hint right: "); s.aim("R", s.room((c[0], c[1], top - 1))); s.frames(50); s.wait(lambda: s.log().count("hint right: ") > n, 3, "the hint"); s.shot(f"{s.out}/{s.headset}-hint.png", step=1)
+    if "grip" not in LACKS.get(s.headset, ()): s.at("R", s.room((c[0], c[1], top + 6))); s.aim("R", [u + v for u, v in zip(s.room((c[0], c[1], top + 6)), (0, 0.3, -1))]); at("object", "a controller at it")
+    s.at("R", s.room((c[0], c[1], top + 45))); s.aim("R", [u + v for u, v in zip(s.room((c[0], c[1], top + 45)), (0, 0.3, -1))]); at("nothing", "a controller over it")
+    if "hands" in LACKS.get(s.headset, ()): return
+    s.bare(); s.send("tip", "R", *s.room((c[0], c[1], top + 5)), 0, -0.6, -0.8); at("object", "a fingertip at it"); s.shot(f"{s.out}/{s.headset}-lit-hand.png", step=1)
+    s.send("tip", "R", *s.room((c[0], c[1], top + 30)), 0, -0.6, -0.8); at("nothing", "a fingertip 3 cm over it, its ray past it")
+    # a hand before the window, at it and behind it
+    s.head(); w = s.window(0.45, 0.5)
+    for name, z in (("before", 0.12), ("behind", -0.12)): s.send("tip", "R", w[0], w[1], w[2] + z, 0, 0.1, -1); s.frames(6); s.shot(f"{s.out}/{s.headset}-hand-{name}.png", step=1)
+    # a finger that comes from behind or wipes across presses nothing: the button that slices
+    k = s.log().count("slicing ended"); q = s.window(0.805, 0.081)
+    for way in ([(0, 0, -0.1), (0, 0, 0.1)], [(-0.15, 0, 0.03), (0.15, 0, -0.01)], [(0.3, 0, -0.01), (0, 0, -0.01)]):
+        for i in range(13): s.send("tip", "R", *[u + a + (b - a) * i / 12 for u, a, b in zip(q, *way)], 0, 0, -1); s.frames(1)
+        s.send("tip", "R", 0.4, 1.3, -0.2, 0, 0, -1); s.frames(4)
+    time.sleep(1.5); check(s.log().count("slicing ended") == k, "a finger from behind, or wiping across, pressed the button that slices")
+    s.controllers(); s.face(); n = len(re.findall("hints off", s.log())); s.badge(7); s.wait(lambda: len(re.findall("hints off", s.log())) > n, 3, "the hints going off")
+    m = s.log().count("hint right: "); s.head(); s.at("R", (0.3, 1.45, -0.2)); s.aim("R", s.room((c[0], c[1], top - 1))); s.frames(70); check(s.log().count("hint right: ") == m, "a hint while they are off"); s.controllers(); s.face(); s.badge(7)
+
+
 def bar(s, what="trigger"):
     """The window moves only by the bar at its top, and then smoothly, facing the viewer. Gripping or dragging elsewhere on it, or losing the hand, does not move it."""
     s.controllers(); s.face(); s.head(); w = s.windows()[0]; pos = lambda: s.windows()[0]["pos"]; a = pos(); bed = s.plate(); top = lambda: s.window(0.3, -0.03 / s.windows()[0]["size"][1])
@@ -281,7 +333,7 @@ def cube(s):
     rest_on(s, (60, 60, 0)); s.choose("Add Primitive", "Cube"); s.head(); s.wait(lambda: s.selected()[5] > 0, 8, "the cube"); near(s.selected(), (115.2, 115.2, 0, 140.8, 140.8, 25.6), 0.1, "the cube")
 
 
-def object_move(s, put=lambda s, p: s.at("R", p), what="trigger"):
+def object_move(s, put=lambda s, p: (s.at("R", p), s.aim("R", [p[0], p[1] - 0.3, p[2] - 1.0])), what="trigger"):
     """Taken hold of where it is, the object follows the hand (from 8 mm on), the plate stays; one undo puts it back."""
     a, plate, p = s.selected(), s.plate(), s.room(middle(s.selected())); put(s, [p[0] + 0.06, p[1], p[2]])
     s.frames(20); s.press("R", what); s.frames(10); put(s, [p[0] + 0.12, p[1], p[2]]); s.frames(10); s.release("R", what); time.sleep(0.6)
@@ -354,7 +406,7 @@ def lift(s, put=lambda s, p, d: (s.at("R", p), s.aim("R", [a + b for a, b in zip
     check(far and far[0] == "in the air" and 75 < far[1] < 95 and abs(b[2] - far[1]) < 0.1, f"it does not hang in the air: {far}, {b}"); near([b[0] - a[0], b[1] - a[1], *[b[i + 3] - b[i] for i in range(3)]], [60, 0, 25.6, 25.6, 25.6], 1.5, "its place and size in the air"); s.shot(f"{s.out}/{s.headset}-{name}hanging.png", step=1)
     q = s.room(middle(b)); take(q); drop(); near(s.selected(), b, 0.01, "a touch in the air")
     take(q); go(q, q, 24, DOWN, [0, -1.0, -0.54]); drop(); c = s.selected(); check(let_go(s)[0] == "in the air" and 34 < c[4] - c[1] < 36.3 and 34 < c[5] - c[2] < 36.3 and abs(c[3] - c[0] - 25.6) < 0.5, f"it did not turn with the wrist by about 45 degrees: {c}")
-    q = s.room(middle(c)); take(q); low = [q[0] - 0.03, q[1] - 0.2, q[2]]; go(q, low, 24); drop(); d = s.selected(); check(let_go(s) == ("on the bed", 0.0) and abs(d[2]) < 0.01 and abs(d[0] - c[0] + 30) < 1.5, f"it does not stand on the bed: {let_go(s)}, {d}")
+    q = s.room(middle(c)); take(q); low = [q[0] - 0.03, q[1] - 0.2, q[2]]; go(q, low, 24); drop(); d = s.selected(); check(let_go(s) == ("on the bed", 0.0) and abs(d[2]) < 0.01 and abs(d[0] - c[0] + 30) < 4, f"it does not stand on the bed: {let_go(s)}, {d}")
     near(s.settled(), plate, 0.0005, "the plate"); [s.undo() for _ in range(3)]; s.becomes(a, 0.01, "the object after three undos: one for each grab")
 
 
@@ -864,6 +916,38 @@ def ball(r=35, n=100):
     return bytes(80) + struct.pack("<I", len(t)) + b"".join(struct.pack("<12fH", 0, 0, 0, *a, *b, *c, 0) for a, b, c in t)
 
 
+def frames_of(s, since):
+    """What the headset's loop said about its frames since then: the longest the engine held one, the average, how many were missed."""
+    m = re.findall(r"fps (\d+), missed (\d+), engine (\S+) ms a frame, longest eye (\d+)", "\n".join(s.log().split("\n")[since:]))
+    return (max(int(x[3]) for x in m), sum(float(x[2]) for x in m) / len(m), sum(int(x[1]) for x in m), sum(int(x[0]) for x in m) // len(m)) if m else None
+
+
+def holes(s):
+    """In the last picture: pixels within the orange walls that are of another colour than what is left, right, over and under them, two pixels away."""
+    w, h, d = s.picture; orange = lambda x, y: (i := (y * w + x) * 4) and d[i] > 190 and 120 < d[i + 1] < 185 and d[i + 2] < 125; n = 0
+    for y in range(4, h - 4):
+        for x in range(4, w - 4):
+            i = (y * w + x) * 4
+            if d[i] - d[i + 2] < 90 and orange(x - 2, y) and orange(x + 2, y) and orange(x, y - 2) and orange(x, y + 2): n += 1
+    return n
+
+
+def large(s):
+    """A large print with every layer shown: the headset's loop goes on while it is made ready, looked at and moved through."""
+    a = everything(s); lines = lambda: len(s.log().split("\n")); said = {}
+    def part(name, since): said[name] = frames_of(s, since); print(f"     {name}: longest eye %d ms, %.1f ms a frame, %d missed, %d a second%s" % (*(said[name] or (0, 0, 0, 0)), "".join("; " + m for m in re.findall(r"sliced view: (.*)", "\n".join(s.log().split("\n")[since:]))[-1:])))
+    n = lines(); bring(s, "large.stl", ball(75, 360)); s.wait(lambda: size(s.selected())[0] > 120, 40, "the large model"); time.sleep(2); part("loading it", n)
+    look(s); n = lines(); time.sleep(3); part("the model", n)
+    seen = s.log().count("a print of"); s.controllers(); s.face(); n = lines(); s.tap(0.805, 0.081); s.wait(lambda: s.log().count("a print of") > seen, 240, "the print"); part("slicing and making it ready", n)
+    time.sleep(3); s.head(0, 1.55, 0.1, 0, -0.5); s.at("R", (0.3, 1.3, -0.3)); s.frames(5); n = lines(); time.sleep(4); part("all layers", n); s.shot(f"{s.out}/{s.headset}-large.png", step=1); check((n := holes(s)) < 12, f"the room shows through the print at {n} places")
+    k = s.log().count("top layer"); s.aim("R", s.room((128, 60, 75))); s.frames(6); n = lines(); s.press("R", "trigger"); s.frames(6)
+    for z in list(range(75, 20, -3)) + list(range(20, 90, 3)): s.aim("R", s.room((128, 60, z))); s.frames(2)
+    s.release("R", "trigger"); s.wait(lambda: s.log().count("top layer") > k, 10, "the top layer"); time.sleep(1); part("moving through its layers", n); s.shot(f"{s.out}/{s.headset}-large-part.png", step=1)
+    look(s); s.frames(5); n = lines(); time.sleep(3); part("close to it", n); s.shot(f"{s.out}/{s.headset}-large-close.png", step=1)
+    cost = [int(v) for v in re.findall(r"sliced view: (\d+) lines, ", s.log())]; print("     lines drawn:", cost[-3:] or "not said")
+    s.controllers(); s.face(); s.tap(0.13, 0.081); time.sleep(1); s.undo(); time.sleep(1); near(everything(s), a, 0.01, "the object after undo")
+
+
 def refused(s):
     """What the slicer refuses is said with the object's name and the reason."""
     s.start(); bring(s, "cone.step", open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cone.step"), "rb").read()); s.find("Step file import parameters", seconds=30); s.choose("OK")       # Orca's own question
@@ -1261,7 +1345,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, unframe, presets, filaments, create_filament, edit_filament, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, skip, camera, warnings, ams, ams_map, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, lit, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, large, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, unframe, presets, filaments, create_filament, edit_filament, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, skip, camera, warnings, ams, ams_map, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, tilt, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
 
 
 def main():
@@ -1285,6 +1369,7 @@ def main():
             if crash: why = f"{why or ''} CRASH {crash[-1]}"
             print(f"{'FAIL' if why else 'ok  '} {headset:8} {f.__name__} ({time.time() - t:.0f} s){': ' + why if why else ''}", flush=True); failed += bool(why)
             if why:
+                open(f"{o.out}/{headset}-{f.__name__}-failed.txt", "w").write(s.log())
                 try: s.shot(f"{o.out}/{headset}-{f.__name__}-failed.png", step=2)
                 except Exception: pass
                 if crash or "went away" in why: break

@@ -11,7 +11,9 @@ source "$(dirname "$0")/env.sh"
 PC=${ORCA_PC_HOME:-$ORCA_AR_HOME/pc}; HERE=$(cd "$(dirname "$0")/.." && pwd); mkdir -p "$PC/logs"
 RES=${ORCA_PC_RESOURCES:-$AR_ENGINE/build/mobile-resources}; LIBS=usr/lib/$(uname -m)-linux-gnu
 # a Linux without this library gets it from its package, with what that needs, for the build tree only: lib <folder> <package> <library>
-unpack() { mkdir -p "$1/debs"; (cd "$1/debs" && apt-get download $(apt-get install -s --no-install-recommends "${@:2}" | awk '/^Inst/ {print $2}') && for d in *.deb; do dpkg-deb -x "$d" ..; done); }
+# (with a package list of its own, up to date: this computer's may name versions that are gone)
+apt() { mkdir -p "$PC"/apt/{lists,cache/archives}/partial; apt-get -o Dir::State::Lists="$PC/apt/lists" -o Dir::Cache="$PC/apt/cache" -o Debug::NoLocking=1 "$@"; }
+unpack() { mkdir -p "$1/debs"; apt update > "$PC/logs/apt.log" 2>&1 || true; (cd "$1/debs" && apt download $(apt install -s --no-install-recommends "${@:2}" | awk '/^Inst/ {print $2}') && for d in *.deb; do dpkg-deb -x "$d" ..; done); }
 lib() { [ -e "$PC/$1/usr" ] || ldconfig -p | grep -c "$3" > /dev/null || unpack "$PC/$1" "$2"; }
 found() { local own=$PC/$1/$LIBS/$2; if [ -e "$own" ]; then echo "$own"; else ldconfig -p | sed -n "s/.*$2 .*=> //p" | head -1; fi; }
 case ${1:?usage: tools/pc.sh deps|core|app|test|console} in
