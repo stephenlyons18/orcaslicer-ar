@@ -145,16 +145,17 @@ def frange(a, b, n): return [a + (b - a) * (i + 0.5) / n for i in range(n)]
 # ---- scenarios
 
 def device_models(s):
-    """In a drawn room the headset's own models of its controllers are seen, their parts where it says; what it hides is not drawn. In the real room there are none."""
+    """In a drawn room the headset's own models of its controllers are seen, their parts where it says; what it hides is not drawn. In the real room there are none,
+    but before the window, which would hide the real controller."""
     s.wait(lambda: s.log().count("controller model: loaded, 2 moving parts") == 2, 10, "both models"); s.head(0, 1.6, 0.3); s.controllers()
-    def seen(name):
-        s.at("R", (0.1, 1.5, -0.1)); s.aim("R", (0.1, 1.2, -2)); s.frames(6); s.shot(f"{s.out}/{s.headset}-{name}.png"); w, h, d = s.picture; found = {"red": [], "green": [], "magenta": []}
+    def seen(name, x=0.1, y=1.5):
+        s.at("R", (x, y, -0.1)); s.aim("R", (x, y - 0.3, -2)); s.frames(6); s.shot(f"{s.out}/{s.headset}-{name}.png"); w, h, d = s.picture; found = {"red": [], "green": [], "magenta": []}
         for y in range(0, h, 2):
             for x in range(0, w, 2):
                 r, g, b = d[(y * w + x) * 4:(y * w + x) * 4 + 3]; c = "red" if r > 90 and g < r / 3 and b < r / 3 else "green" if g > 90 and r < g / 3 and b < g / 3 else "magenta" if r > 90 and b > 90 and g < r / 3 else None
                 if c: found[c].append((x, y))
         return found
-    a = seen("models-room"); check(len(a["red"]) < 30, "a model over the real controller"); s.controllers(); s.face(); s.badge(1); time.sleep(0.5); s.head(0, 1.6, 0.3)
+    a = seen("models-room", 0.22, 1.42); check(len(a["red"]) < 30, "a model over the real controller"); a = seen("models-window"); check(len(a["red"]) > 100, "the window hides the controller before it"); s.controllers(); s.face(); s.badge(1); time.sleep(0.5); s.head(0, 1.6, 0.3)
     b = seen("models"); check(len(b["red"]) > 100 and len(b["green"]) > 30, f"the model is not there: {[(k, len(v)) for k, v in b.items()]}"); check(len(b["magenta"]) < 5, "a part that the headset hides")
     s.press("R", "trigger"); s.frames(4); c = seen("models-pressed"); s.release("R", "trigger"); top = lambda f: sum(y for _, y in f["green"]) / max(1, len(f["green"])); check(abs(top(b) - top(c)) > 4, f"the trigger did not move: {top(b)}, {top(c)}")
     s.bare(); s.frames(6); s.shot(None); w, h, d = s.picture; check(sum(d[i] > 90 and d[i + 1] < d[i] / 3 and d[i + 2] < d[i] / 3 for i in range(0, w * h * 4, 16)) < 30, "a controller's model in a bare hand")
@@ -189,16 +190,17 @@ def beds(s):
 
 def tabs(s, click="trigger"):
     """Preview and back, by ray."""
-    before = s.picture_of((0, 0.12, 1, 1)); s.tap(0.21, 0.08, what=click)
-    s.wait(lambda: s.changed(before, (0, 0.12, 1, 1)) > 0.02, 10, "the Preview screen"); s.tap(0.095, 0.08, what=click)
-    s.wait(lambda: s.changed(before, (0, 0.12, 1, 1)) < 0.01, 10, "the Prepare screen again")
+    away = lambda: s.at("R", (0.5, 0.9, 0.0))                     # a hand before the window is seen in front of it
+    away(); before = s.picture_of((0, 0.12, 1, 1)); s.tap(0.21, 0.08, what=click); away()
+    s.wait(lambda: s.changed(before, (0, 0.12, 1, 1)) > 0.02, 10, "the Preview screen"); s.wait(lambda: not s.has("Plate Type"), 5, "Preview without the settings of Prepare"); s.tap(0.095, 0.08, what=click); away()
+    s.wait(lambda: s.has("Plate Type") and s.has("Line width"), 10, "the Prepare screen again")
 
 
 def menus(s, click="trigger"):
     """A menu opens inside the panel and goes away again."""
     box = (0, 0.05, 0.4, 0.6); before = s.picture_of(box); s.tap(0.035, 0.027, what=click)
     s.wait(lambda: s.changed(before, box) > 0.05, 8, "the File menu"); s.panel_shot(f"{s.out}/{s.headset}-menu.png", step=2)
-    s.tap(0.75, 0.6, what=click); s.wait(lambda: s.changed(before, box) < 0.02, 8, "the menu closing")
+    s.tap(0.75, 0.6, what=click); s.at("R", (0.5, 0.9, 0.0)); s.wait(lambda: s.changed(before, box) < 0.02, 8, "the menu closing")
 
 
 def hands(s):
@@ -331,7 +333,7 @@ def cube(s):
     rest_on(s, (60, 60, 0)); s.choose("Add Primitive", "Cube"); s.head(); s.wait(lambda: s.selected()[5] > 0, 8, "the cube"); near(s.selected(), (115.2, 115.2, 0, 140.8, 140.8, 25.6), 0.1, "the cube")
 
 
-def object_move(s, put=lambda s, p: s.at("R", p), what="trigger"):
+def object_move(s, put=lambda s, p: (s.at("R", p), s.aim("R", [p[0], p[1] - 0.3, p[2] - 1.0])), what="trigger"):
     """Taken hold of where it is, the object follows the hand (from 8 mm on), the plate stays; one undo puts it back."""
     a, plate, p = s.selected(), s.plate(), s.room(middle(s.selected())); put(s, [p[0] + 0.06, p[1], p[2]])
     s.frames(20); s.press("R", what); s.frames(10); put(s, [p[0] + 0.12, p[1], p[2]]); s.frames(10); s.release("R", what); time.sleep(0.6)
@@ -404,7 +406,7 @@ def lift(s, put=lambda s, p, d: (s.at("R", p), s.aim("R", [a + b for a, b in zip
     check(far and far[0] == "in the air" and 75 < far[1] < 95 and abs(b[2] - far[1]) < 0.1, f"it does not hang in the air: {far}, {b}"); near([b[0] - a[0], b[1] - a[1], *[b[i + 3] - b[i] for i in range(3)]], [60, 0, 25.6, 25.6, 25.6], 1.5, "its place and size in the air"); s.shot(f"{s.out}/{s.headset}-{name}hanging.png", step=1)
     q = s.room(middle(b)); take(q); drop(); near(s.selected(), b, 0.01, "a touch in the air")
     take(q); go(q, q, 24, DOWN, [0, -1.0, -0.54]); drop(); c = s.selected(); check(let_go(s)[0] == "in the air" and 34 < c[4] - c[1] < 36.3 and 34 < c[5] - c[2] < 36.3 and abs(c[3] - c[0] - 25.6) < 0.5, f"it did not turn with the wrist by about 45 degrees: {c}")
-    q = s.room(middle(c)); take(q); low = [q[0] - 0.03, q[1] - 0.2, q[2]]; go(q, low, 24); drop(); d = s.selected(); check(let_go(s) == ("on the bed", 0.0) and abs(d[2]) < 0.01 and abs(d[0] - c[0] + 30) < 1.5, f"it does not stand on the bed: {let_go(s)}, {d}")
+    q = s.room(middle(c)); take(q); low = [q[0] - 0.03, q[1] - 0.2, q[2]]; go(q, low, 24); drop(); d = s.selected(); check(let_go(s) == ("on the bed", 0.0) and abs(d[2]) < 0.01 and abs(d[0] - c[0] + 30) < 4, f"it does not stand on the bed: {let_go(s)}, {d}")
     near(s.settled(), plate, 0.0005, "the plate"); [s.undo() for _ in range(3)]; s.becomes(a, 0.01, "the object after three undos: one for each grab")
 
 

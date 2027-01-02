@@ -430,7 +430,7 @@ index 7141c05..d1ddbbc 100644
              }
              glBindVertexArray(0);
 diff --git a/mobile/core/src/Preview.cpp b/mobile/core/src/Preview.cpp
-index 6f5e10b..176b8da 100644
+index 6f5e10b..4922da7 100644
 --- a/mobile/core/src/Preview.cpp
 +++ b/mobile/core/src/Preview.cpp
 @@ -2,6 +2,7 @@
@@ -494,7 +494,7 @@ index 6f5e10b..176b8da 100644
  }
  
  // GCodeViewer::load's m_paths_bounding_box (the extrusions of the editor)
-@@ -60,35 +79,44 @@ static BoundingBoxf3 extrusions_box(const libvgcode::Viewer &viewer)
+@@ -60,35 +79,45 @@ static BoundingBoxf3 extrusions_box(const libvgcode::Viewer &viewer)
      return bb;
  }
  
@@ -522,6 +522,7 @@ index 6f5e10b..176b8da 100644
 +            if (m_has_data) m_viewer->reset();
 +            m_has_data = false;
 +            m_loaded_plate = plate;
++            ++m_load;
 +            ++m_version;
 +        }
 +        m_view.clear();
@@ -551,7 +552,7 @@ index 6f5e10b..176b8da 100644
          const GCodeProcessorResult &r = ps->result;
          d.stats = r.print_statistics;
          d.diameters = r.filament_diameters;
-@@ -118,46 +146,267 @@ void Preview::load()
+@@ -118,46 +147,275 @@ void Preview::load()
      }
      if (tool_colors.empty()) tool_colors.push_back("#FFFFFF");
      libvgcode::GCodeInputData data = libvgcode::convert(ps->result, tool_colors, {}, *m_viewer);
@@ -562,6 +563,7 @@ index 6f5e10b..176b8da 100644
 +    {   // nobody else touches the viewer while there is no data
 +        std::lock_guard<std::recursive_mutex> l(m_mutex);
 +        m_has_data = false;
++        ++m_load;
 +        ++m_version;
 +    }
 +    m_view.clear();
@@ -590,6 +592,7 @@ index 6f5e10b..176b8da 100644
 +        m_loaded_plate = plate;
 +        m_print_box = extrusions_box(*m_viewer);
 +        m_has_data = true;
++        ++m_load;
 +        ++m_version;
 +    }
 +    tell(1);
@@ -718,7 +721,12 @@ index 6f5e10b..176b8da 100644
 +                // comes first here too. A busy engine is not waited for: the sliders go on working meanwhile.
 +                if (m_pending) {
 +                    std::unique_lock<std::recursive_mutex> core_lock(Core::get().mutex, std::try_to_lock);
-+                    if (core_lock) { m_pending = false; load(core_lock); }
++                    if (core_lock) {
++                        struct Loading { std::atomic<bool> &on; ~Loading() { on = false; } } loading{m_loading};
++                        m_loading = true;   // before m_pending is taken back: the frames never see an old print as the current one
++                        m_pending = false;
++                        load(core_lock);
++                    }
 +                    else std::this_thread::sleep_for(std::chrono::milliseconds(10));
 +                }
 +                json list;
@@ -794,6 +802,7 @@ index 6f5e10b..176b8da 100644
 +{
 +    Shown s;
 +    s.version = m_version;
++    s.load = m_load;
 +    s.data = m_viewer && m_has_data;
 +    if (!s.data) { m_shown = std::move(s); return; }
 +    const libvgcode::Interval layers = m_viewer->get_layers_view_range(), visible = m_viewer->get_view_visible_range(), full = m_viewer->get_view_full_range();
@@ -844,7 +853,7 @@ index 6f5e10b..176b8da 100644
      if (!m_viewer || !m_has_data) return false;
      bb = m_print_box;
      const Vec3d mn = bb.min, mx = bb.max;
-@@ -182,69 +431,52 @@ bool Preview::shadow_casters(BoundingBoxf3 &bb, size_t &signature)
+@@ -182,69 +440,52 @@ bool Preview::shadow_casters(BoundingBoxf3 &bb, size_t &signature)
  
  bool Preview::tool_marker(Vec3f &pos, float &z_offset, bool &color_by_filament)
  {
@@ -935,7 +944,7 @@ index 6f5e10b..176b8da 100644
  }
  
  static json position_window(const libvgcode::Viewer &viewer);
-@@ -797,7 +1029,7 @@ json Preview::legend()
+@@ -797,7 +1038,7 @@ json Preview::legend()
  // GCodeWindow::render's lines: `count` lines centred on the current move's G-code line
  json Preview::gcode_lines(int count)
  {
@@ -944,7 +953,7 @@ index 6f5e10b..176b8da 100644
      const LegendData &d = m_legend;
      if (!m_viewer || !m_has_data || d.lines_ends.empty() || count <= 0) return nullptr;
      const uint64_t curr_line_id = m_viewer->get_current_vertex().gcode_id;
-@@ -835,12 +1067,13 @@ json Preview::gcode_lines(int count)
+@@ -835,12 +1076,13 @@ json Preview::gcode_lines(int count)
  
  void Preview::set(const json &a)
  {
@@ -960,7 +969,7 @@ index 6f5e10b..176b8da 100644
  void Preview::apply(const json &a)
  {
      if (!m_viewer || !m_has_data) return;
-@@ -931,7 +1164,7 @@ const float ToolpathsObjExporter::Cap_Rounding_Factor = 0.25f;
+@@ -931,7 +1173,7 @@ const float ToolpathsObjExporter::Cap_Rounding_Factor = 0.25f;
  
  bool Preview::export_toolpaths_to_obj(const std::string &path)
  {
@@ -969,7 +978,7 @@ index 6f5e10b..176b8da 100644
      if (!m_viewer || !m_has_data) return false;
      ToolpathsObjExporter exporter(*m_viewer);
      exporter.export_to(path);
-@@ -945,65 +1178,60 @@ static Commands reg_export({
+@@ -945,65 +1187,60 @@ static Commands reg_export({
      }},
  });
  
@@ -991,7 +1000,7 @@ index 6f5e10b..176b8da 100644
 +void Preview::notify() { if (m_shown.data) m_tell = std::max(1, m_tell.load()); }
  
 -bool Preview::print_box(BoundingBoxf3 &bb) const { bb = m_print_box; return m_viewer && m_has_data && !m_pending && bb.defined; }
-+bool Preview::print_box(BoundingBoxf3 &bb) const { bb = m_shown.box; return m_shown.data && !m_pending && bb.defined; }
++bool Preview::print_box(BoundingBoxf3 &bb) const { bb = m_shown.box; return current() && bb.defined; }
  
  Preview::Top Preview::top() const
  {
@@ -1000,7 +1009,7 @@ index 6f5e10b..176b8da 100644
 -    if (zs.empty()) return {};
 -    const size_t i = std::min<size_t>(m_viewer->get_layers_view_range()[1], zs.size() - 1);
 -    return {int(i), int(zs.size()), double(zs[i])};
-+    if (!m_shown.data || m_pending || m_shown.zs.empty()) return {};
++    if (!current() || m_shown.zs.empty()) return {};
 +    const size_t i = std::min<size_t>(m_shown.hi, m_shown.zs.size() - 1);
 +    return {int(i), int(m_shown.zs.size()), double(m_shown.zs[i])};
  }
@@ -1065,7 +1074,7 @@ index 6f5e10b..176b8da 100644
  
  } // namespace orca
 diff --git a/mobile/core/src/Preview.hpp b/mobile/core/src/Preview.hpp
-index f9b8eca..724021a 100644
+index f9b8eca..bbb8a02 100644
 --- a/mobile/core/src/Preview.hpp
 +++ b/mobile/core/src/Preview.hpp
 @@ -2,8 +2,11 @@
@@ -1114,7 +1123,7 @@ index f9b8eca..724021a 100644
      size_t layers_count() const;
      size_t vertices_count() const;
      void   set_top_layer(size_t top);
-@@ -83,10 +89,44 @@ private:
+@@ -83,10 +89,47 @@ private:
      };
      nlohmann::json legend();
      LegendData m_legend;
@@ -1137,6 +1146,9 @@ index f9b8eca..724021a 100644
 +    std::atomic<bool>       m_busy{false}, m_reload{false};
 +    std::atomic<int>        m_tell{0}, m_want_top{-1};   // m_tell: a "preview" event is due, 2: from the room
 +    std::atomic<unsigned>   m_version{1};                // counts the viewer's changes
++    std::atomic<unsigned>   m_load{1};                   // counts the prints that came and went: what is shown of an older one is out of date
++    std::atomic<bool>       m_loading{false};
++    bool current() const { return m_shown.data && !m_pending && !m_loading && m_shown.load == m_load; }   // GL thread
 +    PrintView               m_view;
 +    ar::Shell               m_shell;                     // the worker's: the grid of the loaded print
 +    std::vector<bool>       m_marker_seen;
@@ -1145,7 +1157,7 @@ index f9b8eca..724021a 100644
 +    struct Shown
 +    {
 +        bool data{false};
-+        unsigned version{0};
++        unsigned version{0}, load{0};
 +        std::vector<float> zs;
 +        size_t lo{0}, hi{0}, vertices{0};
 +        Slic3r::BoundingBoxf3 box;
@@ -1325,7 +1337,7 @@ index 21af68a..b7e181c 100644
  void forget_programs();
  
 diff --git a/mobile/core/src/Viewport.cpp b/mobile/core/src/Viewport.cpp
-index d94daff..691b6e3 100644
+index d94daff..af72cd1 100644
 --- a/mobile/core/src/Viewport.cpp
 +++ b/mobile/core/src/Viewport.cpp
 @@ -1,4 +1,11 @@
@@ -1737,16 +1749,18 @@ index d94daff..691b6e3 100644
          draw_tool_markers(view, proj);
      }
      else {
-@@ -1486,7 +1628,7 @@ bool Viewport::draw_scene(bool take_snapshot)
+@@ -1486,7 +1628,9 @@ bool Viewport::draw_scene(bool take_snapshot)
      }
      purge_meshes();
      m_dirty = false;
 -    return animate || benchmark || zoom_to_bed || m_zoom_to_bed || m_bed_stale || preview_waits || !s_icons_loading.empty();
-+    return animate || benchmark || zoom_to_bed || m_zoom_to_bed || m_bed_stale || preview_waits || m_scene_busy || m_caps_waiting || Plater::get().revision != m_revision || !s_icons_loading.empty();
++    bool scene_waits;   // being read, or read since this frame began: the next one shows it
++    { std::lock_guard<std::mutex> l(m_scene_mutex); scene_waits = m_scene_busy || m_next || !m_uploads.empty(); }
++    return animate || benchmark || zoom_to_bed || m_zoom_to_bed || m_bed_stale || preview_waits || scene_waits || m_caps_waiting || Plater::get().revision != m_revision || !s_icons_loading.empty();
  }
  
  // Plater::priv::set_current_panel(assemble_view): the Assembly view keeps its own camera; the first visit zooms to the volumes
-@@ -1637,26 +1779,113 @@ BoundingBoxf3 Viewport::selection_box()
+@@ -1637,26 +1781,113 @@ BoundingBoxf3 Viewport::selection_box()
      return box;
  }
  
@@ -1874,7 +1888,7 @@ index d94daff..691b6e3 100644
  }
  
  bool Viewport::selected(int obj, int inst)
-@@ -1837,21 +2066,8 @@ nlohmann::json Viewport::pick(double px, double py)
+@@ -1837,21 +2068,8 @@ nlohmann::json Viewport::pick(double px, double py)
      double cut_d;
      const bool cut_on = clipping_plane(cut_n, cut_d);   // get_raycaster_clipping_plane: the cut away part is not hit
      for (const RenderVolume &r : vols) {
