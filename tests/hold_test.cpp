@@ -122,9 +122,27 @@ static void steady() {
       for (int i = 0; i < 40; ++i) { p = s.update(pose(0.2f), 1, true, dt); }
       CHECK(std::fabs(turned(p) - 0.2f) < 0.005f); }                                          // and drags
 }
+/** A finger's way at a window that faces +Z at z = 0: pressed, how often, and where it was then. */
+struct Touch { Poke p; V3 tip{0, 0, 0.1f}, finger{0, -0.3f, -0.95f}; int presses = 0; bool was = false; V3 at;
+    bool go(V3 to, int n = 20, bool free = true) { const V3 from = tip; for (int i = 1; i <= n; ++i) { tip = lerp(from, to, i / (float)n); const bool near = std::fabs(tip.x) < 0.3f && std::fabs(tip.y) < 0.2f && tip.z > -0.04f && tip.z < 0.05f;
+        const bool now = p.update(near, free, tip.z, tip, {0, 0, 1}, norm(finger)); if (now && !was) { ++presses; at = tip; } was = now; } return was; } };
+static void touch() {
+    { Touch t; CHECK(t.go({0, 0, -0.005f})); CHECK(t.presses == 1); CHECK(t.go({0.05f, 0, 0.008f})); CHECK(!t.go({0.05f, 0, 0.03f})); CHECK(t.go({0.05f, 0, 0.f})); CHECK(t.presses == 2); }      // pressed, dragged, let go, again
+    { Touch t; CHECK(t.go({0, 0, -0.01f}, 5)); CHECK(t.presses == 1); }                                                                    // a quick tap, 2 cm a frame
+    { Touch t; t.tip = {0.01f, 0.05f, 0.04f}; CHECK(t.go({0.03f, 0.03f, 0.f})); }                                                          // at a slant
+    { Touch t; t.tip = {0, 0, -0.1f}; CHECK(!t.go({0, 0, 0.1f})); CHECK(t.presses == 0); }                                                  // from behind, through it
+    { Touch t; t.tip = {0.4f, 0, -0.01f}; t.go({0, 0, -0.01f}); t.go({0, 0, 0.004f}); CHECK(t.presses == 0); }                              // in from the side, behind it
+    { Touch t; t.tip = {0.4f, 0, 0.009f}; t.go({-0.2f, 0, -0.002f}, 40); CHECK(t.presses == 0); }                                           // wiping along it
+    { Touch t; t.tip = {0.25f, 0, 0.03f}; t.go({-0.25f, 0, -0.01f}, 40); CHECK(t.presses == 0); }                                           // across it, sinking in a little
+    { Touch t; t.go({0, 0, 0.008f}); t.go({0.1f, 0, 0.007f}); CHECK(t.presses == 0); }                                                      // over it
+    { Touch t; t.finger = {1, 0, 0}; t.go({0, 0, -0.01f}); CHECK(t.presses == 0); }                                                        // the finger points along it: the hand reaches past
+    { Touch t; t.finger = {0, 0.2f, 1}; t.go({0, 0, -0.01f}); CHECK(t.presses == 0); }                                                     // the back of the hand
+    { Touch t; t.go({0, 0, -0.01f}, 20, false); CHECK(t.presses == 0); t.go({0, 0, -0.012f}, 5, true); CHECK(t.presses == 0); }             // closed or holding something; opened while it is in there
+    { Touch t; t.go({0, 0, -0.005f}); t.go({0, 0, -0.06f}); CHECK(!t.was); t.go({0, 0, 0.1f}); CHECK(t.presses == 1); }                    // pushed right through, and drawn back: one press
+}
 static void button() { Button b; CHECK(!b.update(0.6f)); CHECK(b.update(0.8f)); CHECK(b.update(0.5f)); CHECK(!b.update(0.3f)); CHECK(!b.update(0.5f)); }
 
 int main() {
-    bedQuiet(); bedMoves(); bedTilts(); bedLost(); bedTwo(); window(); gestures(); steady(); button();
+    bedQuiet(); bedMoves(); bedTilts(); bedLost(); bedTwo(); window(); gestures(); steady(); touch(); button();
     std::printf("%d checks, %d failed\n", checks, failed); return failed != 0;
 }

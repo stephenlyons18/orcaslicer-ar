@@ -204,7 +204,7 @@ void Renderer::drawMesh(const GpuMesh& m, const M4& mm, const M4& vp, V3 eye, V3
     glUniform1f(glGetUniformLocation(meshProg, "uFadeUv"), fadeUv ? 1.f : 0.f);
     if (!flat && (alpha < 0.999f || fadeUv)) {
         glEnable(GL_BLEND);
-        if (fillOverOnly) { glBlendColor(0, 0, 0, alpha); glBlendFuncSeparate(GL_DST_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA, GL_ZERO, GL_ONE); }      // (the shader's colour is multiplied by alpha for it)
+        if (fillOverOnly) glBlendFuncSeparate(GL_DST_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);      // (the shader's colour is multiplied by alpha for it)
         else glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glUniform1f(uPremul, fillOverOnly ? 1.f : 0.f);
     }

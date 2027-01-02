@@ -10,6 +10,29 @@
 
 namespace oxr {
 
+/** A fingertip (or a controller's front) touching a surface. It presses only when it was seen in front of it, went in rather than along
+ *  it, and points at it: a hand that comes from behind or from the side, wipes across or reaches past presses nothing. */
+class Poke {
+public:
+    static constexpr float kIn = 0.006f, kOut = 0.012f;      // m in front: pressed; let go again
+    static constexpr float kFront = 0.012f;                  // it must have been this far in front first
+    static constexpr float kFacing = 0.35f;                  // how much the finger points at the surface (cosine): up to 70 degrees aside
+    bool touching = false;
+    /** at: it is at the surface, `d` m in front of it (negative: behind); n: the surface's normal, towards the viewer. */
+    bool update(bool at, bool free, float d, V3 tip, V3 n, V3 finger) {
+        if (!at || !free) { touching = armed = false; return false; }
+        if (touching) { if (d > kOut) { touching = false; armed = d > kFront; from = tip; } return touching; }
+        if (d > kFront) { if (!armed || d > 0.025f) from = tip; armed = true; return false; }
+        if (armed && d < kIn) {
+            const V3 way = tip - from; const float in = -dot(way, n), along = len(way + n * in);
+            touching = in > along * 0.6f && dot(finger, n) < -kFacing; armed = false;
+        }
+        return touching;
+    }
+private:
+    bool armed = false; V3 from;
+};
+
 /** How far something's up (+Z of a model that stands upright) is from straight up, rad. */
 inline float tiltOf(Q rot) { const V3 up = rotate(rot, V3{0, 0, 1}); return std::acos(std::min(1.f, std::max(-1.f, up.y))); }
 /** The same, standing level again: the shortest way, so it keeps facing where it did. */

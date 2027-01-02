@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -59,6 +60,8 @@ class ArActivity : ComponentActivity() {
     private external fun nativeRedraw()
     private external fun nativeEdit(inWindow: Boolean)
     private external fun nativeMulti(mode: Int)
+    private external fun nativeHints(on: Boolean)
+    private external fun nativeControl(x: Float, y: Float, width: Float, height: Float)
     private external fun nativeKeyboard(layout: Int)
     private external fun nativeTools(at: FloatArray, names: String)
 
@@ -90,6 +93,7 @@ class ArActivity : ComponentActivity() {
         RoomTools.report = ::nativeTools
         showPanel()
         nativeEdit(prefs().getBoolean("edit_in_window", false))
+        nativeHints(prefs().getBoolean("hints", true))
         nativeStart(WIDTH, HEIGHT)
     }
 
@@ -166,14 +170,34 @@ class ArActivity : ComponentActivity() {
     /** "dumpsys activity <this activity> ui": what stands in the window and where (0..1), for the tests in tests/sim_scenarios.py. Android lets only its shell ask. */
     override fun dump(prefix: String, fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
         if (args?.contains("ui") != true) return super.dump(prefix, fd, writer, args)
-        fun compose(v: android.view.View?): androidx.compose.ui.node.RootForTest? = v as? androidx.compose.ui.node.RootForTest ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { compose(g.getChildAt(it)) } }
         fun list(n: SemanticsNode) {
             val c = n.config; val text = (c.getOrNull(SemanticsProperties.Text)?.map { it.text }.orEmpty() + listOfNotNull(c.getOrNull(SemanticsProperties.EditableText)?.text) + c.getOrNull(SemanticsProperties.ContentDescription).orEmpty() + listOfNotNull(c.getOrNull(SemanticsProperties.TestTag)?.let { "#$it" })).joinToString(" ").replace('\n', ' ')
             val b = n.boundsInRoot; if (text.isNotEmpty() && b.width > 0 && b.height > 0) writer.println("ui %.4f %.4f %.4f %.4f %s".format(java.util.Locale.ROOT, b.left / WIDTH, b.top / HEIGHT, b.right / WIDTH, b.bottom / HEIGHT, text))
             n.children.forEach(::list)
         }
-        compose(presentation?.window?.decorView)?.let { list(it.semanticsOwner.unmergedRootSemanticsNode) }
+        compose()?.let { list(it.semanticsOwner.unmergedRootSemanticsNode) }
     }
+
+    private fun compose(v: android.view.View? = presentation?.window?.decorView): androidx.compose.ui.node.RootForTest? =
+        v as? androidx.compose.ui.node.RootForTest ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { compose(g.getChildAt(it)) } }
+
+    private var lookedAt = 0L; private var control = androidx.compose.ui.geometry.Rect.Zero
+    /** The button, switch or field under a ray or fingertip, for the frame that the room draws around it: looked up a few times a second. */
+    private fun findControl(x: Float, y: Float) {
+        val now = SystemClock.uptimeMillis(); val at = androidx.compose.ui.geometry.Offset(x, y)
+        if (now - lookedAt < 60 || (control.contains(at) && now - lookedAt < 300)) return
+        lookedAt = now; var found = androidx.compose.ui.geometry.Rect.Zero
+        fun look(n: SemanticsNode) {
+            val b = n.boundsInRoot; val c = n.config
+            if (b.contains(at) && !c.contains(SemanticsProperties.Disabled) && (c.contains(SemanticsActions.OnClick) || c.contains(SemanticsActions.SetText) || c.contains(SemanticsActions.SetProgress)) && b.width < WIDTH * 0.6f) found = b
+            n.children.forEach(::look)          // (what comes later lies on top, what is further in is meant)
+        }
+        compose()?.let { look(it.semanticsOwner.rootSemanticsNode) }
+        if (found != control) { control = found; nativeControl(found.left, found.top, found.width, found.height) }
+    }
+
+    /** the button for the hints beside the hands was pressed */
+    @Suppress("unused") private fun onHints(on: Boolean) = runOnUiThread { prefs().edit().putBoolean("hints", on).apply() }
 
     // ---- called by the render thread
     @Suppress("unused") private fun attachPanel(texture: Int) = panelTexture.attachToGLContext(texture)
@@ -190,6 +214,7 @@ class ArActivity : ComponentActivity() {
 
     /** the scene is now edited in the window (or in the room), as asked for by either's button */
     @Suppress("unused") private fun onEditing(inWindow: Boolean) = runOnUiThread {
+        if (inWindow && app.settled && app.tab != MainTab.Prepare && app.tab != MainTab.Preview) app.tab = MainTab.Prepare          // the page with the plate
         GLView.inWindow = inWindow; prefs().edit().putBoolean("edit_in_window", inWindow).apply(); Log.i(TAG, "editing in the ${if (inWindow) "window" else "room"}")
     }
 
@@ -228,7 +253,7 @@ class ArActivity : ComponentActivity() {
             2 -> { second?.let { panelSecond(2, it.x, it.y) }; send(MotionEvent.ACTION_UP, x, y, finger = true)
                 presentation?.window?.decorView?.let { v -> v.postDelayed({ keyboard.afterTouch(v) }, 300) }      // once the page has moved its focus
             }
-            3 -> send(MotionEvent.ACTION_HOVER_MOVE, x, y)
+            3 -> { send(MotionEvent.ACTION_HOVER_MOVE, x, y); findControl(x, y) }
             4 -> send(MotionEvent.ACTION_HOVER_EXIT, x, y)
             5 -> send(MotionEvent.ACTION_SCROLL, x, y, scroll = amount)
             6 -> {

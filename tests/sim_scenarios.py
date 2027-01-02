@@ -87,8 +87,8 @@ class App(Sim):
         self.wait(lambda: all(abs(a - b) <= tol for a, b in zip(self.selected(), want)), 5, f"{what}: {[round(v, 1) for v in want]}, it is {self.selected()}")
 
     def badge(self, b):
-        """Presses a button of the bar under the panel: 0 real size, 1 passthrough, 2 volume, 3 where to edit, 4 smaller, 5 larger (Interaction::badgeButton)."""
-        width, buttons = 0.96, {3: 384, 5: 96, 0: 270, 4: 96, 2: 220, 1: 316}; x = 1920 - 16
+        """Presses a button of the bar under the panel: 0 real size, 1 passthrough, 2 volume, 3 where to edit, 4 smaller, 5 larger, 6 flat, 7 hints (Interaction::badgeButton)."""
+        width, buttons = 1.10, {3: 384, 5: 96, 0: 270, 4: 96, 2: 220, 1: 316, 7: 170, 6: 130}; x = 2200 - 16
         for k, w in buttons.items():
             x -= w
             if k == b: break
@@ -248,6 +248,54 @@ def two_hands(s):
     for i in range(1, 17): t = 0.5 * i / 16; s.move("L", (m[0] - 0.1 * math.cos(t), m[1], m[2] + 0.1 * math.sin(t))); s.move("R", (m[0] + 0.1 * math.cos(t), m[1], m[2] - 0.1 * math.sin(t))); s.frames(1)
     s.frames(25); s.release("L", "squeeze"); s.release("R", "squeeze"); b = s.settled(); near(b[3:4], (a[3] + math.degrees(0.5 - 0.09),), 1.5, "the turn"); near(b[4:], (1,), 0.0005, "the size after turning")
     s.controllers(); s.head(); s.frames(5); s.menu(); near(s.settled()[:4], (0, 1.12, -0.62, 0), 0.03, "the bed in front again")
+
+
+def tilted(s): m = re.findall(r"plate at .* tilted (\S+)", s.log()); return float(m[-1]) if m else 0.0
+
+
+def tilt(s):
+    """A hand or controller that holds the bed's edge tilts it, as an object in the hand; nearly level it is level; FLAT, under the window and at the bed, lays it flat again where it stands."""
+    for bare in (True, False):
+        if ("hands" if bare else "grip") in LACKS.get(s.headset, ()): continue
+        s.controllers(); s.face(); s.head(); a = s.plate(); near((tilted(s),), (0,), 0.05, "the bed's tilt at the start"); who, what = ("hand", "fist") if bare else ("controller", "squeeze")
+        if bare: s.bare()
+        def turn(frm, to):                                                # nods the hand that holds the edge from one angle to another (degrees, up is positive), then lets go
+            p = s.plate(); e = [p[0] + 0.1, p[1], p[2] + 0.115]; d = lambda g: (0.0, math.sin(math.radians(g)), -math.cos(math.radians(g)))
+            put = lambda g: s.move("R", e, d(g)) if bare else (s.at("R", e), s.aim("R", [u + v for u, v in zip(e, d(g))]))
+            put(frm); s.frames(6); s.press("R", what); s.frames(25)
+            for i in range(1, 21): put(frm + (to - frm) * i / 20); s.frames(1)
+            s.frames(25); s.release("R", what); s.frames(5); s.controllers() if not bare else s.move("R", (0.4, 1.3, -0.2)); s.frames(5); return s.settled()
+        b = turn(-15, 5); near(b[:4], a[:4], 0.3, f"the bed after a {who} nodded a little"); near((tilted(s),), (0,), 0.05, f"its tilt after a {who} nodded a little")
+        turn(-15, 45); t = tilted(s); check(30 < t < 50, f"a {who} that nods by 60 degrees tilts the bed by {t}"); s.head(0, 1.6, 0.2, 0, -0.35); s.shot(f"{s.out}/{s.headset}-tilted-{who}.png", step=1); s.head()
+        s.controllers(); s.face(); b = s.plate(); s.badge(6); s.settled(); near((tilted(s),), (0,), 0.05, "the tilt after FLAT"); near(s.plate()[:3], b[:3], 0.002, "the bed's middle after FLAT")
+        if bare: s.bare()
+        turn(-15, 45); s.head(); s.controllers(); m = re.findall(r"flat button at (\S+) (\S+) (\S+)", s.log()); check(m, "no button at the tilted bed"); q = [float(v) for v in m[-1]]; q[1] += FLOOR.get(s.headset, 0)
+        s.at("R", (q[0], q[1] + 0.1, q[2] + 0.35)); s.aim("R", q); s.frames(6); s.click("R"); s.settled(); near((tilted(s),), (0,), 0.05, "the tilt after LAY FLAT at the bed"); s.menu(); s.settled()
+
+
+def lit(s):
+    """What a hand or controller would take is named and lit, exactly where its shape is; a near miss lights nothing. Its hints can be switched off."""
+    b = s.selected(); check(any(b), "no object to point at"); s.controllers(); s.face(); c = middle(b); top = b[5]; said = lambda: re.findall(r"right hand at (\w+)", s.log())[-1:]
+    def at(what, name): s.frames(6); s.wait(lambda: said() == [what], 3, f"{what} with {name}: it is {said()}")
+    s.at("R", (0.3, 1.45, -0.2)); s.aim("R", s.room((c[0], c[1], top - 1))); at("object", "a ray"); s.head(0.1, 1.5, 0.0, 0, -0.5); s.shot(f"{s.out}/{s.headset}-lit-ray.png", step=1)
+    s.aim("R", s.room((c[0], c[1] - 40, 0))); at("nothing", "a ray beside it")
+    n = s.log().count("hint right: "); s.aim("R", s.room((c[0], c[1], top - 1))); s.frames(50); s.wait(lambda: s.log().count("hint right: ") > n, 3, "the hint"); s.shot(f"{s.out}/{s.headset}-hint.png", step=1)
+    if "grip" not in LACKS.get(s.headset, ()): s.at("R", s.room((c[0], c[1], top + 6))); s.aim("R", [u + v for u, v in zip(s.room((c[0], c[1], top + 6)), (0, 0.3, -1))]); at("object", "a controller at it")
+    s.at("R", s.room((c[0], c[1], top + 45))); s.aim("R", [u + v for u, v in zip(s.room((c[0], c[1], top + 45)), (0, 0.3, -1))]); at("nothing", "a controller over it")
+    if "hands" in LACKS.get(s.headset, ()): return
+    s.bare(); s.send("tip", "R", *s.room((c[0], c[1], top + 5)), 0, -0.6, -0.8); at("object", "a fingertip at it"); s.shot(f"{s.out}/{s.headset}-lit-hand.png", step=1)
+    s.send("tip", "R", *s.room((c[0], c[1], top + 30)), 0, -0.6, -0.8); at("nothing", "a fingertip 3 cm over it, its ray past it")
+    # a hand before the window, at it and behind it
+    s.head(); w = s.window(0.45, 0.5)
+    for name, z in (("before", 0.12), ("behind", -0.12)): s.send("tip", "R", w[0], w[1], w[2] + z, 0, 0.1, -1); s.frames(6); s.shot(f"{s.out}/{s.headset}-hand-{name}.png", step=1)
+    # a finger that comes from behind or wipes across presses nothing: the button that slices
+    k = s.log().count("slicing ended"); q = s.window(0.805, 0.081)
+    for way in ([(0, 0, -0.1), (0, 0, 0.1)], [(-0.15, 0, 0.03), (0.15, 0, -0.01)], [(0.3, 0, -0.01), (0, 0, -0.01)]):
+        for i in range(13): s.send("tip", "R", *[u + a + (b - a) * i / 12 for u, a, b in zip(q, *way)], 0, 0, -1); s.frames(1)
+        s.send("tip", "R", 0.4, 1.3, -0.2, 0, 0, -1); s.frames(4)
+    time.sleep(1.5); check(s.log().count("slicing ended") == k, "a finger from behind, or wiping across, pressed the button that slices")
+    s.controllers(); s.face(); n = len(re.findall("hints off", s.log())); s.badge(7); s.wait(lambda: len(re.findall("hints off", s.log())) > n, 3, "the hints going off")
+    m = s.log().count("hint right: "); s.head(); s.at("R", (0.3, 1.45, -0.2)); s.aim("R", s.room((c[0], c[1], top - 1))); s.frames(70); check(s.log().count("hint right: ") == m, "a hint while they are off"); s.controllers(); s.face(); s.badge(7)
 
 
 def bar(s, what="trigger"):
@@ -1283,7 +1331,7 @@ def open_with(s):
     a = s.selected(); s.adb("shell", "am", "start", *how, "-n", ACTIVITY); s.wait(lambda: s.selected() != a, 10, "the second model"); near(size(s.selected()), (30, 20, 10), 0.01, "its size")
 
 
-ORDER = [placed, device_models, beds, cube, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, large, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, unframe, presets, filaments, create_filament, edit_filament, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, skip, camera, warnings, ams, ams_map, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
+ORDER = [placed, device_models, beds, cube, lit, object_move, object_hand, object_ray, object_two_hands, object_loss, lift, lift_hand, lift_two_hands, lift_ray, toolbar, toolbar_work, cut, paint, paint_ray, paint_hand, handles, connectors, layers, measure, text, brushes, boolean, assembly, section, large, keyboard, typing, shortcuts, objects, plates, plate_menu, names, all_plates, compare, transfer, frame, unframe, presets, filaments, create_filament, edit_filament, configs, calibration, svg, slicing, refused, cancel, outdated, two_nozzles, printer, control, skip, camera, warnings, ams, ams_map, window, tabs, menus, hands, grab, grab_hand, grab_trigger, two_hands, tilt, bar, tracking_loss, system_menu, taken_off, menu_button, files, gcode, quit_from_menu, leave, open_with]
 
 
 def main():

@@ -111,6 +111,7 @@ public:
     /** The model moves so that its point `to` is where `from` was. */
     void recentre(V3 from, V3 to) { model.pos = model.pos + apply(model, from) - apply(model, to); }
     bool grabbing() const { return bedHold.holding(); }
+    bool grabs(int hand) const { return bedHold.holding(hand); }
     /** May a grip at one of the app's objects take hold of it, as a pinch does? (Not while a tool would use the press.) */
     std::function<bool()> gripTakes;
     float floorY = 0;            // world height of the floor (0 in stage space)
@@ -125,11 +126,17 @@ public:
     std::string scaleText() const;
     /** Shows how high the printer can print, as an outline over its bed; the badge's VOLUME button. */
     bool volume = true;
+    /** The bed stands level. levelBed brings it back there, smoothly; the button for it is on the badge and, where `levelAt` says, at the bed. */
+    bool level() const { return tiltOf(model.rot) < 0.01f; }
+    void levelBed() { levelling = !level(); }
+    Pose levelAt; bool levelShown = false; static constexpr float kLevelW = 0.10f, kLevelH = 0.032f;
+    /** Short hints beside the hands (native/ar/hints.h says which); the badge's HINTS button asks with onHints. */
+    bool hintsOn = true; std::function<void(bool)> onHints; std::string handHint[2];
     /** The app's view is edited in its window, as on a screen, instead of in the room: nothing stands there meanwhile. The
      *  badge asks with onEditInWindow; the app sets this. */
     bool inWindow = false; std::function<void(bool)> onEditInWindow;
     /** Centre of a badge button (world), for scripted tests: 0 REAL SIZE, 1 PASSTHROUGH, 2 VOLUME, 3 EDIT IN WINDOW / ROOM,
-     *  4 smaller, 5 larger. */
+     *  4 smaller, 5 larger, 6 FLAT (while the bed is tilted), 7 HINTS. */
     V3 badgeButton(int b = 0) const;
     // ---- the app's 3D view (see the top)
     std::function<void(int action, V3 o, V3 d, float depthMm)> onViewport;   // 0 press 1 drag 2 release 3 hover 4 leave 5 cancel; model mm
@@ -137,8 +144,9 @@ public:
     ElemRef hostHover;                       // the app's preselection
     /** Hands on the app's objects (host scenes). `near`: the hand is at one (onNear said so), which then goes before
      *  whatever its ray points at behind it. `pinch`: trigger or pinch, pressed off the windows. */
-    struct FreeHand { bool tracked = false, bare = false, pinch = false, near = false, noContext = false; float stick = 0, stickX = 0; Pose aim, grip; V3 at; } freeHands[2];
-    std::function<bool(V3 at)> onNear;                        // world: is something of the app's there to take hold of?
+    struct FreeHand { bool tracked = false, bare = false, pinch = false, near = false, noContext = false, noGrip = false; float stick = 0, stickX = 0; Pose aim, grip; V3 at; } freeHands[2];
+    std::function<bool(int hand, V3 at)> onNear;              // world: is something of the app's there to take hold of?
+    bool thingHeld[2] = {false, false};                       // set by the app: this hand holds or works on one of its things
     std::function<void(float dt)> onHands;                    // every frame, after onViewport
     int viewportHand() const { return viewHand; }             // the hand whose press onViewport reports
     bool objectHeld = false;                                  // set by the app: pinching and the stick are then the object's
@@ -207,7 +215,7 @@ public:
     float sceneRadius() const { return len(sceneMax() - sceneMin()) * 0.5f; }
 
 private:
-    struct HandState { Doing doing = Doing::Free; At at = At::Nothing; float still = 0; int where = -1; } hand_[2];     // still: how long it has been at the same surface (where)
+    struct HandState { Doing doing = Doing::Free; At at = At::Nothing; float still = 0; int where = 0; } hand_[2];     // still: how long it has been at the same surface (where)
     void whatHandsDo(const HandInput hands[2], const bool trig[2], const bool squeeze[2], float dt);
     /** The hands and controllers with a line around them: in the scene (its depth decides what hides them), or over the windows. */
     void drawHands(Renderer& r, const M4& vp, V3 eye, bool windows); void drawRays(Renderer& r, const M4& vp, bool windows);
@@ -215,7 +223,7 @@ private:
     GpuMesh handMesh[2]; std::vector<float> handTris[2]; unsigned handVersion[2] = {0, 0}; GLuint plainTex = 0;
     // hands: gestures, touching windows with the index finger, pinching with both hands to zoom; their meshes
     HandGestures gest[2];
-    bool pokeTouch[2] = {false, false}; float pokeDepth[2] = {1, 1};
+    Poke poke[2]; bool levelling = false;
     bool pokeAt(V3 tip, float* depth, Pose* aim) const;
     void handInput(HandInput hands[2], float dt);
     void feel(const HandInput hands[2], int hand, float strength) { if (onHaptic && !hands[hand].hand) onHaptic(hand, strength, 0.012f); }
@@ -243,9 +251,10 @@ private:
     std::map<std::string, std::pair<GLuint, std::pair<int, int>>> labelTex;
     void modelRay(const Pose& aim, V3* o, V3* d) const;
     float depthMm(int hand, const Pose& aim) const;
-    GLuint badgeTex = 0; std::string badgeDrawn;
+    GLuint badgeTex = 0, levelTex[2] = {0, 0}; std::string badgeDrawn; std::map<std::string, std::pair<GLuint, std::pair<int, int>>> hintTex; void drawHints(Renderer& r, const M4& vp, V3 eye);
     Pose badgePose() const;
     struct Target { bool panel = false, badge = false, bar = false, keys = false; float ku = 0, kv = 0; float t = 1e30f; float px = 0, py = 0; int sheet = -1; bool thing = false; ElemRef elem; V3 point; };
+    bool inView(const Target& t, const Pose& aim) const; static int surfaceOf(const Target& t) { return t.panel ? 1 + t.sheet : t.badge ? 100 : t.keys ? 101 : t.bar ? 102 : 0; }
     std::map<int, GLuint> plateTexs;         // plate textures by cell count
     Pose platePose() const;
     Target target[2];

@@ -42,7 +42,10 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | What | With hands | With controllers |
 | ---- | ---------- | ---------------- |
 | Move the bed | make a fist at the bed, carry it, open the hand | hold the grip at the bed (without a grip button: the trigger at its edge) |
-| Turn or resize the bed | a fist of each hand at the bed; or **-**, **REAL SIZE**, **+** under the window | both grips at the bed; or the same buttons |
+| Turn and tilt the bed | the same fist: turn the wrist, or nod it by more than 20 degrees | the same with the grip; the thumbstick turns it on the spot |
+| Lay it flat again | **LAY FLAT** beside the tilted bed, or **FLAT** under the window; nearly level it is level by itself | the same |
+| Resize the bed | a fist of each hand at the bed, apart or together; or **-**, **REAL SIZE**, **+** under the window | both grips at the bed; or the same buttons, or the thumbstick |
+| Press something in the window | point and pinch, or touch it with the index finger | point and pull the trigger, or touch it with the controller's front |
 | Move the window | pinch or fist at the bar on top of it, or pinch while pointing at the bar | trigger or grip at the bar, near or pointing at it |
 | Slide an object over the bed | pinch it | trigger or grip at the object |
 | Pick it up | pinch it and raise it 3 cm: it follows the hand and turns with the wrist | the same with trigger or grip |
@@ -51,7 +54,12 @@ Meta Quest comes first; the app is built on OpenXR for any capable headset. The 
 | Pick it up from afar | pinch while pointing at it, raise the hand 10 cm | the same with the trigger; the thumbstick brings it nearer |
 | Everything back in front of you | turn the left palm towards you and hold a pinch | hold A, X or the menu button |
 
-Resizing the bed changes only how large you see it, never the model.
+Resizing, turning or tilting the bed changes only how you see it, never the model.
+
+**What you are about to take is shown, the same for hands and controllers.** Your hands and controllers have a line around them: white
+when they are free, blue at something they could take or press, green while they hold it. What they are at lights up too: the object
+with the corners of its box, a tool's handle, the face to lie on, the button in the window. Short hints beside the hand say what it can
+do there; each goes away by itself, and for good once you have done it a few times. **HINTS** under the window switches them off and on.
 
 An object in the air still has its place on the bed: a see-through copy shows where, and that is what is sliced. Opening a tool or
 slicing puts it back there. Beside the bed it keeps the place it had. Near upright it stands up straight by itself.

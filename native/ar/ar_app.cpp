@@ -26,7 +26,7 @@ std::atomic<bool> gRedraw{false}; std::atomic<int> gEdit{-1};    // gEdit: the U
 struct App : ArRoom {
     JNIEnv* env = nullptr;
     EGLDisplay dpy = EGL_NO_DISPLAY; EGLContext ctx = EGL_NO_CONTEXT; EGLSurface pbuffer = EGL_NO_SURFACE;
-    jmethodID mAttach = nullptr, mUpdate = nullptr, mPointer = nullptr, mRoom = nullptr, mResult = nullptr, mExit = nullptr, mSecond = nullptr, mEditing = nullptr, mDrawn = nullptr, mKey = nullptr, mAway = nullptr;
+    jmethodID mAttach = nullptr, mUpdate = nullptr, mPointer = nullptr, mRoom = nullptr, mResult = nullptr, mExit = nullptr, mSecond = nullptr, mEditing = nullptr, mDrawn = nullptr, mKey = nullptr, mHints = nullptr, mAway = nullptr;
     // the window's 3D view
     EGLConfig config = nullptr; EGLSurface view = EGL_NO_SURFACE; ANativeWindow* viewWindow = nullptr; int viewW = 0, viewH = 0; bool viewStale = true, animating = false;
 
@@ -68,7 +68,7 @@ struct App : ArRoom {
     bool start(std::string* error) {
         jclass c = env->GetObjectClass(gActivity);
         mAttach = env->GetMethodID(c, "attachPanel", "(I)V"); mUpdate = env->GetMethodID(c, "updatePanel", "()Z");
-        mKey = env->GetMethodID(c, "onKey", "(ILjava/lang/String;)V"); mAway = env->GetMethodID(c, "onXrAway", "()V");
+        mKey = env->GetMethodID(c, "onKey", "(ILjava/lang/String;)V"); mAway = env->GetMethodID(c, "onXrAway", "()V"); mHints = env->GetMethodID(c, "onHints", "(Z)V");
         mPointer = env->GetMethodID(c, "panelPointer", "(IFFF)V"); mRoom = env->GetMethodID(c, "onRoom", "(ILjava/lang/String;)V");
         mResult = env->GetMethodID(c, "onXrResult", "(ZLjava/lang/String;)V"); mExit = env->GetMethodID(c, "onXrExit", "()V");
         mSecond = env->GetMethodID(c, "panelSecond", "(IFF)V"); mEditing = env->GetMethodID(c, "onEditing", "(Z)V"); mDrawn = env->GetMethodID(c, "onWindowDrawn", "()V");
@@ -84,7 +84,7 @@ struct App : ArRoom {
         LOG("GL %s; sRGB write control %d", (const char*)glGetString(GL_RENDERER), srgbControl);
         PlatformInit p; p.vm = gVm; p.activity = gActivity; p.display = dpy; p.config = cfg; p.context = ctx;
         if (!headset.create(p, "OrcaSlicer AR", error)) return false;
-        renderer.init(); orca_ar_gl_created(); hook(); ia.onEditInWindow = [](bool on) { gEdit = on; }; makePanel(); loadModels();
+        renderer.init(); orca_ar_gl_created(); hook(); ia.onEditInWindow = [](bool on) { gEdit = on; }; ia.onHints = [this](bool on) { env->CallVoidMethod(gActivity, mHints, (jboolean)on); }; makePanel(); loadModels();
         return true;
     }
 
@@ -181,6 +181,10 @@ extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeT
     std::lock_guard<std::mutex> l(gToolsLock); gTools = std::move(t); ++gToolsSeen;
 }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeKeyboard(JNIEnv*, jobject, jint layout) { gKeyboard = layout; }
+extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeHints(JNIEnv*, jobject, jboolean on) { gHints = on ? 1 : 0; }
+extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeControl(JNIEnv*, jobject, jfloat x, jfloat y, jfloat w, jfloat h) {
+    std::lock_guard<std::mutex> l(gControlLock); gControl[0] = x; gControl[1] = y; gControl[2] = w; gControl[3] = h;
+}
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeMulti(JNIEnv*, jobject, jint mode) { gMulti = mode; }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeEdit(JNIEnv*, jobject, jboolean window) { gEdit = window ? 1 : 0; }
 extern "C" JNIEXPORT void JNICALL Java_org_orcaport_mobile_ar_ArActivity_nativeStop(JNIEnv* e, jobject) {

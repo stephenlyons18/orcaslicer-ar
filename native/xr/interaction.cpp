@@ -12,8 +12,8 @@ static float vpScale(const M4& vp) { return std::sqrt(vp.m[0] * vp.m[0] + vp.m[4
 static V3 forward(const Pose& p) { return rotate(p.rot, V3{0, 0, -1}); }
 static Pose unscaled(const Pose& p) { return Pose{p.pos, p.rot, 1}; }
 static const float kTrueScale = 0.001f;              // scene mm -> world m
-static const float kBadgeW = 0.96f, kBadgeH = 0.06f; static const int kBadgePx = 2000;   // badge size (m), pixels per metre
-static const int kBadgeBtnW[6] = {270, 316, 220, 384, 96, 96};                    // its buttons (px): real size, passthrough, volume, where to edit, smaller, larger
+static const float kBadgeW = 1.10f, kBadgeH = 0.06f; static const int kBadgePx = 2000;   // badge size (m), pixels per metre
+static const int kBadgeBtnW[8] = {270, 316, 220, 384, 96, 96, 130, 170};           // its buttons (px): real size, passthrough, volume, where to edit, smaller, larger, flat, hints
 static const float kBarH = 0.045f, kBarGap = 0.008f;                             // the bar over the window (m)
 static const float kBedReach = 0.06f, kBedOver = 0.07f, kBedUnder = 0.10f, kBedEdge = 0.025f;       // m beside, over and under the bed where a hand is at it
 static Q facing(V3 from, V3 to) {                      // yaw-only rotation whose +Z points from `to` back to `from`
@@ -164,18 +164,19 @@ Pose Interaction::badgePose() const {                                  // hangs 
     return p;
 }
 
-int Interaction::badgeLeft(int b) const {                               // from the right: where to edit, larger, real size, smaller, volume, passthrough; -1: not there
-    if (b == 1 && !passthroughAvailable) return -1;
+int Interaction::badgeLeft(int b) const {                               // from the right: where to edit, larger, real size, smaller, volume, passthrough, hints, flat; -1: not there
+    if ((b == 1 && !passthroughAvailable) || (b == 6 && level())) return -1;
     int x = (int)(kBadgeW * kBadgePx);
     if (b == 3 && !onEditInWindow) return -1;
-    for (int k : {3, 5, 0, 4, 2, 1}) { x -= 16 + kBadgeBtnW[k]; if (k == b) return x; }
+    for (int k : {3, 5, 0, 4, 2, 1, 7, 6}) { x -= 16 + kBadgeBtnW[k]; if (k == b) return x; }
     return -1;
 }
 V3 Interaction::badgeButton(int b) const { return apply(badgePose(), V3{(badgeLeft(b) + kBadgeBtnW[b] / 2.f) / kBadgePx - kBadgeW / 2, 0, 0}); }
 
 int Interaction::badgeButtonAt(float u) const {
+    if (u < 0) return 6;                                               // (the button at the bed)
     const float x = u * kBadgeW * kBadgePx;
-    for (int b = 0; b < 6; ++b) if (badgeLeft(b) >= 0 && x >= badgeLeft(b) && x <= badgeLeft(b) + kBadgeBtnW[b]) return b;
+    for (int b = 0; b < 8; ++b) if (badgeLeft(b) >= 0 && x >= badgeLeft(b) && x <= badgeLeft(b) + kBadgeBtnW[b]) return b;
     return -1;
 }
 
@@ -273,7 +274,7 @@ bool Interaction::badgeRay(const Pose& aim, float* t, float* u) const {
 
 Interaction::Target Interaction::aimAt(const Pose& aim, int hand) const {
     Target out;
-    if (host.on && host.hit) {
+    if (host.on && host.hit && hand >= 0) {
         V3 o, d; modelRay(aim, &o, &d);
         bool thing = false; float t = host.hit(hand, o, d, &thing);
         if (t >= 0) { out.t = t * model.scale; out.elem = {0, 'F', 1}; out.point = o + d * t; out.thing = thing; }
@@ -291,6 +292,7 @@ Interaction::Target Interaction::aimAt(const Pose& aim, int hand) const {
     // the UI's surfaces are drawn over the model, so what is on them wins wherever the ray meets them
     if (panelRay(aim, &t, &px, &py, false, &sh) && (t < out.t || panel.seeThrough)) { out = {}; out.panel = true; out.t = t; out.px = px; out.py = py; out.sheet = sh; }
     if (badgeRay(aim, &t, &px) && t < out.t) { out = {}; out.badge = true; out.t = t; out.px = px; }
+    if (float u, v; levelShown && !inWindow && rectRay(aim, levelAt, kLevelW, kLevelH, &t, &u, &v, false) && t < out.t) { out = {}; out.badge = true; out.t = t; out.px = -1; }
     if (!out.panel && !out.badge && barRay(aim, &t) && t < out.t) { out = {}; out.bar = true; out.t = t; }
     float ku, kv;
     if (keyboard.visible && rectRay(aim, keyboardPose(), keyboard.w, keyboard.h, &t, &ku, &kv, false)) {     // (drawn over everything)
@@ -319,6 +321,8 @@ bool Interaction::pokeAt(V3 tip, float* depth, Pose* aim) const {
         return true;
     };
     if (keyboard.visible && at(keyboardPose(), keyboard.w, keyboard.h)) return true;
+    if (levelShown && !inWindow && at(levelAt, kLevelW, kLevelH)) return true;
+    if ((hasScene() || plate) && at(badgePose(), kBadgeW, kBadgeH)) return true;
     if (panel.sheets.empty()) return at(panel.pose, panel.width, panel.height);
     for (size_t k = panel.popups.size() / 4; k-- > 0;) { Sheet s = panel.popupSheet(k); if (at(sheetPose(s), s.w / s.pxPerM, s.h / s.pxPerM)) return true; }
     float best = 1e9f; Pose a; float d;
@@ -330,19 +334,26 @@ bool Interaction::pokeAt(V3 tip, float* depth, Pose* aim) const {
 void Interaction::handInput(HandInput hands[2], float dt) {
     for (int i = 0; i < 2; ++i) {
         HandInput& h = hands[i];
-        if (!h.active || !h.hand) { pokeTouch[i] = false; pokeDepth[i] = 1; steadyAim[i].reset(); continue; }
-        handGestures(h, headPose, i == 0, gest[i], dt);
-        h.aim = steadyAim[i].update(h.aim, h.closing, gest[i].pinch, dt);
-        // the index finger at a window: it touches it (a press when it reaches the surface coming from the front), no ray
-        float d; Pose aim;
-        bool near = pointerHand != i || pokeTouch[i] ? pokeAt(h.joints[JIndexTip].pos, &d, &aim) : false;
-        if (near && !gest[i].pinch && !gest[i].fist) {
-            if (pokeTouch[i]) pokeTouch[i] = d < 0.012f;
-            else if (d < 0.006f && pokeDepth[i] >= 0.006f) { const Target t = aimAt(aim); if (t.panel || t.keys) pokeTouch[i] = true; }
-            pokeDepth[i] = d;
-            h.aim = aim; h.select = pokeTouch[i] ? 1.f : 0.f; h.poke = true; h.context = false;
-        } else { pokeTouch[i] = false; pokeDepth[i] = near ? d : 1; }
+        if (!h.active) { poke[i] = {}; steadyAim[i].reset(); continue; }
+        if (h.hand) { handGestures(h, headPose, i == 0, gest[i], dt); h.aim = steadyAim[i].update(h.aim, h.closing, gest[i].pinch, dt); }
+        else steadyAim[i].reset();
+        // the index finger, or the front of a controller, at a window: it touches it, as on a touch screen, no ray (hold.h: Poke). Not while it
+        // is closed or holds something: then it only happens to be there
+        const V3 tip = h.hand ? h.joints[JIndexTip].pos : h.aim.pos, finger = h.hand ? norm(h.joints[JIndexTip].pos - h.joints[JIndexProx].pos) : forward(h.aim);
+        const bool busy = (h.hand ? gest[i].pinch || gest[i].fist : h.select > 0.35f || h.squeeze > 0.35f) || bedHold.holding(i) || (windowHold.on && windowHold.hand == i) || viewHand == i || thingHeld[i] || (pointerHand == i && !poke[i].touching);
+        float d = 1; Pose aim; const bool at = !busy && pokeAt(tip, &d, &aim);
+        const V3 n = at ? forward(aim) * -1.f : V3{0, 0, 1}; bool touched = poke[i].update(at, !busy, d, tip, n, finger);
+        if (at) {
+            // (the surface has something there to touch; and a controller's ray goes on until it is as near as a finger)
+            const Target t = aimAt(aim, -1); if (!t.panel && !t.keys && !t.badge) { poke[i] = {}; touched = false; if (h.hand) continue; }
+            else if (h.hand || touched || (d < 0.03f && dot(finger, n) < -Poke::kFacing)) { h.aim = aim; h.select = touched ? 1.f : 0.f; h.poke = true; h.context = false; }
+        }
     }
+}
+
+/** Is what a ray meets where its owner looks? What you do not see you do not press. */
+bool Interaction::inView(const Target& t, const Pose& aim) const {
+    const V3 to = aim.pos + forward(aim) * t.t - headPose.pos; return dot(norm(to), forward(headPose)) > 0.42f;      // 65 degrees aside
 }
 
 void Interaction::update(const HandInput in[2], float dt) {
@@ -363,16 +374,19 @@ void Interaction::update(const HandInput in[2], float dt) {
         const bool down = h.active && h.select > (prevTrig[i] || stale[i] ? 0.35f : 0.55f);
         if (h.active) stale[i] = down && (stale[i] || !seen[i]);
         seen[i] = h.active; trig[i] = down && !stale[i]; const bool press = trig[i] && !prevTrig[i];
-        FreeHand& f = freeHands[i]; f.tracked = h.active; f.bare = h.hand; f.noContext = h.noContext; f.stick = h.stickY; f.stickX = h.stickX; f.aim = h.aim; f.grip = unscaled(h.grip);
+        FreeHand& f = freeHands[i]; f.tracked = h.active; f.bare = h.hand; f.noContext = h.noContext; f.noGrip = h.noGrip; f.stick = h.stickY; f.stickX = h.stickX; f.aim = h.aim; f.grip = unscaled(h.grip);
         f.at = h.hand ? (h.joints[JThumbTip].pos + h.joints[JIndexTip].pos) * 0.5f : h.aim.pos;
         // where the fingers met stays with the palm until they are open: opening them must not drag along what they hold
         if (h.hand && press) pinchAt[i] = apply(inverse(h.grip), f.at);
         else if (h.hand && h.active && (trig[i] || prevTrig[i])) f.at = apply(h.grip, pinchAt[i]);
         if (!h.active || h.poke || inWindow || pointerHand == i || secondHand == i || holds(i)) f.near = false;
-        else if (press) f.near = onNear && onNear(f.at);                                 // where the fingers met
-        else if (!trig[i]) { const bool was = f.near; f.near = onNear && (onNear(f.at) || (h.hand && onNear(h.joints[JIndexTip].pos))); if (f.near && !was) feel(hands, i, 0.15f); }
+        else if (press) f.near = onNear && onNear(i, f.at);                              // where the fingers met
+        else if (!trig[i]) { const bool was = f.near; f.near = onNear && (onNear(i, f.at) || (h.hand && onNear(i, h.joints[JIndexTip].pos))); if (f.near && !was) feel(hands, i, 0.15f); }
         target[i] = h.active && !h.noRay && !f.near ? aimAt(h.aim, i) : Target{};
         if (h.active && !f.near && !h.poke && (atBar(f.at) || atBar(h.grip.pos))) { target[i] = {}; target[i].bar = true; target[i].t = 0; }
+        if (!h.poke && surfaceOf(target[i]) && !holds(i) && pointerHand != i && !inView(target[i], h.aim)) target[i] = {};
+        // a ray that has only just swept onto a button presses nothing: the press counts once it has been there a moment
+        if (press && !h.poke && target[i].t > 0 && surfaceOf(target[i]) && (surfaceOf(target[i]) != hand_[i].where || hand_[i].still < 0.05f)) { trig[i] = false; offWindows[i] = false; f.pinch = false; hover[i] = {}; prevStick[i] = h.context; continue; }
         if (press) offWindows[i] = !target[i].panel && !target[i].badge && !target[i].keys && !target[i].bar;
         f.pinch = down && offWindows[i];                       // (stale too: what it held goes on after a short dropout)
         hover[i] = (target[i].panel || host) ? ElemRef{} : target[i].elem;
@@ -473,6 +487,11 @@ void Interaction::update(const HandInput in[2], float dt) {
     bedHot = hot;
     const bool held[2] = {bedHold.holding(0), bedHold.holding(1)};
     bedHold.update(hh, model, kTrueScale, dt);
+    if (levelling) {                                                   // back to level, about its middle, in a moment
+        if (bedHold.holding() || level()) levelling = false;
+        const V3 c = apply(model, anchorOf(*this)); const Q to = levelled(model.rot), all = qnorm(to * conj(model.rot)), step = tiltOf(model.rot) < 0.02f ? all : slerpFrom(all, 1 - std::exp(-dt * 12));
+        if (levelling) { model.pos = c + rotate(step, model.pos - c); model.rot = qnorm(step * model.rot); }
+    }
     for (int i = 0; i < 2; ++i) if (bedHold.holding(i) != held[i]) feel(hands, i, held[i] ? 0.3f : 0.6f);
 
     for (int i = 0; i < 2; ++i) {
@@ -495,7 +514,7 @@ void Interaction::update(const HandInput in[2], float dt) {
         }
         if (!trig[i] && prevTrig[i] && triggerOnBadge[i]) {
             int b = target[i].badge ? badgeButtonAt(target[i].px) : -1;
-            if (b == 0) resize(0); else if (b == 4) resize(-1); else if (b == 5) resize(1); else if (b == 1) passthrough = !passthrough; else if (b == 2) volume = !volume; else if (b == 3 && onEditInWindow) onEditInWindow(!inWindow);
+            if (b == 0) resize(0); else if (b == 4) resize(-1); else if (b == 5) resize(1); else if (b == 1) passthrough = !passthrough; else if (b == 2) volume = !volume; else if (b == 6) levelBed(); else if (b == 7) { hintsOn = !hintsOn; if (onHints) onHints(hintsOn); } else if (b == 3 && onEditInWindow) onEditInWindow(!inWindow);
             if (b >= 0) feel(hands, i, 0.3f);
             triggerOnBadge[i] = false;
         }
@@ -504,7 +523,7 @@ void Interaction::update(const HandInput in[2], float dt) {
         if (h.active && bedHold.holding(i) && (std::fabs(h.stickX) > 0.2f || std::fabs(h.stickY) > 0.2f)) {
             const V3 c = apply(model, anchorOf(*this)); const float sy = h.stickY * std::fabs(h.stickY), sx = h.stickX * std::fabs(h.stickX);   // eased: a light push is slow
             const float want = std::min(std::max(model.scale * std::exp(sy * dt * 1.2f), BedHold::kMin * kTrueScale), BedHold::kMax * kTrueScale), k = want / model.scale;
-            const Q turn = axisAngle({0, 1, 0}, -sx * dt * 1.5f);
+            const Q turn = axisAngle(rotate(model.rot, V3{0, 0, 1}), -sx * dt * 1.5f);      // (on the spot, like a turntable, however it is tilted)
             model.rot = qnorm(turn * model.rot); model.scale = want; model.pos = c + rotate(turn, (model.pos - c) * k); bedHold.again();
         }
     }
@@ -659,7 +678,7 @@ void Interaction::render(Renderer& r, const M4& vp, V3 eye) {
     if (panel.visible && (hasScene() || plate)) {
         // the badge: "BED 1:1   [PASSTHROUGH] [VOLUME] [-] [REAL SIZE] [+] [EDIT IN WINDOW]"
         const std::string ratio = scaleText(); const bool real = realSize();
-        std::string key = ratio + "|" + std::to_string(badgeHot) + (passthroughAvailable ? passthrough ? "R" : "r" : "") + (volume ? "V" : "v") + (inWindow ? "W" : "w");
+        std::string key = ratio + "|" + std::to_string(badgeHot) + (level() ? "" : "F") + (hintsOn ? "H" : "h") + (passthroughAvailable ? passthrough ? "R" : "r" : "") + (volume ? "V" : "v") + (inWindow ? "W" : "w");
         if (key != badgeDrawn || !badgeTex || !glIsTexture(badgeTex)) {
             int W = (int)(kBadgeW * kBadgePx), H = (int)(kBadgeH * kBadgePx);
             Canvas c(W, H); c.rect(0, 0, W, H, 14, 17, 21);
@@ -677,10 +696,16 @@ void Interaction::render(Renderer& r, const M4& vp, V3 eye) {
             pill(badgeLeft(5), kBadgeBtnW[5], "+", false, badgeHot == 5);
             if (passthroughAvailable) pill(badgeLeft(1), kBadgeBtnW[1], "PASSTHROUGH", passthrough, badgeHot == 1);
             pill(badgeLeft(2), kBadgeBtnW[2], "VOLUME", volume, badgeHot == 2);
+            pill(badgeLeft(7), kBadgeBtnW[7], "HINTS", hintsOn, badgeHot == 7); if (!level()) pill(badgeLeft(6), kBadgeBtnW[6], "FLAT", true, badgeHot == 6);
             if (onEditInWindow) pill(badgeLeft(3), kBadgeBtnW[3], inWindow ? "EDIT IN ROOM" : "EDIT IN WINDOW", true, badgeHot == 3);
             badgeTex = r.makeTexture(W, H, c.px.data(), glIsTexture(badgeTex) ? badgeTex : 0); badgeDrawn = key;
         }
         r.drawPanel(badgeTex, false, badgePose(), kBadgeW, kBadgeH, kBadgeH / 2, vp);
+    }
+    if (levelShown && !inWindow && hasScene()) {
+        const bool hot = badgeHot == 6; GLuint& tex = levelTex[hot];
+        if (!tex || !glIsTexture(tex)) { const int W = 400, H = 128; Canvas c(W, H); c.rect(0, 0, W, H, hot ? 58 : 42, hot ? 125 : 111, hot ? 221 : 201, H / 2); c.text((W - Canvas::textWidth("LAY FLAT", 5)) / 2, (H - 80) / 2, "LAY FLAT", 5, 255, 255, 255); tex = r.makeTexture(W, H, c.px.data()); }
+        r.drawPanel(tex, false, levelAt, kLevelW, kLevelH, kLevelH / 2, vp);
     }
     if (cardTex && last[0].active) {                                   // info card floats above the left hand, facing it
         Pose p = unscaled(last[0].grip);
@@ -704,12 +729,12 @@ void Interaction::whatHandsDo(const HandInput hands[2], const bool trig[2], cons
         const HandInput& h = hands[i]; const Target& t = target[i]; HandState& s = hand_[i]; const FreeHand& f = freeHands[i];
         const bool bed = h.active && !h.poke && !f.near && (bedHold.holding(i) || (!t.panel && !t.keys && !t.badge && !t.bar && (atBed(f.at, h.noGrip) || (!h.noGrip && atBed(h.grip.pos)))));
         s.at = !h.active ? At::Nothing : bedHold.holding(i) ? At::Bed : windowHold.on && windowHold.hand == i ? At::Bar : t.keys ? At::Keys : t.panel || pointerHand == i || secondHand == i ? At::Window : t.badge ? At::Badge : t.bar ? At::Bar
-             : f.near || t.thing ? At::Thing : bed ? At::Bed : At::Nothing;
+             : thingHeld[i] || f.near || t.thing ? At::Thing : bed ? At::Bed : At::Nothing;
         const bool closed = trig[i] || squeeze[i];
-        s.doing = s.at == At::Nothing ? Doing::Free : bedHold.holding(i) || (windowHold.on && windowHold.hand == i) || (closed && (s.at != At::Bed || h.noGrip)) ? Doing::Holding : Doing::At;
-        const int where = (int)s.at * 64 + t.sheet; s.still = where == s.where ? s.still + dt : 0; s.where = where;
+        s.doing = s.at == At::Nothing ? Doing::Free : thingHeld[i] || bedHold.holding(i) || (windowHold.on && windowHold.hand == i) || (closed && (s.at != At::Bed || h.noGrip)) ? Doing::Holding : Doing::At;
+        const int where = surfaceOf(t); s.still = where == s.where ? s.still + dt : 0; s.where = where;
         // the button it is at is the app's to tell: until then none
-        if (s.at != At::Window) control[i] = {};
+        if (s.at != At::Window || !t.panel) control[i] = {};
         if (h.active && h.hand) { limbMesh(handLimbs(h), h.joints[JWrist].pos, h.joints[JMiddleMeta].pos - h.joints[JWrist].pos, handTris[i]); ++handVersion[i]; }
         // a controller we have no model of: a grip of no maker, never another maker's controller in your hand
         else if (h.active) { const V3 a = h.grip.pos, d = rotate(h.grip.rot, V3{0, 0, 1}); limbMesh({{a - d * 0.045f, a + d * 0.05f, 0.017f, 0.014f}}, a - d, d, handTris[i]); ++handVersion[i]; }
@@ -727,7 +752,7 @@ void Interaction::drawRays(Renderer& r, const M4& vp, bool windows) {
             const float far = hit ? t.t : h.hand ? 0.8f : 1.5f; const V3 f = forward(h.aim), end = h.aim.pos + f * std::max(0.f, far - 0.002f);
             l.add(h.aim.pos + f * (h.hand ? 0.06f : 0.f), end, lit);
             if (hit && !(windows && uiLayers && t.panel)) for (float c : {end.x, end.y, end.z, lit.x, lit.y, lit.z}) dots.push_back(c);
-        } else if (windows && h.poke && !uiLayers && t.panel) { const V3 p = h.aim.pos + forward(h.aim) * t.t, c = pokeTouch[i] ? kHeld : kAt; for (float v : {p.x, p.y, p.z, c.x, c.y, c.z}) dots.push_back(v); }
+        } else if (windows && h.poke && !uiLayers && t.panel) { const V3 p = h.aim.pos + forward(h.aim) * t.t, c = poke[i].touching ? kHeld : kAt; for (float v : {p.x, p.y, p.z, c.x, c.y, c.z}) dots.push_back(v); }
     }
     if (windows) {   // the button a hand is at: a frame around it
         for (int i = 0; i < 2; ++i) if (control[i].w > 0 && last[i].active && target[i].panel && target[i].sheet >= 0) {
@@ -752,6 +777,7 @@ void Interaction::windowsDepth(Renderer& r, const M4& vp) {
     const auto at = [&](const Pose& p, float w, float h) { r.drawPanel(plainTex, false, p, w, h, 0, vp); glEnable(GL_DEPTH_TEST); };
     if (panel.visible) {
         if (panel.sheets.empty()) at(panel.pose, panel.width, panel.height); else for (const UiQuad& q : uiQuads()) at(q.pose, q.w, q.h);
+        if (levelShown && !inWindow) at(levelAt, kLevelW, kLevelH);
         at(barPose(), barWidth(), kBarH); if (hasScene() || plate) at(badgePose(), kBadgeW, kBadgeH);
     }
     if (keyboard.visible) at(keyboardPose(), keyboard.w, keyboard.h);
@@ -759,6 +785,7 @@ void Interaction::windowsDepth(Renderer& r, const M4& vp) {
 }
 
 void Interaction::drawHands(Renderer& r, const M4& vp, V3 eye, bool windows) {
+    if (!windows) { glStencilMask(0xFF); glClearStencil(0); glClear(GL_STENCIL_BUFFER_BIT); }
     const bool room = passthroughAvailable && passthrough;
     for (int i = 0; i < 2; ++i) {
         const HandInput& h = last[i]; if (!h.active || (!h.hand && !showControllers)) continue;
@@ -809,8 +836,30 @@ void Interaction::drawHands(Renderer& r, const M4& vp, V3 eye, bool windows) {
     }
 }
 
+/** What a hand could do here, beside it: small, over everything, never between the hand and what it is at. */
+void Interaction::drawHints(Renderer& r, const M4& vp, V3 eye) {
+    glDisable(GL_DEPTH_TEST);
+    for (int i = 0; i < 2; ++i) {
+        const std::string& text = handHint[i]; if (text.empty() || !last[i].active) continue;
+        auto it = hintTex.find(text);
+        if (it == hintTex.end()) {
+            std::vector<std::string> rows(1); for (char c : text) if (c == '\n') rows.emplace_back(); else rows.back() += c;
+            int wide = 0; for (const std::string& s : rows) wide = std::max(wide, Canvas::textWidth(s, 2));
+            const int W = wide + 32, H = 16 + 40 * (int)rows.size(); Canvas cv(W, H); cv.rect(0, 0, W, H, 24, 28, 34, 14);
+            for (size_t k = 0; k < rows.size(); ++k) { const size_t c = rows[k].find(':'); int x = 16; const int y = 12 + 40 * (int)k;      // the control itself stands out
+                if (c != std::string::npos) { cv.text(x, y, rows[k].substr(0, c), 2, 120, 190, 255); x += Canvas::textWidth(rows[k].substr(0, c), 2); cv.text(x, y, rows[k].substr(c), 2, 235, 238, 242); } else cv.text(x, y, rows[k], 2, 235, 238, 242); }
+            it = hintTex.emplace(text, std::make_pair(r.makeTexture(W, H, cv.px.data()), std::make_pair(W, H))).first;
+        }
+        const V3 p = last[i].hand ? last[i].joints[JWrist].pos : last[i].grip.pos; const float dist = std::max(len(eye - p), 0.25f);
+        const V3 z = norm(eye - p), x = norm(cross(V3{0, 1, 0}, z)), y = cross(z, x); const float k = 0.00042f * dist, w = it->second.second.first * k, h = it->second.second.second * k;
+        // below the wrist and outwards: the fingers and what they reach for stay in view
+        r.drawPanel(it->second.first, false, Pose{p - y * (0.05f + h / 2) + x * ((i ? 1.f : -1.f) * w * 0.3f), fromBasis(x, y, z), 1}, w, h, h * 0.12f, vp);
+    }
+    glEnable(GL_DEPTH_TEST);
+}
+
 void Interaction::renderPointers(Renderer& r, const M4& vp, V3 eye) {
-    windowsDepth(r, vp); drawRays(r, vp, true); drawHands(r, vp, eye, true);
+    windowsDepth(r, vp); drawRays(r, vp, true); drawHands(r, vp, eye, true); drawHints(r, vp, eye);
 }
 
 }  // namespace oxr
