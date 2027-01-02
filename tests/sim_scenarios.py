@@ -922,6 +922,16 @@ def frames_of(s, since):
     return (max(int(x[3]) for x in m), sum(float(x[2]) for x in m) / len(m), sum(int(x[1]) for x in m), sum(int(x[0]) for x in m) // len(m)) if m else None
 
 
+def holes(s):
+    """In the last picture: pixels within the orange walls that are of another colour than what is left, right, over and under them, two pixels away."""
+    w, h, d = s.picture; orange = lambda x, y: (i := (y * w + x) * 4) and d[i] > 190 and 120 < d[i + 1] < 185 and d[i + 2] < 125; n = 0
+    for y in range(4, h - 4):
+        for x in range(4, w - 4):
+            i = (y * w + x) * 4
+            if d[i] - d[i + 2] < 90 and orange(x - 2, y) and orange(x + 2, y) and orange(x, y - 2) and orange(x, y + 2): n += 1
+    return n
+
+
 def large(s):
     """A large print with every layer shown: the headset's loop goes on while it is made ready, looked at and moved through."""
     a = everything(s); lines = lambda: len(s.log().split("\n")); said = {}
@@ -929,7 +939,7 @@ def large(s):
     n = lines(); bring(s, "large.stl", ball(75, 360)); s.wait(lambda: size(s.selected())[0] > 120, 40, "the large model"); time.sleep(2); part("loading it", n)
     look(s); n = lines(); time.sleep(3); part("the model", n)
     seen = s.log().count("a print of"); s.controllers(); s.face(); n = lines(); s.tap(0.805, 0.081); s.wait(lambda: s.log().count("a print of") > seen, 240, "the print"); part("slicing and making it ready", n)
-    time.sleep(3); s.head(0, 1.55, 0.1, 0, -0.5); s.at("R", (0.3, 1.3, -0.3)); s.frames(5); n = lines(); time.sleep(4); part("all layers", n); s.shot(f"{s.out}/{s.headset}-large.png", step=1)
+    time.sleep(3); s.head(0, 1.55, 0.1, 0, -0.5); s.at("R", (0.3, 1.3, -0.3)); s.frames(5); n = lines(); time.sleep(4); part("all layers", n); s.shot(f"{s.out}/{s.headset}-large.png", step=1); check((n := holes(s)) < 12, f"the room shows through the print at {n} places")
     k = s.log().count("top layer"); s.aim("R", s.room((128, 60, 75))); s.frames(6); n = lines(); s.press("R", "trigger"); s.frames(6)
     for z in list(range(75, 20, -3)) + list(range(20, 90, 3)): s.aim("R", s.room((128, 60, z))); s.frames(2)
     s.release("R", "trigger"); s.wait(lambda: s.log().count("top layer") > k, 10, "the top layer"); time.sleep(1); part("moving through its layers", n); s.shot(f"{s.out}/{s.headset}-large-part.png", step=1)

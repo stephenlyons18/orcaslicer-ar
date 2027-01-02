@@ -17,7 +17,8 @@ static std::atomic<int> s_lines{0}, s_triangles{0}, s_draws{0};
 PrintView::Cost PrintView::cost() { return {s_lines, s_triangles, s_draws}; }
 
 // The shading is Segments_Vertex_Shader_ES of libvgcode, see there. FLAT: a line finer than a pixel is one face, as bright as the two sides of
-// it that are seen would be together. SPECIAL: a section cuts it, or the realistic view's shadow falls on it.
+// it that are seen would be together. Every line is half a pixel wider all around: what is behind it is not drawn, so through a gap between two
+// lines the room would show. SPECIAL: a section cuts it, or the realistic view's shadow falls on it.
 static const char *LINE_VS = R"(
 precision highp float;
 precision highp int;
@@ -33,6 +34,7 @@ uniform mat4 projection_matrix;
 uniform vec3 camera_position;
 uniform vec3 origin;
 uniform float unit;
+uniform vec2 pixel;
 uniform vec3 light_top_dir;
 uniform vec2 tone;
 uniform ivec2 lit_layers;
@@ -87,7 +89,7 @@ void main() {
   bool vertical_view = abs(over) * closer.y > abs(beside) * closer.x;
 #ifdef FLAT
   bool first = gl_VertexID < 2;
-  vec2 half_size = 0.5 * (first ? hw.xy : hw.zw);
+  vec2 half_size = 0.5 * ((first ? hw.xy : hw.zw) + pixel.x * length(first ? to_a : to_b) + pixel.y);
   float side = (gl_VertexID & 1) == 0 ? 1.0 : -1.0;
   float angle = (first ? turn.x : turn.y) * 1e-4;
   vec3 near_up = up_dir * (over < 0.0 ? -1.0 : 1.0), near_right = right_dir * (beside < 0.0 ? -1.0 : 1.0);
@@ -100,7 +102,7 @@ void main() {
   float direct = 0.5 * direct_lighting(eye_position, n) + 0.25 * (1.0 + skew) * direct_lighting(eye_position, m) + 0.25 * (1.0 - skew) * direct_lighting(eye_position, -m);
 #else
   bool first = gl_VertexID < 4;
-  vec2 half_size = 0.5 * (first ? hw.xy : hw.zw);
+  vec2 half_size = 0.5 * ((first ? hw.xy : hw.zw) + pixel.x * length(first ? to_a : to_b) + pixel.y);
   vec2 signs = SIGNS[gl_VertexID + (vertical_view ? 8 : 0)];
   vec3 horizontal_dir = half_size.y * right_dir;
   vec3 pos = (first ? pos_a : pos_b) + signs.x * sign(beside) * horizontal_dir + signs.y * sign(over) * half_size.x * up_dir;
@@ -275,7 +277,7 @@ bool PrintView::programs()
     auto make = [](Program &p, const char *name, const std::string &vs, const std::string &fs) {
         p.id = program(name, vs, fs);
         auto at = [&](const char *u) { return glGetUniformLocation(p.id, u); };
-        p.view = at("view_matrix"); p.proj = at("projection_matrix"); p.eye = at("camera_position"); p.origin = at("origin"); p.unit = at("unit");
+        p.view = at("view_matrix"); p.proj = at("projection_matrix"); p.eye = at("camera_position"); p.origin = at("origin"); p.unit = at("unit"); p.pixel = at("pixel");
         p.light_top = at("light_top_dir"); p.tone = at("tone"); p.lit = at("lit_layers"); p.grey = at("grey_below_layer"); p.dim = at("dim_brightness");
         p.clip = at("clipping_plane"); p.shadow_map = at("shadow_map"); p.shadow_vp = at("shadow_light_vp"); p.shadow = at("shadow");
         return p.id != 0;
@@ -398,7 +400,7 @@ void PrintView::lines(const Gpu &g, unsigned buffer, size_t first) const
     set(6, 1, GL_UNSIGNED_SHORT, false, offsetof(PrintLine, layer));
 }
 
-void PrintView::use(const Program &p, const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj, const Look &look, const Eigen::Vector3f &eye) const
+void PrintView::use(const Program &p, const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj, const Look &look, const Eigen::Vector3f &eye, float pixel) const
 {
     const Shell &s = m_now.print->shell;
     glUseProgram(p.id);
@@ -407,6 +409,7 @@ void PrintView::use(const Program &p, const Eigen::Matrix4f &view, const Eigen::
     glUniform3f(p.eye, eye.x(), eye.y(), eye.z());
     glUniform3fv(p.origin, 1, s.origin);
     glUniform1f(p.unit, s.unit);
+    if (p.pixel >= 0) { const bool flat = proj(3, 3) == 1.f; glUniform2f(p.pixel, flat ? 0.f : pixel, flat ? pixel : 0.f); }
     glUniform3fv(p.light_top, 1, look.light_top);
     glUniform2f(p.tone, look.exposure, look.saturation);
     glUniform2i(p.lit, look.lit[0], look.lit[1]);
@@ -471,7 +474,7 @@ bool PrintView::draw(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj, i
     const Program *now = nullptr;
     auto one = [&](unsigned buffer, size_t from, size_t count, bool flat) {
         const Program *p = special ? &m_special : flat ? &m_flat : &m_full;
-        if (p != now) { use(*p, view, proj, look, eye); now = p; }
+        if (p != now) { use(*p, view, proj, look, eye, v.pixel * detail); now = p; }
         lines(m_now, buffer, from);
         if (p == &m_flat) { glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, GLsizei(count)); triangles += int(2 * count); }
         else { glDrawElementsInstanced(GL_TRIANGLES, 24, GL_UNSIGNED_SHORT, nullptr, GLsizei(count)); triangles += int(8 * count); }

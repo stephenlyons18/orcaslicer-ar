@@ -51,12 +51,12 @@ public:
 
 private:
     struct Gpu { std::shared_ptr<Print> print; unsigned vao{0}, buffers[ar::Shell::Levels + 2]{}; size_t sent[ar::Shell::Levels + 2]{}; bool ready{false}; };
-    struct Program { unsigned id{0}; int view, proj, eye, origin, unit, light_top, tone, lit, grey, dim, clip, shadow_map, shadow_vp, shadow; };
+    struct Program { unsigned id{0}; int view, proj, eye, origin, unit, pixel, light_top, tone, lit, grey, dim, clip, shadow_map, shadow_vp, shadow; };
     bool programs();
     void release(Gpu &g);
     void send();
     void lines(const Gpu &g, unsigned buffer, size_t first) const;
-    void use(const Program &p, const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj, const Look &look, const Eigen::Vector3f &eye) const;
+    void use(const Program &p, const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj, const Look &look, const Eigen::Vector3f &eye, float pixel = 0.f) const;   // pixel: as Shell::View has it
     void draw_markers(const Eigen::Matrix4f &view, const Eigen::Matrix4f &proj, const Look &look, const Eigen::Vector3f &eye, float pixel);
 
     std::mutex             m_mutex;
